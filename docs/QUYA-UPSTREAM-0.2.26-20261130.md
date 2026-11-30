@@ -26,6 +26,16 @@
 
 合入官方 Chat/Responses 转换对缺省/null 工具索引、对象形式函数参数、assistant commentary、length 结束状态和 Gemini thought_signature 的修复，以及 Anthropic 流中被分片的工具名称恢复。保留 Quya 零新增提示词策略，不用旧版工具补丁覆盖官方行为。
 
+用户特别指定的三项修复已经逐项核对官方历史：
+
+| 问题 | 官方修复 | 合并结果 |
+| --- | --- | --- |
+| 无 index 的并行 tool_calls 被合并成一项 | [PR #9131](https://github.com/Wei-Shaw/sub2api/pull/9131)，`59caf6d08` | 采用官方缺省/null index 槽位分配和分片续接逻辑 |
+| 紧跟 tool_call 的 assistant 文本未合并 | [PR #9130](https://github.com/Wei-Shaw/sub2api/pull/9130)，`63b5e11e0` | 采用官方 assistant 消息合并，维持工具调用/结果顺序 |
+| Responses 输入的 JSON 对象 arguments 无法解析 | [PR #9129](https://github.com/Wei-Shaw/sub2api/pull/9129)，`bb58d8103` | 采用官方反序列化处理，保留字符串和 null 的兼容 |
+
+三项均已包含在官方 v0.2.26。回查本次合并前的 Quya `6147a62b9`，缺省索引仍归零，assistant 文本仍直接追加，arguments 仍由 string 字段直接解码，因而该基线并未完整解决这三个具体边界。不能把此前的零注入、明文上下文兼容或同步 SSE 正文恢复误认成这三项修复。合并后的这些协议逻辑采用官方代码，相关官方测试与整个 apicompat 包回归通过。
+
 Quya 的同步 SSE 聚合器也对齐官方工具槽位规则：新 ID 开始新的无索引工具调用，缺少或重复 ID 延续最近调用；显式索引允许交错增量。重复 ID/名称按官方规则覆盖，避免重复拼接导致错误调用标识。原有 JSON 输出、用量结算和不完整正文恢复保留。
 
 独立上下文部分合入官方 `terminal_info` 边界回归，同时保留 Quya 针对 #8999 的 `browser_tabs` 兼容及缺失 call_id 的同名歧义保护。它只能处理明文结构，不能解密上游加密内容。
