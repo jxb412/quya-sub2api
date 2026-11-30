@@ -64,8 +64,33 @@ func writeSyncUpstreamIncompleteError(c *gin.Context) {
 type syncChatChoice struct {
 	content, refusal, reasoningContent, reasoning strings.Builder
 	tools                                         map[int]*apicompat.ChatToolCall
+	lastToolIndex, nextToolIndex                  int
 	legacy                                        *apicompat.ChatFunctionCall
 	finish                                        string
+}
+
+// 2026-11-30: mirror the official Chat-to-Responses slot policy for upstreams
+// such as AI Studio that omit tool indices. A new ID starts a separate call;
+// missing/repeated IDs continue the last call. Explicit indices still support
+// interleaved deltas, including sparse indices, without overwriting a call.
+func (choice *syncChatChoice) toolSlot(tool gjson.Result) (int, error) {
+	ti := tool.Get("index")
+	index := choice.nextToolIndex
+	if ti.Exists() && ti.Type != gjson.Null {
+		if ti.Type != gjson.Number || ti.Int() < 0 || ti.Float() != float64(ti.Int()) {
+			return 0, errors.New("invalid tool index")
+		}
+		index = int(ti.Int())
+	} else if previous := choice.tools[choice.lastToolIndex]; previous != nil {
+		if id := tool.Get("id").String(); id == "" || id == previous.ID {
+			index = choice.lastToolIndex
+		}
+	}
+	choice.lastToolIndex = index
+	if index >= choice.nextToolIndex {
+		choice.nextToolIndex = index + 1
+	}
+	return index, nil
 }
 
 func aggregateSyncUpstreamChat(body, requestBody []byte, model string) ([]byte, bool, bool, error) {
@@ -110,7 +135,7 @@ func aggregateSyncUpstreamChat(body, requestBody []byte, model string) ([]byte, 
 				index := int(i.Int())
 				choice := choices[index]
 				if choice == nil {
-					choice = &syncChatChoice{tools: map[int]*apicompat.ChatToolCall{}}
+					choice = &syncChatChoice{tools: map[int]*apicompat.ChatToolCall{}, lastToolIndex: -1}
 					choices[index] = choice
 				}
 				delta := deltaChoice.Get("delta")
@@ -127,22 +152,25 @@ func aggregateSyncUpstreamChat(body, requestBody []byte, model string) ([]byte, 
 					choice.finish = f.Str
 				}
 				for _, tool := range delta.Get("tool_calls").Array() {
-					ti := tool.Get("index")
-					if ti.Type != gjson.Number || ti.Int() < 0 || ti.Float() != float64(ti.Int()) {
-						parseErr = errors.New("invalid tool index")
+					index, err := choice.toolSlot(tool)
+					if err != nil {
+						parseErr = err
 						return
 					}
-					index := int(ti.Int())
 					target := choice.tools[index]
 					if target == nil {
 						target = &apicompat.ChatToolCall{Type: "function"}
 						choice.tools[index] = target
 					}
-					target.ID += tool.Get("id").String()
+					if id := tool.Get("id").String(); id != "" {
+						target.ID = id
+					}
 					if typ := tool.Get("type").String(); typ != "" {
 						target.Type = typ
 					}
-					target.Function.Name += tool.Get("function.name").String()
+					if name := tool.Get("function.name").String(); name != "" {
+						target.Function.Name = name
+					}
 					target.Function.Arguments += tool.Get("function.arguments").String()
 				}
 				if fn := delta.Get("function_call"); fn.IsObject() {

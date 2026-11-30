@@ -157,6 +157,7 @@ docs/*
 !docs/codex-credits.md
 !docs/quya-zero-added-prompts.md
 !docs/QUYA-CUSTOMIZATIONS.md
+!docs/QUYA-UPSTREAM-0.2.26-20261130.md
 !docs/legal/
 !docs/legal/*.md
 !docs/screenshots/

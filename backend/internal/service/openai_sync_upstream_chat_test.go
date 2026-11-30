@@ -135,6 +135,83 @@ func TestSyncUpstreamChatRejectsEmptyAndErrors(t *testing.T) {
 	}
 }
 
+// 2026-11-30: the synchronous SSE adapter must retain the same parallel-call
+// boundaries as the official streaming bridge, including omitted/null indices.
+func TestSyncUpstreamChatToolIndicesFollowOfficialPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		chunks []string
+		ids    []string
+		args   []string
+	}{
+		{
+			name: "parallel without indices",
+			chunks: []string{
+				`[{"id":"call_a","type":"function","function":{"name":"exec_command","arguments":"{\"cmd\":\"ls\"}"}}]`,
+				`[{"id":"call_b","type":"function","function":{"name":"exec_command","arguments":"{\"cmd\":\"date\"}"}}]`,
+			},
+			ids: []string{"call_a", "call_b"}, args: []string{`{"cmd":"ls"}`, `{"cmd":"date"}`},
+		},
+		{
+			name: "parallel null indices in one chunk",
+			chunks: []string{
+				`[{"index":null,"id":"call_a","function":{"name":"exec_command","arguments":"{\"cmd\":\"ls\"}"}},{"index":null,"id":"call_b","function":{"name":"exec_command","arguments":"{\"cmd\":\"date\"}"}}]`,
+			},
+			ids: []string{"call_a", "call_b"}, args: []string{`{"cmd":"ls"}`, `{"cmd":"date"}`},
+		},
+		{
+			name: "fragments with repeated metadata",
+			chunks: []string{
+				`[{"id":"call_a","function":{"name":"exec_command","arguments":"{\"cmd\":"}}]`,
+				`[{"function":{"arguments":"\"ls\""}}]`,
+				`[{"index":null,"id":"call_a","function":{"name":"exec_command","arguments":"}"}}]`,
+			},
+			ids: []string{"call_a"}, args: []string{`{"cmd":"ls"}`},
+		},
+		{
+			name: "interleaved sparse indices",
+			chunks: []string{
+				`[{"index":2,"id":"call_a","function":{"name":"exec_command","arguments":"{\"cmd\":"}}]`,
+				`[{"index":7,"id":"call_b","function":{"name":"exec_command","arguments":"{\"cmd\":\"date\"}"}}]`,
+				`[{"index":2,"id":"call_a","function":{"name":"exec_command","arguments":"\"ls\"}"}}]`,
+			},
+			ids: []string{"call_a", "call_b"}, args: []string{`{"cmd":"ls"}`, `{"cmd":"date"}`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stream strings.Builder
+			for _, tools := range tc.chunks {
+				fmt.Fprintf(&stream, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":%s}}]}\n\n", tools)
+			}
+			stream.WriteString("data: " + `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":9,"completion_tokens":7}}` + "\n\ndata: [DONE]\n\n")
+			body, incomplete, observed, err := aggregateSyncUpstreamChat([]byte(stream.String()), []byte(`{"messages":[]}`), "gemini-4-neon")
+			require.NoError(t, err)
+			require.False(t, incomplete)
+			require.True(t, observed)
+			calls := gjson.GetBytes(body, "choices.0.message.tool_calls").Array()
+			require.Len(t, calls, len(tc.ids))
+			for i, call := range calls {
+				require.Equal(t, tc.ids[i], call.Get("id").String())
+				require.Equal(t, "exec_command", call.Get("function.name").String())
+				require.JSONEq(t, tc.args[i], call.Get("function.arguments").String())
+				require.False(t, call.Get("index").Exists())
+			}
+			require.EqualValues(t, 9, gjson.GetBytes(body, "usage.prompt_tokens").Int())
+			require.EqualValues(t, 7, gjson.GetBytes(body, "usage.completion_tokens").Int())
+		})
+	}
+}
+
+func TestSyncUpstreamChatRejectsInvalidToolIndex(t *testing.T) {
+	for _, index := range []string{`-1`, `0.5`, `"0"`, `true`, `{}`} {
+		t.Run(index, func(t *testing.T) {
+			stream := fmt.Sprintf("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"answer\",\"tool_calls\":[{\"index\":%s}]},\"finish_reason\":\"stop\"}]}\n\n", index)
+			_, _, _, err := aggregateSyncUpstreamChat([]byte(stream), []byte(`{"messages":[]}`), "gpt-5.4")
+			require.ErrorContains(t, err, "invalid tool index")
+		})
+	}
+}
+
 func TestSyncUpstreamChatResponsesBridgeRecovery(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, terminal := range []bool{false, true} {

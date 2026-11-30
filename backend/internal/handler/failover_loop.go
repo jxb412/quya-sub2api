@@ -94,8 +94,9 @@ func sameAccountRetryAllowed(failoverErr *service.UpstreamFailoverError, retryCo
 		}
 		return retryCount < retryLimit
 	}
-	// OAuth 429 explicitly opts into a deadline window. It is intentionally not
-	// bounded by the ordinary/default pool retry count.
+	// A service-provided deadline can override the ordinary pool retry count.
+	// OpenAI OAuth 429 no longer opts into this path (2026-11-30); Grok and
+	// other explicitly bounded recovery policies still use the deadline.
 	if !failoverErr.SameAccountRetryDeadline.IsZero() {
 		return true
 	}

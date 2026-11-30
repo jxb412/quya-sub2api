@@ -434,34 +434,23 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverError(
 	shouldDisable bool,
 	retryableOnSameAccount bool,
 ) *UpstreamFailoverError {
-	return s.newOpenAIAccountFailoverErrorWithClassificationHeaders(account, statusCode, responseHeaders, responseHeaders, responseBody, upstreamMsg, shouldDisable, retryableOnSameAccount)
-}
-
-func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHeaders(
-	account *Account,
-	statusCode int,
-	responseHeaders http.Header,
-	classificationHeaders http.Header,
-	responseBody []byte,
-	upstreamMsg string,
-	shouldDisable bool,
-	retryableOnSameAccount bool,
-) *UpstreamFailoverError {
-	oauth429Retry := s.shouldRetryOpenAIOAuth429OnSameAccountWithResponse(account, statusCode, shouldDisable, classificationHeaders, responseBody)
 	failoverErr := newOpenAIUpstreamFailoverError(
 		statusCode,
 		responseHeaders,
 		responseBody,
 		upstreamMsg,
-		retryableOnSameAccount || oauth429Retry,
+		retryableOnSameAccount,
 	)
 	if shouldDisable && account != nil && account.Platform == PlatformOpenAI && failoverErr.RequestScopedTransient {
 		// A configured model cooldown takes precedence over capacity-shed replay.
 		failoverErr.RetryableOnSameAccount = false
 	}
-	if oauth429Retry {
-		failoverErr.SameAccountRetryDeadline = s.openAIOAuth429RetryDeadline(account)
-		failoverErr.SameAccountRetryDelay = openAIOAuth429SameAccountRetryDelay(responseHeaders, failoverErr.SameAccountRetryDeadline)
+	if statusCode == http.StatusTooManyRequests && isOpenAIOAuthAccount(account) {
+		// 2026-11-30: OAuth/SetupToken 429 retries on another account immediately,
+		// including capacity shedding and stream-terminal 429 signals. API-key
+		// pool retries and request-scoped health classification remain unchanged.
+		failoverErr.RetryableOnSameAccount = false
+		failoverErr.SameAccountRetryDelay = 0
 	}
 	return failoverErr
 }
