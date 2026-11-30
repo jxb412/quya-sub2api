@@ -38,6 +38,11 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      # 2026-11-30: require OAuth 429 immediate switching before publishing,
+      # while preserving API-key pool retries and quota/Spark isolation.
+      - name: Verify OpenAI OAuth 429 account switching
+        working-directory: backend
+        run: go test -tags=unit ./internal/service -run 'Test(OpenAIOAuth429|OpenAI429FastPath|OpenAIHTTP429|OpenAIStream429|OpenAIStreamFailover|ShouldStopOpenAIOAuth429Failover|OpenAIStreamingResponseFailedRateLimit)' -count=1 -timeout=180s
       - name: Verify HTTP to WS transport regressions
         working-directory: backend
         run: go test -tags=unit ./internal/service -run 'Test.*(HTTPWS|CtxPool|OpenAIWS|OpenAIClientTransport|OpenAIUpstreamTransport|OpenAIPlugin|CodexStable|PrependCodexStable|ApplyCodexOAuthTransform|ExtractSystemMessagesFromInput|ForcedCodexInstructions)' -count=1

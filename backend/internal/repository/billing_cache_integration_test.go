@@ -250,12 +250,15 @@ func (s *BillingCacheSuite) TestSubscriptionCache() {
 				groupID := int64(11)
 				subKey := fmt.Sprintf("%s%d:%d", billingSubKeyPrefix, userID, groupID)
 
+				// 2026-11-30: isolate the missing-status case; Quya also requires
+				// a subscription ID to reject stale renewal cache entries.
 				fields := map[string]any{
-					"expires_at":    time.Now().Add(1 * time.Hour).Unix(),
-					"daily_usage":   1.0,
-					"weekly_usage":  2.0,
-					"monthly_usage": 3.0,
-					"version":       1,
+					"subscription_id": 501,
+					"expires_at":      time.Now().Add(1 * time.Hour).Unix(),
+					"daily_usage":     1.0,
+					"weekly_usage":    2.0,
+					"monthly_usage":   3.0,
+					"version":         1,
 				}
 				require.NoError(s.T(), rdb.HSet(ctx, subKey, fields).Err(), "HSet")
 

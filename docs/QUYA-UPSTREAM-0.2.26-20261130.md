@@ -59,6 +59,7 @@ Quya 的同步 SSE 聚合器也对齐官方工具槽位规则：新 ID 开始新
 - 执行后端 `go test -tags=unit ./...`：首轮仅 repository 的本机 shell/时序问题及新增容量限流测试样例失败。补齐本机 Git sh 环境后 repository 全包重测通过；容量限流样例改为真实 `server_is_overloaded`，没有扩大业务匹配，429 专项复测通过。其余包和 service 的其他用例在全量运行中通过。
 - 429 专项覆盖 OAuth/SetupToken、普通 HTTP、流内失败、WS 握手、alpha/images、换号预算、缓存错误体、容量限流及 API Key 池行为；官方 apicompat 全包及独立上下文专项通过。
 - `golangci-lint`：0 issues；Git diff 空白检查、冲突标记检查及新增行敏感信息审查通过。
+- 镜像工作流新增 OAuth 429 专项发布门槛。另修正既有订阅缓存集成测试的样例：测试缺失 status 时提供有效 subscription_id，避免先触发缺失 ID 校验；保留全部错误断言，不改变业务解析规则。
 - Docker Compose 安全/网关环境/运行时资源及 Caddy 缓存/SSE 检查通过。本机为 Windows，macOS 脚本权限测试和 Linux 发布产物 executable mode 用例无法在 NTFS 上完成；Linux/macOS 和 PostgreSQL/Redis 容器集成结果需看对应 CI，不能将本地环境跳过当作通过。
 
 以上记录不代表镜像已经发布或生产已经升级。
