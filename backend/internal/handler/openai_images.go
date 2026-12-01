@@ -281,8 +281,21 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
-			return h.gatewayService.ForwardImages(requestCtx, c, account, body, parsed, channelMapping.MappedModel)
+			return h.forwardWithOpenAIOAuth429Retries(c, &account, openAIOAuth429RetryOptions{
+				ctx: requestCtx, groupID: apiKey.GroupID, platform: service.PlatformOpenAI, model: routingModel,
+				requiredImageCapability: parsed.RequiredCapabilityForModel(channelMapping.MappedModel),
+				completedSwitches:       switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				canReplay: func(_ *service.UpstreamFailoverError) bool {
+					return service.OpenAIImagesJSONKeepaliveAdjustedWrittenSize(c) == writerSizeBeforeForward
+				},
+				audit: h.openAIOAuthRetryAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIImages, requestModel, parsed.ModerationBody()),
+			}, func(current *service.Account) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.ForwardImages(requestCtx, c, current, body, parsed, channelMapping.MappedModel)
+			})
 		}()
+		if errors.Is(err, errOpenAIOAuthRetryAuditBlocked) {
+			return
+		}
 		forwardDurationMs := time.Since(forwardStart).Milliseconds()
 		upstreamLatencyMs, _ := getContextInt64(c, service.OpsUpstreamLatencyMsKey)
 		responseLatencyMs := forwardDurationMs
@@ -324,7 +337,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 					return
 				}
 				var failoverErr *service.UpstreamFailoverError
-				if errors.As(err, &failoverErr) {
+				if !openAIForwardResultPreventsReplay(result) && errors.As(err, &failoverErr) {
 					h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestModel, false, result), false, nil, err)
 					if service.OpenAIImagesJSONKeepaliveAdjustedWrittenSize(c) != writerSizeBeforeForward {
 						reqLog.Warn("openai.images.upstream_failover_skipped_after_flush",
@@ -341,7 +354,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 						)
 						return
 					}
-					if failoverErr.RetryableOnSameAccount {
+					if failoverErr.RetryableOnSameAccount && !failoverErr.IsOpenAIOAuth429Retry() {
 						retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
 						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
 							sameAccountRetryCount[account.ID]++

@@ -7,22 +7,27 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tidwall/gjson"
 )
 
 const (
 	openAIAccountStateUpdateTimeout       = 5 * time.Second
 	openAIOAuth429FallbackCooldown        = 5 * time.Second
+	openAIOAuth429MaxSameAccountRetries   = 3
+	openAIOAuth429SameAccountRetryDelay   = 500 * time.Millisecond
 	openAIOAuth429MaxAccountAttempts      = 3
 	openAIStopSchedulingBridgeCooldown    = 2 * time.Minute
 	openAIOAuth429StormWindow             = 10 * time.Second
 	openAIOAuth429StormMaxAccountSwitches = 1
 )
 
-// OpenAIOAuth429FailoverState tracks the request-local follow-up budget after
-// the first Grok OAuth 429. Once that 429 occurs, exactly one different account
-// may be attempted; any failure from that follow-up account ends failover.
+// OpenAIOAuth429FailoverState tracks request-local switch budgets. OpenAI gets
+// two switches after its first OAuth 429, including mixed-pool follow-ups. Grok
+// retains its existing single follow-up account budget.
 type OpenAIOAuth429FailoverState struct {
-	grokOAuth429FollowupPending bool
+	grokOAuth429FollowupPending           bool
+	openaiOAuth429StopAfterFailedSwitches int
 }
 
 type openAIOAuth429Disposition uint8
@@ -32,10 +37,11 @@ const (
 	openAIOAuth429Quota5h
 	openAIOAuth429Quota7d
 	openAIOAuth429QuotaReset
+	openAIOAuth429QuotaExhausted
 )
 
-// classifyOpenAIOAuth429 区分账号配额耗尽信号与普通瞬时 429。只有窗口达到
-// 100% 或响应体明确给出 reset 时间时，才视为配额限流信号。
+// classifyOpenAIOAuth429 区分账号配额耗尽信号与普通瞬时 429。窗口达到
+// 100%、响应体明确给出 reset 或结构化配额耗尽错误时，直接切号。
 func classifyOpenAIOAuth429(headers http.Header, responseBody []byte) (openAIOAuth429Disposition, *time.Time) {
 	if snapshot := ParseCodexRateLimitHeaders(headers); snapshot != nil {
 		if normalized := snapshot.Normalize(); normalized != nil {
@@ -60,11 +66,65 @@ func classifyOpenAIOAuth429(headers http.Header, responseBody []byte) (openAIOAu
 	if resetAt := calculateOpenAI429ResetTime(headers); resetAt != nil {
 		return openAIOAuth429QuotaReset, resetAt
 	}
-	if resetUnix := parseOpenAIRateLimitResetTime(responseBody); resetUnix != nil {
+	if resetUnix := parseOpenAIOAuth429BodyResetTime(responseBody); resetUnix != nil {
 		resetAt := time.Unix(*resetUnix, 0)
 		return openAIOAuth429QuotaReset, &resetAt
 	}
+	// 2026-12-01: explicit quota exhaustion must not consume transient retries,
+	// even when the provider omits a reset timestamp. Do not inspect echoed text.
+	for _, path := range []string{"error.type", "error.code", "response.error.type", "response.error.code", "type", "code"} {
+		switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(responseBody, path).String())) {
+		case "usage_limit_reached", "insufficient_quota", "quota_exceeded", "quota_exhausted", "billing_hard_limit_reached":
+			return openAIOAuth429QuotaExhausted, nil
+		}
+	}
 	return openAIOAuth429Transient, nil
+}
+
+func parseOpenAIOAuth429BodyResetTime(body []byte) *int64 {
+	if reset := parseOpenAIRateLimitResetTime(body); reset != nil {
+		return reset
+	}
+	if nested := gjson.GetBytes(body, "response"); nested.IsObject() {
+		if reset := parseOpenAIRateLimitResetTime([]byte(nested.Raw)); reset != nil {
+			return reset
+		}
+	}
+	// Some stream providers put usage_limit_reached in code instead of type.
+	// Read reset fields only from the structured error, never an echoed message.
+	for _, path := range []string{"error", "response.error"} {
+		obj := gjson.GetBytes(body, path)
+		knownLimit := false
+		for _, key := range []string{"type", "code"} {
+			switch strings.ToLower(strings.TrimSpace(obj.Get(key).String())) {
+			case "usage_limit_reached", "rate_limit_exceeded", "rate_limit_error", "insufficient_quota", "quota_exceeded", "quota_exhausted":
+				knownLimit = true
+			}
+		}
+		if !knownLimit {
+			continue
+		}
+		if reset := obj.Get("resets_at").Int(); reset > 0 {
+			return &reset
+		}
+		if seconds := obj.Get("resets_in_seconds").Int(); seconds > 0 {
+			reset := time.Now().Unix() + seconds
+			return &reset
+		}
+	}
+	return nil
+}
+
+// This context flag belongs to one upstream error handling call. It never stores
+// account retry counts; the handler owns the request-local three-retry budget.
+type openAIOAuth429DeferCooldownKey struct{}
+
+func shouldDeferOpenAIOAuth429Cooldown(account *Account, headers http.Header, body []byte) bool {
+	if !isOpenAIOAuthAccount(account) || account.IsShadow() {
+		return false
+	}
+	disposition, _ := classifyOpenAIOAuth429(headers, body)
+	return disposition == openAIOAuth429Transient
 }
 
 func openAIAccountStateContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -177,7 +237,13 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		return false
 	}
 	if statusCode == http.StatusTooManyRequests {
-		s.markOpenAIOAuth429RateLimited(stateCtx, account, headers, responseBody)
+		if shouldDeferOpenAIOAuth429Cooldown(account, headers, responseBody) {
+			// 2026-12-01: keep the account available for this request's bounded
+			// retries. Explicit account/model policies above still take precedence.
+			stateCtx = context.WithValue(stateCtx, openAIOAuth429DeferCooldownKey{}, true)
+		} else {
+			s.markOpenAIOAuth429RateLimited(stateCtx, account, headers, responseBody)
+		}
 	}
 	if s.rateLimitService == nil {
 		return false
@@ -234,8 +300,8 @@ func (s *OpenAIGatewayService) markOpenAIOAuth429RateLimited(ctx context.Context
 		return
 	}
 	s.recordOpenAIOAuth429()
-	// 2026-11-30: OAuth 429 immediately switches accounts; apply the existing
-	// quota reset or configured cooldown without a same-account retry window.
+	// Quota exhaustion applies immediately; transient errors enter here only
+	// after the handler exhausts its request-local same-account retry budget.
 	_, resetAt := classifyOpenAIOAuth429(headers, responseBody)
 
 	now := time.Now()
@@ -250,6 +316,49 @@ func (s *OpenAIGatewayService) markOpenAIOAuth429RateLimited(ctx context.Context
 		cooldownUntil = now.Add(cooldown)
 	}
 	s.BlockAccountScheduling(account, cooldownUntil, "429")
+}
+
+// MarkOpenAIOAuth429RetriesExhausted applies the ordinary-429 cooldown once the
+// handler gives up retrying the current account. It intentionally ignores the
+// response headers: an SSE/WS failure may carry a successful handshake snapshot.
+func (s *OpenAIGatewayService) MarkOpenAIOAuth429RetriesExhausted(ctx context.Context, account *Account, failoverErr *UpstreamFailoverError) {
+	if s == nil || !isOpenAIOAuthAccount(account) || account.IsShadow() || !failoverErr.IsOpenAIOAuth429Retry() ||
+		failoverErr.openAIOAuth429RetryAccountID != account.ID || failoverErr.RequestScopedTransient {
+		return
+	}
+	stateCtx, cancel := openAIAccountStateContext(ctx)
+	defer cancel()
+	cooldown := openAIOAuth429FallbackCooldown
+	if s.rateLimitService != nil {
+		var enabled bool
+		cooldown, enabled = s.rateLimitService.get429FallbackCooldown(stateCtx, account)
+		if !enabled || cooldown <= 0 {
+			return
+		}
+	}
+	resetAt := time.Now().Add(cooldown)
+	if account.RateLimitResetAt != nil && account.RateLimitResetAt.After(resetAt) {
+		resetAt = *account.RateLimitResetAt
+	}
+	s.recordOpenAIOAuth429()
+	s.BlockAccountScheduling(account, resetAt, "oauth_429_retries_exhausted")
+	if s.rateLimitService == nil || s.rateLimitService.accountRepo == nil {
+		return
+	}
+	// The concrete repository updates atomically only when extending a reset,
+	// preserving a longer quota reset from another request or server instance.
+	repo := s.rateLimitService.accountRepo
+	var err error
+	if extending, ok := repo.(interface {
+		SetRateLimitedIfLater(context.Context, int64, time.Time) error
+	}); ok {
+		err = extending.SetRateLimitedIfLater(stateCtx, account.ID, resetAt)
+	} else {
+		err = repo.SetRateLimited(stateCtx, account.ID, resetAt)
+	}
+	if err != nil {
+		slog.Warn("openai_oauth_429_exhausted_cooldown_failed", "account_id", account.ID, "error", err)
+	}
 }
 
 func (s *OpenAIGatewayService) BlockAccountScheduling(account *Account, until time.Time, reason string) {
@@ -507,6 +616,20 @@ func (s *OpenAIGatewayService) recordOpenAIOAuth429() {
 	s.openaiOAuth429WindowCount.Add(1)
 }
 
+// ObserveOpenAIOAuth429Failover arms the request-wide account budget on the
+// first OAuth 429, even if a same-account retry later fails with another status.
+// completedSwitches excludes the current account, which has not failed over yet.
+func (s *OpenAIGatewayService) ObserveOpenAIOAuth429Failover(account *Account, statusCode, completedSwitches int, state *OpenAIOAuth429FailoverState) {
+	if state == nil || state.openaiOAuth429StopAfterFailedSwitches > 0 ||
+		statusCode != http.StatusTooManyRequests || !isOpenAIOAuthAccount(account) {
+		return
+	}
+	if completedSwitches < 0 {
+		completedSwitches = 0
+	}
+	state.openaiOAuth429StopAfterFailedSwitches = completedSwitches + openAIOAuth429MaxAccountAttempts
+}
+
 func (s *OpenAIGatewayService) ShouldStopOpenAIOAuth429Failover(account *Account, statusCode int, failedSwitches int, state *OpenAIOAuth429FailoverState) bool {
 	if failedSwitches < openAIOAuth429StormMaxAccountSwitches {
 		return false
@@ -516,6 +639,9 @@ func (s *OpenAIGatewayService) ShouldStopOpenAIOAuth429Failover(account *Account
 		// any failing follow-up account, even if a mixed pool selected an API-key
 		// account next.
 		return true
+	}
+	if state != nil && state.openaiOAuth429StopAfterFailedSwitches > 0 {
+		return failedSwitches >= state.openaiOAuth429StopAfterFailedSwitches
 	}
 	if isGrokOAuthAccount(account) {
 		if state == nil {
@@ -531,7 +657,11 @@ func (s *OpenAIGatewayService) ShouldStopOpenAIOAuth429Failover(account *Account
 	if statusCode != http.StatusTooManyRequests || !isOpenAIOAuthAccount(account) {
 		return false
 	}
-	// OAuth 429 switches immediately, with at most three account attempts.
-	// A global storm remains telemetry and must not reduce this bounded budget.
+	// 2026-12-01: arm the request budget at its first OAuth 429. Subsequent
+	// failures, even API-key/5xx ones, cannot reopen another account-switch budget.
+	if state != nil {
+		s.ObserveOpenAIOAuth429Failover(account, statusCode, failedSwitches-1, state)
+		return false
+	}
 	return failedSwitches >= openAIOAuth429MaxAccountAttempts
 }

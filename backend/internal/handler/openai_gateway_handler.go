@@ -878,8 +878,22 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
-			return h.gatewayService.Forward(c.Request.Context(), c, account, attemptBody)
+			return h.forwardWithOpenAIOAuth429Retries(c, &account, openAIOAuth429RetryOptions{
+				ctx:     service.ContextWithSelectionProfitGate(c.Request.Context(), selection),
+				groupID: apiKey.GroupID, platform: requestPlatform, model: forwardModel,
+				requireCompact: requireCompact, capability: requiredCapability,
+				completedSwitches: switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				canReplay: func(failoverErr *service.UpstreamFailoverError) bool {
+					return openAIForwardMayFailover(c, writerSizeBeforeForward, failoverErr)
+				},
+				audit: h.openAIOAuthRetryAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIResponses, reqModel, body),
+			}, func(current *service.Account) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.Forward(c.Request.Context(), c, current, attemptBody)
+			})
 		}()
+		if errors.Is(err, errOpenAIOAuthRetryAuditBlocked) {
+			return
+		}
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
 			return
 		}
@@ -970,7 +984,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				)
 			} else {
 				var failoverErr *service.UpstreamFailoverError
-				if errors.As(err, &failoverErr) {
+				if errors.As(err, &failoverErr) && !openAIForwardResultPreventsReplay(result) {
 					if failoverClientGone(c) {
 						reqLog.Info("openai.failover_aborted_client_disconnected",
 							zap.Int64("account_id", account.ID),
@@ -1000,7 +1014,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 						return
 					}
 					// 池模式：同账号重试
-					if failoverErr.RetryableOnSameAccount {
+					if failoverErr.RetryableOnSameAccount && !failoverErr.IsOpenAIOAuth429Retry() {
 						retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
 						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
 							sameAccountRetryCount[account.ID]++
@@ -1481,8 +1495,22 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
-			return h.gatewayService.ForwardAsAnthropic(c.Request.Context(), c, account, forwardBody, promptCacheKey, defaultMappedModel)
+			return h.forwardWithOpenAIOAuth429Retries(c, &account, openAIOAuth429RetryOptions{
+				ctx:     service.ContextWithSelectionProfitGate(c.Request.Context(), selection),
+				groupID: apiKey.GroupID, platform: requestPlatform, model: currentRoutingModel,
+				capability:        service.OpenAIEndpointCapabilityChatCompletions,
+				completedSwitches: switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				canReplay: func(failoverErr *service.UpstreamFailoverError) bool {
+					return openAIForwardMayFailover(c, writerSizeBeforeForward, failoverErr)
+				},
+				audit: h.openAIOAuthRetryAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolAnthropicMessages, reqModel, body),
+			}, func(current *service.Account) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.ForwardAsAnthropic(c.Request.Context(), c, current, forwardBody, promptCacheKey, defaultMappedModel)
+			})
 		}()
+		if errors.Is(err, errOpenAIOAuthRetryAuditBlocked) {
+			return
+		}
 		var cyberBlockBodyMsg []byte
 		if service.GetOpsCyberPolicy(c) != nil {
 			cyberBlockBodyMsg = body
@@ -1554,7 +1582,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 				)
 			} else {
 				var failoverErr *service.UpstreamFailoverError
-				if errors.As(err, &failoverErr) {
+				if errors.As(err, &failoverErr) && !openAIForwardResultPreventsReplay(result) {
 					if failoverClientGone(c) {
 						reqLog.Info("openai_messages.failover_aborted_client_disconnected",
 							zap.Int64("account_id", account.ID),
@@ -1580,7 +1608,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 						return
 					}
 					// 池模式：同账号重试
-					if failoverErr.RetryableOnSameAccount {
+					if failoverErr.RetryableOnSameAccount && !failoverErr.IsOpenAIOAuth429Retry() {
 						retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
 						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
 							sameAccountRetryCount[account.ID]++
@@ -2885,10 +2913,15 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
 	wsAttemptMessage := append([]byte(nil), firstMessage...)
 	waitForWSSameAccountRetry := func(account *service.Account, failoverErr *service.UpstreamFailoverError) bool {
-		if account == nil || failoverErr == nil || failoverErr.StatusCode != http.StatusTooManyRequests || failoverErr.SameAccountRetryDeadline.IsZero() {
+		if account == nil || failoverErr == nil || !failoverErr.ShouldRetryNextAccount() || failoverErr.StatusCode != http.StatusTooManyRequests ||
+			(!failoverErr.IsOpenAIOAuth429Retry() && failoverErr.SameAccountRetryDeadline.IsZero()) {
 			return false
 		}
 		retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
+		if failoverErr.IsOpenAIOAuth429Retry() {
+			// 2026-12-01: OAuth's fixed three-retry policy is independent of pool mode.
+			retryLimit = 3
+		}
 		if !sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
 			return false
 		}
@@ -3427,6 +3460,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			}
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
+				h.gatewayService.ObserveOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState)
 				retryPayload, retryCurrentTurn := service.OpenAIWSCurrentTurnRetryPayload(err)
 				nextAttemptMessage, retrySafe := openAIWSNextAttemptMessage(wsAttemptMessage, retryPayload, retryCurrentTurn)
 				if !retrySafe {
@@ -3442,8 +3476,57 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 						zap.Int("retry_payload_bytes", len(retryPayload)),
 					)
 				}
-				if waitForWSSameAccountRetry(account, failoverErr) {
-					if failoverErr.ShouldReportAccountScheduleFailure() {
+				retrySameAccount := waitForWSSameAccountRetry(account, failoverErr)
+				if retrySameAccount && failoverErr.IsOpenAIOAuth429Retry() {
+					// Keep the retry pinned, but recheck current DB state, policy and
+					// credentials before writing another WS frame (2026-12-01).
+					retryModel := strings.TrimSpace(gjson.GetBytes(wsAttemptMessage, "model").String())
+					if retryModel == "" {
+						retryModel = wsForwardModel
+					}
+					latest := h.gatewayService.RecheckOpenAIOAuth429RetryAccount(ctx, account, apiKey.GroupID,
+						requestPlatform, retryModel, false, requiredCapability, requiredTransport)
+					if latest == nil {
+						retrySameAccount = false
+					} else {
+						c.Request = c.Request.WithContext(ctx)
+						bindContentModerationAccountScope(c, latest)
+						ctx = c.Request.Context()
+						auditStage := "first_turn"
+						if retryCurrentTurn {
+							auditStage = "subsequent_turn"
+						}
+						decision := h.checkSecurityAuditStage(c, reqLog, apiKey, subject,
+							service.ContentModerationProtocolOpenAIResponses, retryModel, wsAttemptMessage, auditStage)
+						if securityAuditAccountPlanPending(decision) {
+							retrySameAccount = false
+						} else if decision != nil && !decision.AllowNextStage {
+							writeSecurityAuditWSError(ctx, wsConn, decision)
+							closeOpenAIClientWS(wsConn, securityAuditWSCloseStatus(decision), securityAuditWSCloseReason(decision))
+							return
+						} else {
+							freshToken, _, credentialErr := h.gatewayService.GetRequestCredential(ctx, c, latest)
+							if credentialErr != nil {
+								retrySameAccount = false
+								if ctx.Err() != nil {
+									return
+								}
+								var credentialFailover *service.UpstreamFailoverError
+								if errors.As(credentialErr, &credentialFailover) {
+									failoverErr = credentialFailover
+								} else {
+									closeOpenAIClientWS(wsConn, coderws.StatusInternalError, "failed to get access token")
+									return
+								}
+							} else {
+								account, token = latest, freshToken
+								accountMaxConcurrency = latest.Concurrency
+							}
+						}
+					}
+				}
+				if retrySameAccount {
+					if !failoverErr.IsOpenAIOAuth429Retry() && failoverErr.ShouldReportAccountScheduleFailure() {
 						h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, wsForwardModel, false, nil), false, nil, err)
 					}
 					if !ensureUserSlotHeld() {
@@ -3463,6 +3546,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					}
 					wsFirstMessage = wsAttemptMessage
 					continue
+				}
+				if failoverErr.IsOpenAIOAuth429Retry() && sameAccountRetryCount[account.ID] >= 3 && ctx.Err() == nil {
+					h.gatewayService.MarkOpenAIOAuth429RetriesExhausted(ctx, account, failoverErr)
 				}
 				if handleWSFailover(account, failoverErr) {
 					break

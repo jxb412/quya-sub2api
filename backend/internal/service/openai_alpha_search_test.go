@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -323,7 +324,7 @@ func TestForwardAlphaSearchReturnsFailoverBeforeWriting(t *testing.T) {
 	require.Empty(t, recorder.Body.String())
 }
 
-func TestForwardAlphaSearchSetupToken429SwitchesImmediately(t *testing.T) {
+func TestForwardAlphaSearchSetupToken429RetriesSameAccountWithBoundedBudget(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	body := []byte(`{"id":"search-session","model":"gpt-5.6-sol","commands":{}}`)
 	recorder := httptest.NewRecorder()
@@ -356,8 +357,10 @@ func TestForwardAlphaSearchSetupToken429SwitchesImmediately(t *testing.T) {
 	require.Nil(t, result)
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.False(t, failoverErr.RetryableOnSameAccount)
-	require.Zero(t, failoverErr.SameAccountRetryDelay)
+	require.True(t, failoverErr.RetryableOnSameAccount)
+	require.True(t, failoverErr.IsOpenAIOAuth429Retry())
+	require.Equal(t, 3, failoverErr.SameAccountRetryMax)
+	require.Equal(t, 500*time.Millisecond, failoverErr.SameAccountRetryDelay)
 	require.True(t, failoverErr.SameAccountRetryDeadline.IsZero())
 	require.Equal(t, "req_alpha_oauth_429", failoverErr.ResponseHeaders.Get("x-request-id"))
 	require.False(t, c.Writer.Written())

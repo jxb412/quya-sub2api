@@ -3660,6 +3660,15 @@ func TestOpenAIWSHTTPBridgeSSEErrorSideEffectsRunOncePerPlatform(t *testing.T) {
 			require.ErrorAs(t, err, &failoverErr)
 			require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
 			require.Zero(t, writes)
+			if platform == PlatformOpenAI {
+				require.Zero(t, repo.rateLimitedCalls, "ordinary OAuth 429 defers cooldown while request-local retries remain")
+				require.True(t, failoverErr.IsOpenAIOAuth429Retry())
+				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				svc.MarkOpenAIOAuth429RetriesExhausted(context.Background(), account, failoverErr)
+				require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+			} else {
+				require.False(t, failoverErr.IsOpenAIOAuth429Retry())
+			}
 			require.Equal(t, 1, repo.rateLimitedCalls)
 		})
 	}

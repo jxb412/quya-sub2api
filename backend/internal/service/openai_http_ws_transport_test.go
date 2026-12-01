@@ -470,3 +470,17 @@ func TestOpenAIHTTPWSPoolRejectsBackgroundBeforeDispatch(t *testing.T) {
 	require.False(t, attempt.sent.Load())
 	require.Zero(t, dialer.count)
 }
+
+func TestOpenAIHTTPWSPoolAPIKey429KeepsConnectionFallbackPolicy(t *testing.T) {
+	dialer := &httpWSTestDialer{status: http.StatusTooManyRequests, errorBody: `{"error":{"type":"rate_limit_error"}}`}
+	svc, account := newHTTPWSTestService(t, dialer)
+	account.Type = AccountTypeAPIKey
+	req, attempt := newHTTPWSTestRequest(t, "key:1/session:1", `{"input":[]}`)
+	resp, handled, err := svc.connectOpenAIHTTPWSPool(req, "", account, attempt)
+	require.NoError(t, err)
+	require.Nil(t, resp)
+	require.False(t, handled)
+	require.True(t, attempt.fallback.Load())
+	require.False(t, attempt.sent.Load())
+	require.Equal(t, 4, dialer.count)
+}

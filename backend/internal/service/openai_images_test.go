@@ -12,6 +12,7 @@ import (
 	"net/textproto"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/gin-gonic/gin"
@@ -1111,7 +1112,7 @@ func TestOpenAIGatewayServiceForwardImages_OAuthNonStreamServerErrorReturnsFailo
 	require.Equal(t, http.StatusBadGateway, events[0].UpstreamStatusCode)
 }
 
-func TestOpenAIGatewayServiceForwardImages_OAuth429SwitchesImmediately(t *testing.T) {
+func TestOpenAIGatewayServiceForwardImages_OAuth429RetriesSameAccountWithBoundedBudget(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	body := []byte(`{"model":"gpt-image-1","prompt":"draw a cat","response_format":"b64_json"}`)
 	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewReader(body))
@@ -1133,8 +1134,10 @@ func TestOpenAIGatewayServiceForwardImages_OAuth429SwitchesImmediately(t *testin
 	require.Nil(t, result)
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
-	require.False(t, failoverErr.RetryableOnSameAccount)
-	require.Zero(t, failoverErr.SameAccountRetryDelay)
+	require.True(t, failoverErr.RetryableOnSameAccount)
+	require.True(t, failoverErr.IsOpenAIOAuth429Retry())
+	require.Equal(t, 3, failoverErr.SameAccountRetryMax)
+	require.Equal(t, 500*time.Millisecond, failoverErr.SameAccountRetryDelay)
 	require.True(t, failoverErr.SameAccountRetryDeadline.IsZero())
 }
 

@@ -349,3 +349,53 @@ func TestHTTPWSPolicyBackgroundRejectionNeverDispatchesOrAuthorizesFailover(t *t
 		}
 	}
 }
+
+func TestHTTPWSPolicyOAuthHandshake429UsesHandlerBudget(t *testing.T) {
+	for _, quota := range []bool{false, true} {
+		t.Run(fmt.Sprintf("quota_%t", quota), func(t *testing.T) {
+			svc, account, upstream := newHTTPWSPolicyTestService(t, "https://unused.example")
+			account.Type = AccountTypeOAuth
+			account.Credentials = map[string]any{"access_token": "oauth-test-token", "chatgpt_account_id": "quota-test"}
+			account.Extra = map[string]any{"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeCtxPool}
+			body := `{"error":{"type":"rate_limit_error","message":"slow down"}}`
+			if quota {
+				body = `{"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}`
+			}
+			dialer := &httpWSTestDialer{status: http.StatusTooManyRequests, errorBody: body}
+			svc.getOpenAIWSConnPool().setClientDialerForTest(dialer)
+			c, rec := newHTTPWSPolicyTestContext("/v1/responses")
+			result, err := svc.Forward(context.Background(), c, account, []byte(`{"model":"gpt-6.1-sol","stream":false,"instructions":"Answer briefly","input":"hello"}`))
+			require.Nil(t, result)
+			var failover *UpstreamFailoverError
+			require.ErrorAs(t, err, &failover)
+			require.Equal(t, http.StatusTooManyRequests, failover.StatusCode)
+			require.Equal(t, !quota, failover.RetryableOnSameAccount)
+			require.Equal(t, !quota, failover.IsOpenAIOAuth429Retry())
+			require.True(t, failover.ShouldRetryNextAccount())
+			require.Equal(t, 1, dialer.count, "one Forward must not hide extra handshake retries")
+			require.Empty(t, upstream.requests, "429 must not trigger same-account HTTP fallback")
+			require.Empty(t, rec.Body.String())
+		})
+	}
+}
+
+func TestHTTPWSPolicyOAuthDispatched429RemainsNonReplayable(t *testing.T) {
+	svc, account, upstream := newHTTPWSPolicyTestService(t, "https://unused.example")
+	account.Type = AccountTypeOAuth
+	account.Credentials = map[string]any{"access_token": "oauth-test-token", "chatgpt_account_id": "sent-test"}
+	account.Extra = map[string]any{"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeCtxPool}
+	dialer := &httpWSTestDialer{events: []string{`{"type":"response.failed","response":{"id":"resp_sent","status":"failed","error":{"code":"rate_limit_exceeded","message":"slow down"}}}`}}
+	svc.getOpenAIWSConnPool().setClientDialerForTest(dialer)
+	c, _ := newHTTPWSPolicyTestContext("/v1/responses")
+	_, err := svc.Forward(context.Background(), c, account, []byte(`{"model":"gpt-6.1-sol","stream":true,"instructions":"Answer briefly","input":"hello"}`))
+	require.Error(t, err)
+	var failover *UpstreamFailoverError
+	if errors.As(err, &failover) {
+		require.False(t, failover.RetryableOnSameAccount)
+		require.False(t, failover.ShouldRetryNextAccount())
+	}
+	require.Equal(t, 1, dialer.count)
+	require.Len(t, dialer.conns, 1)
+	require.Len(t, dialer.conns[0].writes, 1)
+	require.Empty(t, upstream.requests)
+}

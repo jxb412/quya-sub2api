@@ -280,8 +280,20 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
-			return h.gatewayService.ForwardAsChatCompletions(c.Request.Context(), c, account, forwardBody, promptCacheKey, "")
+			return h.forwardWithOpenAIOAuth429Retries(c, &account, openAIOAuth429RetryOptions{
+				ctx:     service.ContextWithSelectionProfitGate(c.Request.Context(), selection),
+				groupID: apiKey.GroupID, platform: requestPlatform, model: forwardModel,
+				capability:        service.OpenAIEndpointCapabilityChatCompletions,
+				completedSwitches: switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				canReplay: func(*service.UpstreamFailoverError) bool { return c.Writer.Size() == writerSizeBeforeForward },
+				audit:     h.openAIOAuthRetryAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIChat, reqModel, body),
+			}, func(current *service.Account) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.ForwardAsChatCompletions(c.Request.Context(), c, current, forwardBody, promptCacheKey, "")
+			})
 		}()
+		if errors.Is(err, errOpenAIOAuthRetryAuditBlocked) {
+			return
+		}
 		var cyberBlockBodyChat []byte
 		if service.GetOpsCyberPolicy(c) != nil {
 			cyberBlockBodyChat = body
@@ -351,7 +363,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 				)
 			} else {
 				var failoverErr *service.UpstreamFailoverError
-				if errors.As(err, &failoverErr) {
+				if errors.As(err, &failoverErr) && !openAIForwardResultPreventsReplay(result) {
 					if failoverClientGone(c) {
 						reqLog.Info("openai_chat_completions.failover_aborted_client_disconnected",
 							zap.Int64("account_id", account.ID),
@@ -372,7 +384,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 						return
 					}
 					// Pool mode: retry on the same account
-					if failoverErr.RetryableOnSameAccount {
+					if failoverErr.RetryableOnSameAccount && !failoverErr.IsOpenAIOAuth429Retry() {
 						retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
 						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
 							sameAccountRetryCount[account.ID]++

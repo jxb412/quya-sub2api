@@ -433,6 +433,15 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverError(
 	upstreamMsg string,
 	shouldDisable bool,
 	retryableOnSameAccount bool,
+	canonicalModel ...string,
+) *UpstreamFailoverError {
+	return s.newOpenAIAccountFailoverErrorWithClassificationHeaders(account, statusCode, responseHeaders, responseHeaders, responseBody, upstreamMsg, shouldDisable, retryableOnSameAccount, canonicalModel...)
+}
+
+func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHeaders(
+	account *Account, statusCode int, responseHeaders, classificationHeaders http.Header,
+	responseBody []byte, upstreamMsg string, shouldDisable, retryableOnSameAccount bool,
+	canonicalModel ...string,
 ) *UpstreamFailoverError {
 	failoverErr := newOpenAIUpstreamFailoverError(
 		statusCode,
@@ -446,11 +455,20 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverError(
 		failoverErr.RetryableOnSameAccount = false
 	}
 	if statusCode == http.StatusTooManyRequests && isOpenAIOAuthAccount(account) {
-		// 2026-11-30: OAuth/SetupToken 429 retries on another account immediately,
-		// including capacity shedding and stream-terminal 429 signals. API-key
-		// pool retries and request-scoped health classification remain unchanged.
+		// 2026-12-01: ordinary OAuth 429 gets three retries on the original
+		// account, 500ms apart. No shared timer; quota/model cooldowns skip retries.
 		failoverErr.RetryableOnSameAccount = false
 		failoverErr.SameAccountRetryDelay = 0
+		if !shouldDisable && !failoverErr.IsCredentialFailure() &&
+			!isCodexSparkModel(firstRequestedModel(canonicalModel)) &&
+			!isOpenAIImageRateLimitError(statusCode, responseBody) &&
+			!s.isOpenAIAccountRuntimeBlocked(account) &&
+			shouldDeferOpenAIOAuth429Cooldown(account, classificationHeaders, responseBody) {
+			failoverErr.RetryableOnSameAccount = true
+			failoverErr.SameAccountRetryDelay = openAIOAuth429SameAccountRetryDelay
+			failoverErr.SameAccountRetryMax = openAIOAuth429MaxSameAccountRetries
+			failoverErr.openAIOAuth429RetryAccountID = account.ID
+		}
 	}
 	return failoverErr
 }

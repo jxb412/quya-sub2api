@@ -553,7 +553,7 @@ func TestOpenAIWSErrorHTTPStatusFromRaw_UsageLimitReachedIs429(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, openAIWSErrorHTTPStatusFromRaw("rate_limit_exceeded", ""))
 }
 
-func TestOpenAIWSRateLimitFailoverError_OAuthSwitchesImmediately(t *testing.T) {
+func TestOpenAIWSRateLimitFailoverError_OAuthRetriesSameAccountWithBoundedBudget(t *testing.T) {
 	svc := &OpenAIGatewayService{}
 	headers := http.Header{"Retry-After": []string{"30"}}
 	body := []byte(`{"error":{"type":"rate_limit_error","message":"limited"}}`)
@@ -563,9 +563,11 @@ func TestOpenAIWSRateLimitFailoverError_OAuthSwitchesImmediately(t *testing.T) {
 		Platform: PlatformOpenAI,
 		Type:     AccountTypeOAuth,
 	}, headers, body, "limited")
-	require.False(t, oauthErr.RetryableOnSameAccount)
+	require.True(t, oauthErr.RetryableOnSameAccount)
+	require.True(t, oauthErr.IsOpenAIOAuth429Retry())
+	require.Equal(t, 3, oauthErr.SameAccountRetryMax)
 	require.True(t, oauthErr.SameAccountRetryDeadline.IsZero())
-	require.Zero(t, oauthErr.SameAccountRetryDelay)
+	require.Equal(t, 500*time.Millisecond, oauthErr.SameAccountRetryDelay)
 	require.Equal(t, body, oauthErr.ResponseBody)
 	require.Equal(t, "30", oauthErr.ResponseHeaders.Get("Retry-After"))
 

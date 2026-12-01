@@ -194,8 +194,20 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			if accountRelease != nil {
 				defer accountRelease()
 			}
-			return h.gatewayService.ForwardAlphaSearch(c.Request.Context(), c, account, forwardBody)
+			return h.forwardWithOpenAIOAuth429Retries(c, &account, openAIOAuth429RetryOptions{
+				ctx:     service.ContextWithSelectionProfitGate(c.Request.Context(), selection),
+				groupID: apiKey.GroupID, platform: service.PlatformOpenAI, model: requestedModel,
+				capability:        service.OpenAIEndpointCapabilityAlphaSearch,
+				completedSwitches: switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				canReplay: func(_ *service.UpstreamFailoverError) bool { return c.Writer.Size() == writerSizeBeforeForward },
+				audit:     h.openAIOAuthRetryAudit(c, reqLog, apiKey, subject, "openai_alpha_search", requestedModel, body),
+			}, func(current *service.Account) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.ForwardAlphaSearch(c.Request.Context(), c, current, forwardBody)
+			})
 		}()
+		if errors.Is(err, errOpenAIOAuthRetryAuditBlocked) {
+			return
+		}
 		service.SetOpsLatencyMs(c, service.OpsResponseLatencyMsKey, time.Since(forwardStart).Milliseconds())
 
 		if err == nil {
@@ -207,7 +219,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 		}
 
 		var failoverErr *service.UpstreamFailoverError
-		if !errors.As(err, &failoverErr) {
+		if openAIForwardResultPreventsReplay(result) || !errors.As(err, &failoverErr) {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), false, nil, err)
 			if failoverClientGone(c) {
 				reqLog.Info("openai_alpha_search.forward_aborted_client_disconnected", zap.Int64("account_id", account.ID), zap.Error(err))
@@ -232,7 +244,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			)
 			return
 		}
-		if failoverErr.RetryableOnSameAccount {
+		if failoverErr.RetryableOnSameAccount && !failoverErr.IsOpenAIOAuth429Retry() {
 			retryLimit := account.GetPoolModeRetryCount()
 			if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
 				sameAccountRetryCount[account.ID]++

@@ -1,8 +1,8 @@
 # Quya 自定义功能维护说明
 
-更新日期：2026-11-30。本文供代码维护和上游合并使用，不是客户使用文档，也不表示所述候选代码已经部署。
+更新日期：2026-12-01。本文供代码维护和上游合并使用，不是客户使用文档，也不表示所述候选代码已经部署。
 
-当前以 Quya `6147a62b9` 为本地基线，合入官方 `v0.2.26`（`9494105c7`）。保留订阅重置、分组零新增提示词、账号禁用同步调用、API Key 同步请求使用上游流式及非流式响应恢复等功能；工具调用协议修复以官方实现为主，OpenAI OAuth 429 调整为立即换号。候选版本为 `0.4.30-quya.1`，实际发布以提交、镜像摘要和验证记录为准。
+当前以 Quya `57673132c` 为本地基线，已合入官方 `v0.2.26`（`9494105c7`）。保留订阅重置、分组零新增提示词、账号禁用同步调用、API Key 同步请求使用上游流式及非流式响应恢复等功能；工具调用协议修复以官方实现为主。2026-12-01 按新要求将 OpenAI OAuth 普通 429 改为原账号最多三次重试后有限换号，明确配额耗尽直接换号。候选版本为 `0.4.30-quya.2`，实际发布以提交、镜像摘要和验证记录为准。
 
 官方仓库：https://github.com/Wei-Shaw/sub2api
 
@@ -114,7 +114,7 @@
 | 显式 `ctx_pool` 的 HTTP 转上游 WS | 配置选择 ctx_pool 时，通过上游 Responses WS 池承接支持的 HTTP 生成请求，客户端 JSON/SSE 形式保持原样 | `backend/internal/service/openai_http_ws_policy.go`；`backend/internal/service/openai_http_ws_transport.go`；`backend/internal/service/openai_ws_protocol_resolver.go` | 仅旧布尔开关不代表显式选择 ctx_pool；会话隔离和禁止重复派发必须保留 |
 | GPT-6.2 提示词缓存适配 | Sol/Astra 系列保留稳定 developer 前缀适配，显式客户 instructions 保留，续聊不重复补默认前缀 | `backend/internal/service/openai_codex_transform.go` | 不能扩散到旧模型/compact；零新增提示词优先；缓存命中仍由上游决定 |
 | OAuth 客户端身份和指纹 | 维护 UA、版本、originator 一致性；可选指纹策略维持账号稳定身份 | `backend/internal/service/openai_codex_identity.go`；`backend/internal/service/openai_codex_fingerprint.go`；`backend/internal/service/setting_gateway_runtime.go` | 不把单请求追踪 ID 固化成可复用连接身份，也不取消必要的会话隔离 |
-| OAuth 429 处理 | OpenAI OAuth/SetupToken 遇到 429 不在原账号重试，直接进入换号；删除旧两分钟重试窗口，保留已有冷却与最多三个失败候选账号的预算 | `backend/internal/service/openai_account_runtime_block_fastpath.go`；`backend/internal/service/openai_gateway_upstream_errors.go`；`backend/internal/handler/openai_gateway_handler.go` | API Key 池重试配置不变；明确配额耗尽仍采用 reset 时间；模型容量限流、Spark 影子保留各自健康状态隔离；已派发 WS 的防重放边界优先 |
+| OAuth 429 处理 | OpenAI OAuth/SetupToken 普通 429 在当前账号最多重试三次、间隔 500ms，耗尽后最多换号两次；明确配额耗尽直接换号；计数仅属于当前请求，不恢复旧两分钟共享窗口 | `backend/internal/service/openai_account_runtime_block_fastpath.go`；`backend/internal/service/openai_gateway_upstream_errors.go`；`backend/internal/handler/openai_gateway_handler.go` | 具体边界见 [429 保留规则](QUYA-OAUTH429-BOUNDED-RETRY-20261201.md)；API Key 池配置不变，同号重试不能重新随机选号；配额 reset、模型/Spark 隔离和 WS 防重放必须保留 |
 | 官方工具调用兼容 | 以 v0.2.26 的缺省/null index 分槽、对象 arguments、assistant commentary、流式工具名恢复、length 终态和 Gemini thought_signature 处理为主；本地同步 SSE 聚合器对齐官方缺省索引规则 | `backend/internal/pkg/apicompat/`；`backend/internal/service/gateway_tool_rewrite_stream.go`；`backend/internal/service/openai_sync_upstream_chat.go` | 保留零注入策略及本地同步聚合的计费/不完整输出恢复，不用旧工具补丁覆盖官方修复 |
 | Codex 独立上下文兼容 | 合入官方 terminal_info 处理，保留 Quya 针对 browser_tabs 的明文上下文兼容及缺 call_id 的同名歧义保护 | `backend/internal/handler/openai_page_context.go` | 不放宽普通工具调用校验，不误认同名未配对调用；此逻辑不能解密上游加密内容 |
 | 风控账号范围和 PRO 家族 | 支持按账号、凭据类型和套餐筛选；PRO 包括 pro20/pro200/pro500 等已知枚举与规范化写法 | `backend/internal/service/content_moderation.go`；`backend/internal/service/content_moderation_pro_plan_test.go`；`frontend/src/views/admin/RiskControlView.vue` | 不是任意 `pro*` 前缀匹配，避免把 professional 等类型误算为 PRO |
@@ -195,7 +195,7 @@ GPT-6.2 的最初价格补丁已经由后续官方完整档位/上下文/缓存�
 6. 原生订阅预览、重复点击、购买记录变化、多份续购、旧请求延迟结算及共享缓存；已撤销接口不应重新变为 PHP 的依赖。
 7. 共享 Redis 下单实例重启不删除另一实例有效并发记录；上游模型/价格更新不覆盖管理员价格配置。
 8. API Key 同步上游流式开关打开/关闭、Responses 普通/透传及 Chat/Messages 转换；禁用同步优先、ctx_pool 优先级、compact/后台/原生 WS 排除；上游 SSE 聚合后客户端仍收到对应协议 JSON，真实及估算用量均正确结算。
-9. OpenAI OAuth/SetupToken 普通、容量限流和流终态 429 不进入同账号重试；API Key 池重试、明确配额 reset、Spark 隔离和 WS 防重放保持原行为；没有可用候选时返回现有错误，不绕过账号/分组限制。
+9. OpenAI OAuth/SetupToken 普通 429 首发加最多三次原账号重试（固定 500ms 间隔），耗尽后最多换号两次；明确配额耗尽直接切号；成功/取消/已有语义输出立即停止重试。不能在重试前写入普通账号冷却导致提前换号，耗尽后的短冷却不能覆盖更长的配额 reset；API Key 池、Spark 隔离和 WS 防重放保持原行为。
 10. 官方工具调用协议回归与本地同步聚合同时验证：缺省/null index、多工具、显式索引交错、重复 ID/名称、对象参数，以及 browser_tabs/terminal_info 的严格识别。
 
 本文不记录发布完成状态。实际部署范围、提交、镜像摘要、迁移执行情况和实测结果由对应发布记录给出。

@@ -1245,6 +1245,12 @@ func (s *RateLimitService) handleCustomErrorCode(ctx context.Context, account *A
 // handle429 处理429限流错误
 // 解析响应头获取重置时间，标记账号为限流状态
 func (s *RateLimitService) handle429(ctx context.Context, account *Account, headers http.Header, responseBody []byte) {
+	// 2026-12-01: the OpenAI gateway owns three request-local transient retries;
+	// defer only its ordinary-429 cooldown, never direct calls or quota exhaustion.
+	if deferred, _ := ctx.Value(openAIOAuth429DeferCooldownKey{}).(bool); deferred &&
+		shouldDeferOpenAIOAuth429Cooldown(account, headers, responseBody) {
+		return
+	}
 	// Spark 影子：限流/熔断状态 100% 由 QueryUsage(/wham/usage body 的 codex_bengalfox)驱动。
 	// /responses 的 429 携带的 x-codex-*/usage_limit_reached 是 global codex 道(plan/spec §8),
 	// 套到影子会把 spark 误耦合到 global 窗口——即便 spark 仍有配额也会被冷却到 global reset,
@@ -1317,7 +1323,11 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 		switch account.Platform {
 		case PlatformOpenAI:
 			// 尝试解析 OpenAI 的 usage_limit_reached 错误
-			if resetAt := parseOpenAIRateLimitResetTime(responseBody); resetAt != nil {
+			resetAt := parseOpenAIRateLimitResetTime(responseBody)
+			if isOpenAIOAuthAccount(account) {
+				resetAt = parseOpenAIOAuth429BodyResetTime(responseBody)
+			}
+			if resetAt != nil {
 				resetTime := time.Unix(*resetAt, 0)
 				s.notifyAccountSchedulingBlocked(account, resetTime, "429")
 				if err := s.accountRepo.SetRateLimited(ctx, account.ID, resetTime); err != nil {

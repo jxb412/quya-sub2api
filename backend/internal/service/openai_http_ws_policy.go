@@ -130,6 +130,11 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 	if err != nil && attempt.used.Load() && !attempt.fallback.Load() {
 		var failover *UpstreamFailoverError
 		if errors.As(err, &failover) {
+			// 2026-12-01: an OAuth handshake 429 has not submitted generation.
+			// Its retries belong to the handler's fixed budget, including quota failover.
+			if isOpenAIOAuthAccount(account) && failover.StatusCode == http.StatusTooManyRequests && !attempt.sent.Load() {
+				return result, err
+			}
 			// Keep the upstream status/error envelope for normal handler mapping,
 			// but prevent replay after dispatch or an adapter validation failure.
 			stopped := *failover
@@ -172,6 +177,11 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 	}
 	for i := 0; i <= 3; i++ {
 		resp, err := s.doOpenAIHTTPWSPool(req, proxyURL, account)
+		if resp != nil && resp.StatusCode == http.StatusTooManyRequests && isOpenAIOAuthAccount(account) && !attempt.sent.Load() {
+			// A rate-limit response is not a connection failure: do not multiply
+			// the handler's three retries or fall back to HTTP on the same account.
+			return resp, true, err
+		}
 		if attempt.sent.Load() {
 			logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] upstream=websocket account=%d connection_attempt=%d", account.ID, i+1)
 			return resp, true, err

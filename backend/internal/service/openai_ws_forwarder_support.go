@@ -714,15 +714,21 @@ func openAIWSSemantic429Headers(account *Account, model string, headers http.Hea
 	return nil
 }
 
-func (s *OpenAIGatewayService) newOpenAIWSRateLimitFailoverError(account *Account, headers http.Header, responseBody []byte, message string) *UpstreamFailoverError {
-	return s.newOpenAIAccountFailoverError(
+func (s *OpenAIGatewayService) newOpenAIWSRateLimitFailoverError(account *Account, headers http.Header, responseBody []byte, message string, canonicalModel ...string) *UpstreamFailoverError {
+	classificationHeaders := headers
+	if len(responseBody) > 0 {
+		classificationHeaders = openAIWSSemantic429Headers(account, firstRequestedModel(canonicalModel), headers)
+	}
+	return s.newOpenAIAccountFailoverErrorWithClassificationHeaders(
 		account,
 		http.StatusTooManyRequests,
 		headers,
+		classificationHeaders,
 		responseBody,
 		strings.TrimSpace(message),
 		false,
 		false,
+		canonicalModel...,
 	)
 }
 

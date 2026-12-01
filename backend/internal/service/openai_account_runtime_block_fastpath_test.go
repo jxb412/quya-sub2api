@@ -15,16 +15,27 @@ import (
 
 type oauth429RateLimitRepo struct {
 	mockAccountRepoForGemini
-	setRateLimitedCalls       int
-	lastRateLimitedUntil      time.Time
-	setModelRateLimitCalls    int
-	lastModelRateLimitKey     string
-	lastModelRateLimitedUntil time.Time
+	setRateLimitedCalls        int
+	lastRateLimitedUntil       time.Time
+	setRateLimitedIfLaterCalls int
+	lastRateLimitContextError  error
+	setModelRateLimitCalls     int
+	lastModelRateLimitKey      string
+	lastModelRateLimitedUntil  time.Time
 }
 
 func (r *oauth429RateLimitRepo) SetRateLimited(_ context.Context, _ int64, until time.Time) error {
 	r.setRateLimitedCalls++
 	r.lastRateLimitedUntil = until
+	return nil
+}
+
+func (r *oauth429RateLimitRepo) SetRateLimitedIfLater(ctx context.Context, _ int64, until time.Time) error {
+	r.setRateLimitedIfLaterCalls++
+	r.lastRateLimitContextError = ctx.Err()
+	if until.After(r.lastRateLimitedUntil) {
+		r.lastRateLimitedUntil = until
+	}
 	return nil
 }
 
@@ -35,7 +46,7 @@ func (r *oauth429RateLimitRepo) SetModelRateLimit(_ context.Context, _ int64, sc
 	return nil
 }
 
-func TestOpenAI429FastPath_BlocksOAuthLikeAccountsImmediately(t *testing.T) {
+func TestOpenAI429FastPath_DefersOAuthLikeCooldownUntilRequestRetriesExhausted(t *testing.T) {
 	for _, accountType := range []string{AccountTypeOAuth, AccountTypeSetupToken} {
 		t.Run(accountType, func(t *testing.T) {
 			repo := &oauth429RateLimitRepo{}
@@ -49,12 +60,19 @@ func TestOpenAI429FastPath_BlocksOAuthLikeAccountsImmediately(t *testing.T) {
 			failoverErr := svc.newOpenAIAccountFailoverError(account, http.StatusTooManyRequests, nil, body, "try again", shouldDisable, false)
 
 			require.False(t, shouldDisable)
-			require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
-			require.Equal(t, 1, repo.setRateLimitedCalls)
-			require.False(t, failoverErr.RetryableOnSameAccount)
+			require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+			require.Zero(t, repo.setRateLimitedCalls)
+			require.True(t, failoverErr.RetryableOnSameAccount)
+			require.True(t, failoverErr.IsOpenAIOAuth429Retry())
+			require.Equal(t, 3, failoverErr.SameAccountRetryMax)
 			require.True(t, failoverErr.ShouldRetryNextAccount())
 			require.True(t, failoverErr.SameAccountRetryDeadline.IsZero())
-			require.Zero(t, failoverErr.SameAccountRetryDelay)
+			require.Equal(t, 500*time.Millisecond, failoverErr.SameAccountRetryDelay)
+
+			svc.MarkOpenAIOAuth429RetriesExhausted(context.Background(), account, failoverErr)
+			require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+			require.Equal(t, 1, repo.setRateLimitedIfLaterCalls)
+			require.Less(t, time.Until(repo.lastRateLimitedUntil), time.Minute)
 		})
 	}
 }
@@ -253,9 +271,8 @@ func TestOpenAIWSErrorEvent_OrdinaryModelIgnoresHandshakeQuotaHeaders(t *testing
 
 	svc.persistOpenAIWSRateLimitSignal(context.Background(), account, headers, payload, "rate_limit_exceeded", "rate_limit_error", "quota exhausted", "gpt-5.3-codex")
 
-	require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
-	require.Equal(t, 1, repo.setRateLimitedCalls)
-	require.Less(t, time.Until(repo.lastRateLimitedUntil), time.Minute)
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+	require.Zero(t, repo.setRateLimitedCalls)
 }
 
 func TestOpenAIWSErrorEvent_SparkQuotaUsesHandshakeQuotaHeaders(t *testing.T) {
@@ -319,6 +336,10 @@ func TestOpenAIStream429IgnoresSuccessfulQuotaSnapshotHeaders(t *testing.T) {
 
 	require.Equal(t, http.StatusTooManyRequests, status)
 	require.False(t, disabled)
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+	failoverErr := svc.newOpenAIStreamFailoverErrorWithModel(nil, account, false, "", payload, "slow down", "gpt-6.2-sol", headers)
+	require.True(t, failoverErr.IsOpenAIOAuth429Retry())
+	svc.MarkOpenAIOAuth429RetriesExhausted(context.Background(), account, failoverErr)
 	require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	value, ok := svc.openaiAccountRuntimeBlockUntil.Load(account.ID)
 	require.True(t, ok)
@@ -669,7 +690,7 @@ func TestOpenAIOAuth429_MatchingModelTempRuleAvoidsAccountRuntimeBlock(t *testin
 	require.Equal(t, "gpt-5.4", repo.modelRateLimitCalls[0].scope)
 }
 
-func TestOpenAIOAuth429_NonmatchingModelTempRuleKeepsAccountRuntimeBlock(t *testing.T) {
+func TestOpenAIOAuth429_NonmatchingModelTempRuleDefersAccountRuntimeBlock(t *testing.T) {
 	repo := &modelNotFoundAccountRepoStub{}
 	svc := &OpenAIGatewayService{
 		rateLimitService: &RateLimitService{accountRepo: repo},
@@ -694,7 +715,7 @@ func TestOpenAIOAuth429_NonmatchingModelTempRuleKeepsAccountRuntimeBlock(t *test
 	)
 
 	require.False(t, shouldDisable)
-	require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	require.Empty(t, repo.modelRateLimitCalls)
 }
 
@@ -829,7 +850,7 @@ func TestShouldStopOpenAIOAuth429Failover_TracksOneGrokFollowupAttempt(t *testin
 	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(apiKeyAccount, http.StatusTooManyRequests, 2, &state))
 }
 
-func TestOpenAIOAuth429_ImmediateSwitchOverridesCapacityRetryOnlyForOAuth(t *testing.T) {
+func TestOpenAIOAuth429_BoundedRetriesPreserveOtherPolicies(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		accountType string
@@ -837,10 +858,10 @@ func TestOpenAIOAuth429_ImmediateSwitchOverridesCapacityRetryOnlyForOAuth(t *tes
 		capacity    bool
 		wantRetry   bool
 	}{
-		{"oauth_rate_limit", AccountTypeOAuth, http.StatusTooManyRequests, false, false},
-		{"setup_token_rate_limit", AccountTypeSetupToken, http.StatusTooManyRequests, false, false},
-		{"oauth_capacity", AccountTypeOAuth, http.StatusTooManyRequests, true, false},
-		{"setup_token_capacity", AccountTypeSetupToken, http.StatusTooManyRequests, true, false},
+		{"oauth_rate_limit", AccountTypeOAuth, http.StatusTooManyRequests, false, true},
+		{"setup_token_rate_limit", AccountTypeSetupToken, http.StatusTooManyRequests, false, true},
+		{"oauth_capacity", AccountTypeOAuth, http.StatusTooManyRequests, true, true},
+		{"setup_token_capacity", AccountTypeSetupToken, http.StatusTooManyRequests, true, true},
 		{"api_key_pool_rate_limit", AccountTypeAPIKey, http.StatusTooManyRequests, false, true},
 		{"api_key_pool_capacity", AccountTypeAPIKey, http.StatusTooManyRequests, true, true},
 		{"oauth_other_capacity", AccountTypeOAuth, http.StatusServiceUnavailable, true, true},
@@ -872,6 +893,13 @@ func TestOpenAIOAuth429_ImmediateSwitchOverridesCapacityRetryOnlyForOAuth(t *tes
 			require.Equal(t, tt.capacity, err.RequestScopedTransient)
 			require.Equal(t, "req_429_switch", err.ResponseHeaders.Get("X-Request-Id"))
 			require.True(t, err.SameAccountRetryDeadline.IsZero())
+			if isOpenAIOAuthAccount(account) && tt.status == http.StatusTooManyRequests {
+				require.True(t, err.IsOpenAIOAuth429Retry())
+				require.Equal(t, 3, err.SameAccountRetryMax)
+				require.Equal(t, 500*time.Millisecond, err.SameAccountRetryDelay, "Retry-After must not stretch the bounded retry delay")
+			} else {
+				require.False(t, err.IsOpenAIOAuth429Retry())
+			}
 			if !tt.wantRetry {
 				require.Zero(t, err.SameAccountRetryDelay)
 			}
@@ -882,4 +910,141 @@ func TestOpenAIOAuth429_ImmediateSwitchOverridesCapacityRetryOnlyForOAuth(t *tes
 			}
 		})
 	}
+}
+
+func TestOpenAIOAuth429_QuotaSignalsBypassBoundedRetries(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		headers       http.Header
+		body          string
+		wantLongReset bool
+	}{
+		{"five_hour_exhausted_without_reset", http.Header{"X-Codex-Primary-Used-Percent": {"100"}, "X-Codex-Primary-Window-Minutes": {"300"}}, `{"error":{"type":"rate_limit_error"}}`, false},
+		{"seven_day_exhausted_without_reset", http.Header{"X-Codex-Primary-Used-Percent": {"100"}, "X-Codex-Primary-Window-Minutes": {"10080"}}, `{"error":{"type":"rate_limit_error"}}`, false},
+		{"usage_limit_type_without_reset", nil, `{"error":{"type":"usage_limit_reached"}}`, false},
+		{"usage_limit_code_without_reset", nil, `{"error":{"type":"rate_limit_error","code":"usage_limit_reached"}}`, false},
+		{"quota_code_without_reset", nil, `{"error":{"code":"insufficient_quota"}}`, false},
+		{"nested_usage_limit_without_reset", nil, `{"type":"response.failed","response":{"error":{"code":"usage_limit_reached"}}}`, false},
+		{"explicit_body_reset", nil, `{"error":{"type":"rate_limit_exceeded","resets_in_seconds":3600}}`, true},
+		{"nested_usage_limit_reset", nil, `{"response":{"error":{"type":"rate_limit_error","code":"usage_limit_reached","resets_in_seconds":3600}}}`, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &oauth429RateLimitRepo{}
+			rateLimits := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+			svc := &OpenAIGatewayService{rateLimitService: rateLimits}
+			rateLimits.SetAccountRuntimeBlocker(svc)
+			account := &Account{ID: 910, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+			body := []byte(tt.body)
+			disabled := svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusTooManyRequests, tt.headers, body)
+			err := svc.newOpenAIAccountFailoverError(account, http.StatusTooManyRequests, tt.headers, body, "", disabled, false)
+			require.False(t, err.IsOpenAIOAuth429Retry())
+			require.False(t, err.RetryableOnSameAccount)
+			require.Zero(t, err.SameAccountRetryDelay)
+			require.True(t, err.ShouldRetryNextAccount())
+			require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+			require.Equal(t, 1, repo.setRateLimitedCalls)
+			if tt.wantLongReset {
+				require.Greater(t, time.Until(repo.lastRateLimitedUntil), 59*time.Minute)
+			}
+		})
+	}
+}
+
+func TestOpenAIOAuth429_TransientBudgetsAreRequestLocal(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	account := &Account{ID: 911, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	headers := http.Header{"Retry-After": {"600"}, "X-Codex-Primary-Used-Percent": {"22"}, "X-Codex-Primary-Reset-After-Seconds": {"604800"}, "X-Codex-Primary-Window-Minutes": {"10080"}}
+	body := []byte(`{"error":{"type":"rate_limit_error","message":"usage_limit_reached appears in echoed text only"}}`)
+	for request := 0; request < 2; request++ {
+		for attempt := 0; attempt < 4; attempt++ {
+			disabled := svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusTooManyRequests, headers, body)
+			err := svc.newOpenAIAccountFailoverError(account, http.StatusTooManyRequests, headers, body, "", disabled, false)
+			require.True(t, err.IsOpenAIOAuth429Retry())
+			require.Equal(t, 3, err.SameAccountRetryMax)
+			require.Equal(t, 500*time.Millisecond, err.SameAccountRetryDelay)
+			require.True(t, err.SameAccountRetryDeadline.IsZero())
+			require.False(t, svc.isOpenAIAccountRuntimeBlocked(account), "counts must remain in each request's handler")
+		}
+	}
+}
+
+func TestOpenAIOAuth429_ExhaustedCooldownPreservesConcurrentQuotaReset(t *testing.T) {
+	repo := &oauth429RateLimitRepo{}
+	rateLimits := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+	svc := &OpenAIGatewayService{rateLimitService: rateLimits}
+	rateLimits.SetAccountRuntimeBlocker(svc)
+	account := &Account{ID: 912, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	err := svc.newOpenAIAccountFailoverError(account, http.StatusTooManyRequests, nil, []byte(`{"error":{"type":"rate_limit_error"}}`), "", false, false)
+	require.True(t, err.IsOpenAIOAuth429Retry())
+	later := time.Now().Add(6 * time.Hour)
+	repo.lastRateLimitedUntil = later
+	svc.BlockAccountScheduling(account, later, "concurrent_quota")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.MarkOpenAIOAuth429RetriesExhausted(ctx, account, err)
+	require.Equal(t, 1, repo.setRateLimitedIfLaterCalls)
+	require.Zero(t, repo.setRateLimitedCalls, "do not overwrite a longer reset non-atomically")
+	require.Equal(t, later, repo.lastRateLimitedUntil)
+	require.NoError(t, repo.lastRateLimitContextError, "cooldown persists despite client cancellation")
+	until, ok := svc.openaiAccountRuntimeBlockUntil.Load(account.ID)
+	require.True(t, ok)
+	require.Equal(t, later, until)
+}
+
+func TestOpenAIOAuth429_ExhaustedCooldownRespectsCapacityAndShadowIsolation(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	account := &Account{ID: 913, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	body := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded"}}`)
+	err := svc.newOpenAIAccountFailoverError(account, http.StatusTooManyRequests, nil, body, "", false, false)
+	require.True(t, err.IsOpenAIOAuth429Retry())
+	require.True(t, err.RequestScopedTransient)
+	svc.MarkOpenAIOAuth429RetriesExhausted(context.Background(), account, err)
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+	parentID := account.ID
+	shadow := &Account{ID: 914, Platform: PlatformOpenAI, Type: AccountTypeOAuth, ParentAccountID: &parentID, QuotaDimension: QuotaDimensionSpark}
+	shadowErr := svc.newOpenAIAccountFailoverError(shadow, http.StatusTooManyRequests, nil, []byte(`{"error":{"type":"rate_limit_error"}}`), "", false, false)
+	require.False(t, shadowErr.IsOpenAIOAuth429Retry())
+	require.False(t, shadowErr.RetryableOnSameAccount)
+	svc.MarkOpenAIOAuth429RetriesExhausted(context.Background(), shadow, shadowErr)
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(shadow))
+}
+
+func TestOpenAIOAuth429_StreamAndWSIgnoreHandshakeQuotaForRetryClassification(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	account := &Account{ID: 915, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	headers := http.Header{"X-Codex-Primary-Used-Percent": {"100"}, "X-Codex-Primary-Reset-After-Seconds": {"604800"}, "X-Codex-Primary-Window-Minutes": {"10080"}, "X-Request-Id": {"req_semantic_429"}}
+	body := []byte(`{"type":"error","error":{"type":"rate_limit_error","code":"rate_limit_exceeded"}}`)
+	streamErr := svc.newOpenAIStreamFailoverErrorWithModel(nil, account, false, "", body, "slow down", "gpt-6.2-sol", headers)
+	wsErr := svc.newOpenAIWSRateLimitFailoverError(account, headers, body, "slow down", "gpt-6.2-sol")
+	for _, err := range []*UpstreamFailoverError{streamErr, wsErr} {
+		require.True(t, err.IsOpenAIOAuth429Retry())
+		require.Equal(t, "req_semantic_429", err.ResponseHeaders.Get("X-Request-Id"))
+		require.Equal(t, 500*time.Millisecond, err.SameAccountRetryDelay)
+	}
+	handshakeErr := svc.newOpenAIWSRateLimitFailoverError(account, headers, nil, "rate limited", "gpt-6.2-sol")
+	require.False(t, handshakeErr.IsOpenAIOAuth429Retry(), "a real HTTP handshake 429 must respect its quota headers")
+	sparkErr := svc.newOpenAIWSRateLimitFailoverError(account, headers, body, "rate limited", "gpt-5.3-codex-spark")
+	require.False(t, sparkErr.IsOpenAIOAuth429Retry())
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+}
+
+func TestOpenAIOAuth429_FirstObservationBoundsMixedAccountFollowups(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	oauth := &Account{ID: 916, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	apiKey := &Account{ID: 917, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+	state := OpenAIOAuth429FailoverState{}
+	svc.ObserveOpenAIOAuth429Failover(oauth, http.StatusTooManyRequests, 0, &state)
+	for i := 0; i < 3; i++ {
+		svc.ObserveOpenAIOAuth429Failover(oauth, http.StatusTooManyRequests, 0, &state)
+	}
+	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(oauth, http.StatusInternalServerError, 1, &state))
+	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(apiKey, http.StatusBadGateway, 2, &state))
+	require.True(t, svc.ShouldStopOpenAIOAuth429Failover(apiKey, http.StatusTooManyRequests, 3, &state))
+	require.True(t, svc.ShouldStopOpenAIOAuth429Failover(oauth, http.StatusInternalServerError, 4, &state))
+
+	late := OpenAIOAuth429FailoverState{}
+	svc.ObserveOpenAIOAuth429Failover(oauth, http.StatusTooManyRequests, 2, &late)
+	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(apiKey, http.StatusBadGateway, 3, &late))
+	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(apiKey, http.StatusBadGateway, 4, &late))
+	require.True(t, svc.ShouldStopOpenAIOAuth429Failover(apiKey, http.StatusBadGateway, 5, &late))
 }
