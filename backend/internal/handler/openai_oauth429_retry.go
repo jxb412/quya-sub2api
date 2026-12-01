@@ -56,7 +56,7 @@ func (h *OpenAIGatewayHandler) forwardWithOpenAIOAuth429Retries(
 			return result, err
 		}
 		if retries >= 3 {
-			h.gatewayService.MarkOpenAIOAuth429RetriesExhausted(opts.ctx, *account, failoverErr)
+			h.gatewayService.RecordOpenAIOAuth429RetriesExhausted(*account, failoverErr)
 			return result, err
 		}
 		if !waitOpenAIOAuth429Retry(opts.ctx) || !openAIRequestAllowsFailoverReplay(c) {

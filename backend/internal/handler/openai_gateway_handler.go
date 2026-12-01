@@ -3548,7 +3548,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					continue
 				}
 				if failoverErr.IsOpenAIOAuth429Retry() && sameAccountRetryCount[account.ID] >= 3 && ctx.Err() == nil {
-					h.gatewayService.MarkOpenAIOAuth429RetriesExhausted(ctx, account, failoverErr)
+					h.gatewayService.RecordOpenAIOAuth429RetriesExhausted(account, failoverErr)
 				}
 				if handleWSFailover(account, failoverErr) {
 					break

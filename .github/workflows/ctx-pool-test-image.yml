@@ -39,10 +39,11 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
       # 2026-12-01: ordinary OAuth 429 retries the selected account at most three
-      # times before bounded failover; explicit quota exhaustion switches immediately.
+      # times before bounded failover without an account cooldown; explicit quota
+      # exhaustion switches immediately and preserves its quota reset.
       - name: Verify OpenAI OAuth 429 retry and account switching
         working-directory: backend
-        run: go test -tags=unit ./internal/service ./internal/handler -run 'Test.*(OpenAIOAuth429|OpenAI429FastPath|OpenAIHTTP429|OpenAIStream429|OpenAIStreamFailover|ShouldStopOpenAIOAuth429Failover|OpenAIStreamingResponseFailedRateLimit)' -count=1 -timeout=240s
+        run: go test -tags=unit ./internal/service ./internal/handler -run 'Test.*(OpenAIOAuth429|OpenAI429FastPath|OpenAIHTTP429|OpenAIStream429|OpenAIStreamFailover|ShouldStopOpenAIOAuth429Failover|OpenAIStreamingResponseFailedRateLimit|Handle429)' -count=1 -timeout=240s
       - name: Verify HTTP to WS transport regressions
         working-directory: backend
         run: go test -tags=unit ./internal/service -run 'Test.*(HTTPWS|CtxPool|OpenAIWS|OpenAIClientTransport|OpenAIUpstreamTransport|OpenAIPlugin|CodexStable|PrependCodexStable|ApplyCodexOAuthTransform|ExtractSystemMessagesFromInput|ForcedCodexInstructions)' -count=1

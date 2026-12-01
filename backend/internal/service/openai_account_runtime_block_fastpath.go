@@ -115,11 +115,7 @@ func parseOpenAIOAuth429BodyResetTime(body []byte) *int64 {
 	return nil
 }
 
-// This context flag belongs to one upstream error handling call. It never stores
-// account retry counts; the handler owns the request-local three-retry budget.
-type openAIOAuth429DeferCooldownKey struct{}
-
-func shouldDeferOpenAIOAuth429Cooldown(account *Account, headers http.Header, body []byte) bool {
+func isOrdinaryOpenAIOAuth429(account *Account, headers http.Header, body []byte) bool {
 	if !isOpenAIOAuthAccount(account) || account.IsShadow() {
 		return false
 	}
@@ -237,13 +233,7 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		return false
 	}
 	if statusCode == http.StatusTooManyRequests {
-		if shouldDeferOpenAIOAuth429Cooldown(account, headers, responseBody) {
-			// 2026-12-01: keep the account available for this request's bounded
-			// retries. Explicit account/model policies above still take precedence.
-			stateCtx = context.WithValue(stateCtx, openAIOAuth429DeferCooldownKey{}, true)
-		} else {
-			s.markOpenAIOAuth429RateLimited(stateCtx, account, headers, responseBody)
-		}
+		s.markOpenAIOAuth429RateLimited(stateCtx, account, headers, responseBody)
 	}
 	if s.rateLimitService == nil {
 		return false
@@ -299,9 +289,14 @@ func (s *OpenAIGatewayService) markOpenAIOAuth429RateLimited(ctx context.Context
 	if account.IsShadow() {
 		return
 	}
+	// 2026-12-01: bounded retries exclude an ordinary-429 account only from
+	// the current request. Never pause it for independent requests.
+	if isOrdinaryOpenAIOAuth429(account, headers, responseBody) {
+		return
+	}
 	s.recordOpenAIOAuth429()
-	// Quota exhaustion applies immediately; transient errors enter here only
-	// after the handler exhausts its request-local same-account retry budget.
+	// Explicit quota exhaustion applies immediately; ordinary gateway 429s
+	// bypass this quota cooldown path.
 	_, resetAt := classifyOpenAIOAuth429(headers, responseBody)
 
 	now := time.Now()
@@ -318,47 +313,16 @@ func (s *OpenAIGatewayService) markOpenAIOAuth429RateLimited(ctx context.Context
 	s.BlockAccountScheduling(account, cooldownUntil, "429")
 }
 
-// MarkOpenAIOAuth429RetriesExhausted applies the ordinary-429 cooldown once the
-// handler gives up retrying the current account. It intentionally ignores the
-// response headers: an SSE/WS failure may carry a successful handshake snapshot.
-func (s *OpenAIGatewayService) MarkOpenAIOAuth429RetriesExhausted(ctx context.Context, account *Account, failoverErr *UpstreamFailoverError) {
+// RecordOpenAIOAuth429RetriesExhausted records the exhausted request's telemetry.
+// 2026-12-01: ordinary OAuth 429 only excludes this account from that request's
+// remaining attempts. It must not pause the account for other requests or clear
+// any independently established quota/model/admin restriction.
+func (s *OpenAIGatewayService) RecordOpenAIOAuth429RetriesExhausted(account *Account, failoverErr *UpstreamFailoverError) {
 	if s == nil || !isOpenAIOAuthAccount(account) || account.IsShadow() || !failoverErr.IsOpenAIOAuth429Retry() ||
 		failoverErr.openAIOAuth429RetryAccountID != account.ID || failoverErr.RequestScopedTransient {
 		return
 	}
-	stateCtx, cancel := openAIAccountStateContext(ctx)
-	defer cancel()
-	cooldown := openAIOAuth429FallbackCooldown
-	if s.rateLimitService != nil {
-		var enabled bool
-		cooldown, enabled = s.rateLimitService.get429FallbackCooldown(stateCtx, account)
-		if !enabled || cooldown <= 0 {
-			return
-		}
-	}
-	resetAt := time.Now().Add(cooldown)
-	if account.RateLimitResetAt != nil && account.RateLimitResetAt.After(resetAt) {
-		resetAt = *account.RateLimitResetAt
-	}
 	s.recordOpenAIOAuth429()
-	s.BlockAccountScheduling(account, resetAt, "oauth_429_retries_exhausted")
-	if s.rateLimitService == nil || s.rateLimitService.accountRepo == nil {
-		return
-	}
-	// The concrete repository updates atomically only when extending a reset,
-	// preserving a longer quota reset from another request or server instance.
-	repo := s.rateLimitService.accountRepo
-	var err error
-	if extending, ok := repo.(interface {
-		SetRateLimitedIfLater(context.Context, int64, time.Time) error
-	}); ok {
-		err = extending.SetRateLimitedIfLater(stateCtx, account.ID, resetAt)
-	} else {
-		err = repo.SetRateLimited(stateCtx, account.ID, resetAt)
-	}
-	if err != nil {
-		slog.Warn("openai_oauth_429_exhausted_cooldown_failed", "account_id", account.ID, "error", err)
-	}
 }
 
 func (s *OpenAIGatewayService) BlockAccountScheduling(account *Account, until time.Time, reason string) {

@@ -61,7 +61,7 @@ func TestSetRateLimit429CooldownSettings_EnabledRejectsOutOfRange(t *testing.T) 
 	}
 }
 
-func TestHandle429_FallbackUsesDBSeconds(t *testing.T) {
+func TestHandle429_APIKeyFallbackUsesDBSeconds(t *testing.T) {
 	accountRepo := &rateLimit429AccountRepoStub{}
 	settingRepo := newMockSettingRepo()
 	data, _ := json.Marshal(RateLimit429CooldownSettings{Enabled: true, CooldownSeconds: 12})
@@ -71,7 +71,7 @@ func TestHandle429_FallbackUsesDBSeconds(t *testing.T) {
 	svc := NewRateLimitService(accountRepo, nil, &config.Config{}, nil, nil)
 	svc.SetSettingService(settingSvc)
 
-	account := &Account{ID: 42, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	account := &Account{ID: 42, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 	before := time.Now()
 	svc.handle429(context.Background(), account, http.Header{}, []byte(`{"error":{"type":"rate_limit_error","message":"slow down"}}`))
 	after := time.Now()
@@ -81,7 +81,7 @@ func TestHandle429_FallbackUsesDBSeconds(t *testing.T) {
 	require.True(t, !accountRepo.lastRateLimitReset.Before(before.Add(12*time.Second)) && !accountRepo.lastRateLimitReset.After(after.Add(12*time.Second)))
 }
 
-func TestHandle429_FallbackDisabledSkipsLocalMark(t *testing.T) {
+func TestHandle429_APIKeyFallbackDisabledSkipsLocalMark(t *testing.T) {
 	accountRepo := &rateLimit429AccountRepoStub{}
 	settingRepo := newMockSettingRepo()
 	data, _ := json.Marshal(RateLimit429CooldownSettings{Enabled: false, CooldownSeconds: 12})
@@ -91,10 +91,43 @@ func TestHandle429_FallbackDisabledSkipsLocalMark(t *testing.T) {
 	svc := NewRateLimitService(accountRepo, nil, &config.Config{}, nil, nil)
 	svc.SetSettingService(settingSvc)
 
-	account := &Account{ID: 43, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	account := &Account{ID: 43, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 	svc.handle429(context.Background(), account, http.Header{}, []byte(`{"error":{"type":"rate_limit_error","message":"slow down"}}`))
 
 	require.Zero(t, accountRepo.rateLimitCalls)
+}
+
+func TestOpenAIOAuth429_DirectRateLimitHandlingNeverCoolsOrdinaryRequests(t *testing.T) {
+	for _, accountType := range []string{AccountTypeOAuth, AccountTypeSetupToken} {
+		t.Run(accountType, func(t *testing.T) {
+			repo := &rateLimit429AccountRepoStub{}
+			settings := newMockSettingRepo()
+			settings.data[SettingKeyRateLimit429CooldownSettings] = `{"enabled":true,"cooldown_seconds":12}`
+			svc := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+			svc.SetSettingService(NewSettingService(settings, &config.Config{}))
+			gateway := &OpenAIGatewayService{rateLimitService: svc}
+			svc.SetAccountRuntimeBlocker(gateway)
+			account := &Account{ID: 47, Platform: PlatformOpenAI, Type: accountType}
+			body := []byte(`{"error":{"type":"rate_limit_error","message":"slow down"}}`)
+
+			for attempt := 0; attempt < 4; attempt++ {
+				require.False(t, svc.HandleUpstreamError(context.Background(), account, 429, nil, body, "gpt-6.2-sol"))
+			}
+			require.Zero(t, repo.rateLimitCalls, "the global fallback setting must not cool ordinary OAuth requests")
+			require.False(t, gateway.isOpenAIAccountRuntimeBlocked(account))
+
+			// A concurrent real quota must neither be cleared nor shortened.
+			quotaReset := time.Now().Add(6 * time.Hour)
+			account.RateLimitResetAt = &quotaReset
+			gateway.BlockAccountScheduling(account, quotaReset, "quota")
+			svc.handle429(context.Background(), account, nil, body)
+			require.Zero(t, repo.rateLimitCalls)
+			require.Equal(t, quotaReset, *account.RateLimitResetAt)
+			until, exists := gateway.openaiAccountRuntimeBlockUntil.Load(account.ID)
+			require.True(t, exists)
+			require.Equal(t, quotaReset, until)
+		})
+	}
 }
 
 // Anthropic 无 reset 头的 429（如 Extra usage required）也应走兜底冷却，

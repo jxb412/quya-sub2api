@@ -1245,10 +1245,10 @@ func (s *RateLimitService) handleCustomErrorCode(ctx context.Context, account *A
 // handle429 处理429限流错误
 // 解析响应头获取重置时间，标记账号为限流状态
 func (s *RateLimitService) handle429(ctx context.Context, account *Account, headers http.Header, responseBody []byte) {
-	// 2026-12-01: the OpenAI gateway owns three request-local transient retries;
-	// defer only its ordinary-429 cooldown, never direct calls or quota exhaustion.
-	if deferred, _ := ctx.Value(openAIOAuth429DeferCooldownKey{}).(bool); deferred &&
-		shouldDeferOpenAIOAuth429Cooldown(account, headers, responseBody) {
+	// 2026-12-01: ordinary OpenAI OAuth 429 is request-local, even after three
+	// retries. Cover direct callers such as input-token counting as well as the
+	// generation gateway. Explicit quotas and custom rules keep their handling.
+	if isOrdinaryOpenAIOAuth429(account, headers, responseBody) {
 		return
 	}
 	// Spark 影子：限流/熔断状态 100% 由 QueryUsage(/wham/usage body 的 codex_bengalfox)驱动。

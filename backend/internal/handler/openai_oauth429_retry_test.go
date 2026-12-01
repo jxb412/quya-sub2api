@@ -126,7 +126,7 @@ func TestOpenAIOAuth429HandlerBoundedRetries(t *testing.T) {
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, oauth429HandlerRequest(path, false))
 			require.Equal(t, []int64{1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3}, upstream.accountHits(), rec.Body.String())
-			require.Equal(t, []int64{1, 2, 3}, repo.rateLimitedAccountIDs())
+			require.Empty(t, repo.rateLimitedAccountIDs(), "ordinary OAuth 429 retries must never persist account cooldowns")
 			require.Equal(t, 3, repo.selectorCalls(), "same-account retries must not reenter the scheduler")
 			require.EqualValues(t, 3, atomic.LoadInt32(&upstream.acquired))
 			require.EqualValues(t, 3, atomic.LoadInt32(&upstream.slots.releaseAccountCalled))
@@ -139,6 +139,17 @@ func TestOpenAIOAuth429HandlerBoundedRetries(t *testing.T) {
 					require.GreaterOrEqual(t, upstream.times[i].Sub(upstream.times[i-1]), 490*time.Millisecond)
 				}
 			}
+			// A separate client request can immediately use the first account;
+			// exclusion and retry counters belong only to the failed request.
+			upstream.respond = func(_ int64, _ int) (int, string, string) { return oauth429SuccessResponse() }
+			next := httptest.NewRecorder()
+			router.ServeHTTP(next, oauth429HandlerRequest(path, false))
+			require.Equal(t, http.StatusOK, next.Code, next.Body.String())
+			hits := upstream.accountHits()
+			require.Len(t, hits, 13)
+			require.EqualValues(t, 1, hits[12], "no account cooldown must remain after the first request exhausts retries")
+			require.Empty(t, repo.rateLimitedAccountIDs())
+			require.Len(t, upstream.usageLogs, 1)
 		})
 	}
 }
@@ -187,13 +198,14 @@ func TestOpenAIOAuth429HandlerMessagesSSEBeforeContent(t *testing.T) {
 
 func TestOpenAIOAuth429HandlerQuotaAndMixedPool(t *testing.T) {
 	t.Run("quota skips same-account retries", func(t *testing.T) {
-		_, upstream, router := newOAuth429HandlerFixture(t)
+		repo, upstream, router := newOAuth429HandlerFixture(t)
 		upstream.respond = func(_ int64, _ int) (int, string, string) {
 			return 429, `{"error":{"code":"insufficient_quota","message":"Quota exhausted"}}`, "application/json"
 		}
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, oauth429HandlerRequest("/openai/v1/responses", false))
 		require.Equal(t, []int64{1, 2, 3}, upstream.accountHits(), rec.Body.String())
+		require.Equal(t, []int64{1, 2, 3}, repo.rateLimitedAccountIDs(), "explicit quota exhaustion still persists account cooldowns")
 	})
 	t.Run("API-key and 500 cannot reopen cross-account budget", func(t *testing.T) {
 		repo, upstream, router := newOAuth429HandlerFixture(t)

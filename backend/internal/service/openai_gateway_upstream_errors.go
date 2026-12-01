@@ -463,7 +463,7 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 			!isCodexSparkModel(firstRequestedModel(canonicalModel)) &&
 			!isOpenAIImageRateLimitError(statusCode, responseBody) &&
 			!s.isOpenAIAccountRuntimeBlocked(account) &&
-			shouldDeferOpenAIOAuth429Cooldown(account, classificationHeaders, responseBody) {
+			isOrdinaryOpenAIOAuth429(account, classificationHeaders, responseBody) {
 			failoverErr.RetryableOnSameAccount = true
 			failoverErr.SameAccountRetryDelay = openAIOAuth429SameAccountRetryDelay
 			failoverErr.SameAccountRetryMax = openAIOAuth429MaxSameAccountRetries
