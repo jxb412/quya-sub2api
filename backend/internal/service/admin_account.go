@@ -492,6 +492,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if err := ValidateOpenAIOAuth429Extra(input.Platform, input.Type, input.Extra); err != nil {
+		return nil, err
+	}
 	accountExtra, err := normalizeOpenAILongContextBillingExtra(input.Platform, input.Extra)
 	if err != nil {
 		return nil, err
@@ -600,6 +603,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if account.Platform == PlatformTypeSafe && input.Type != "" && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
 	}
+	effectiveType := account.Type
+	if input.Type != "" {
+		effectiveType = input.Type
+	}
+	removeOAuth429Policy := account.IsOpenAIOAuthLike() && effectiveType != AccountTypeOAuth && effectiveType != AccountTypeSetupToken
 	var normalizedExtra map[string]any
 	if input.Extra != nil {
 		normalizedExtra, err = normalizeOpenAILongContextBillingUpdateExtra(account, input)
@@ -610,9 +618,20 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		if err != nil {
 			return nil, err
 		}
-		effectiveType := account.Type
-		if input.Type != "" {
-			effectiveType = input.Type
+		// 2026-12-02: changing credential type must remove obsolete OAuth
+		// policy, including fields echoed by a full-object account editor.
+		if removeOAuth429Policy {
+			for _, key := range openAIOAuth429PolicyExtraKeys {
+				delete(normalizedExtra, key)
+			}
+		}
+		if err := ValidateOpenAIOAuth429Extra(account.Platform, effectiveType, normalizedExtra); err != nil {
+			return nil, err
+		}
+		// 2026-12-02: older account editors/imports omit these settings. Preserve
+		// explicit opt-outs and counts instead of silently restoring defaults.
+		if !removeOAuth429Policy {
+			preserveOpenAIOAuth429PolicyExtra(account.Extra, normalizedExtra)
 		}
 		normalizedExtra, err = normalizeOpenAIAutoResetCreditExtra(account.Platform, effectiveType, account.IsShadow(), normalizedExtra)
 		if err != nil {
@@ -659,6 +678,12 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	if input.Type != "" {
 		account.Type = input.Type
+	}
+	if removeOAuth429Policy {
+		account.Extra = maps.Clone(account.Extra)
+		for _, key := range openAIOAuth429PolicyExtraKeys {
+			delete(account.Extra, key)
+		}
 	}
 	if input.Notes != nil {
 		account.Notes = normalizeAccountNotes(input.Notes)
@@ -982,12 +1007,16 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	delete(updates, OllamaCloudUsageSnapshotExtraKey)
 	delete(updates, OpenCodeGoUsageAutoRefreshExtraKey)
 	delete(updates, OpenCodeGoUsageSnapshotExtraKey)
-	if _, exists := updates[openAILongContextBillingEnabledKey]; exists {
+	_, hasLongContextBilling := updates[openAILongContextBillingEnabledKey]
+	if hasLongContextBilling || hasOpenAIOAuth429PolicyExtra(updates) {
 		account, err := s.accountRepo.GetByID(ctx, id)
 		if err != nil {
 			return err
 		}
 		if err := ValidateOpenAILongContextBillingExtra(account.Platform, updates); err != nil {
+			return err
+		}
+		if err := ValidateOpenAIOAuth429Extra(account.Platform, account.Type, updates); err != nil {
 			return err
 		}
 	}
@@ -1047,7 +1076,8 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	// 预取所有目标账号，供凭据守卫/代理守卫/混合渠道检查共用，避免多次 DB 查询。
 	var cachedTargets []*Account
-	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil {
+	hasOAuth429Policy := hasOpenAIOAuth429PolicyExtra(input.Extra)
+	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || hasOAuth429Policy {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
@@ -1058,6 +1088,19 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	for _, account := range cachedTargets {
 		if account != nil {
 			targetsByID[account.ID] = account
+		}
+	}
+	// Validate every bulk target before writing any account; JSONB patches
+	// retain omitted retry/fallback keys and do not introduce default values.
+	if hasOAuth429Policy {
+		for _, accountID := range input.AccountIDs {
+			account, exists := targetsByID[accountID]
+			if !exists {
+				return nil, ErrAccountNotFound
+			}
+			if err := ValidateOpenAIOAuth429Extra(account.Platform, account.Type, input.Extra); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if openAISettings.any() {

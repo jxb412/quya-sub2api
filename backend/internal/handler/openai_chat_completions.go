@@ -173,6 +173,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	sameAccountRetryCount := make(map[int64]int)
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
+	var oauth429AccountPolicy openAIOAuth429AccountPolicyState
 
 	// 分组利润控制：chat completions 文本入口请求级装门并固定 pricingAt。
 	ccPricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
@@ -183,6 +184,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			return
 		}
 		reqLog.Debug("openai_chat_completions.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
+		c.Request = c.Request.WithContext(oauth429AccountPolicy.selectionContext(c.Request.Context()))
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			c.Request.Context(),
 			apiKey.GroupID,
@@ -284,7 +286,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 				ctx:     service.ContextWithSelectionProfitGate(c.Request.Context(), selection),
 				groupID: apiKey.GroupID, platform: requestPlatform, model: forwardModel,
 				capability:        service.OpenAIEndpointCapabilityChatCompletions,
-				completedSwitches: switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				completedSwitches: switchCount, failoverState: &oauth429FailoverState, accountPolicy: &oauth429AccountPolicy, log: reqLog,
 				canReplay: func(*service.UpstreamFailoverError) bool { return c.Writer.Size() == writerSizeBeforeForward },
 				audit:     h.openAIOAuthRetryAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIChat, reqModel, body),
 			}, func(current *service.Account) (*service.OpenAIForwardResult, error) {

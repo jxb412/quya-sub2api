@@ -99,7 +99,7 @@ func newOAuth429HandlerFixture(t *testing.T) (*grokCredentialHandlerRepo, *oauth
 	groupID := int64(901)
 	apiKey := &service.APIKey{ID: 902, GroupID: &groupID,
 		User:  &service.User{ID: 903, Status: service.StatusActive},
-		Group: &service.Group{ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive, AllowMessagesDispatch: true}}
+		Group: &service.Group{ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive, AllowMessagesDispatch: true, AllowImageGeneration: true}}
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyAPIKey), apiKey)
@@ -109,11 +109,16 @@ func newOAuth429HandlerFixture(t *testing.T) (*grokCredentialHandlerRepo, *oauth
 	router.POST("/openai/v1/responses", h.Responses)
 	router.POST("/openai/v1/chat/completions", h.ChatCompletions)
 	router.POST("/openai/v1/messages", h.Messages)
+	router.POST("/openai/v1/images/generations", h.Images)
+	router.POST("/openai/v1/alpha/search", h.AlphaSearch)
 	return repo, upstream, router
 }
 
 func oauth429HandlerRequest(path string, stream bool) *http.Request {
 	body := fmt.Sprintf(`{"model":"gpt-5.2","input":"hello","messages":[{"role":"user","content":"hello"}],"max_tokens":32,"stream":%t}`, stream)
+	if strings.Contains(path, "/images/") {
+		body = `{"model":"gpt-image-1","prompt":"draw a cat","size":"1024x1024"}`
+	}
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	return req
@@ -310,5 +315,158 @@ func TestOpenAIOAuth429HandlerCancellationAndSemanticOutput(t *testing.T) {
 		router.ServeHTTP(rec, oauth429HandlerRequest("/openai/v1/responses", true))
 		require.Equal(t, []int64{1}, upstream.accountHits(), rec.Body.String())
 		require.Contains(t, rec.Body.String(), "already sent")
+	})
+}
+
+func TestOpenAIOAuth429HandlerAccountRetrySettings(t *testing.T) {
+	for _, path := range []string{"/openai/v1/responses", "/openai/v1/chat/completions", "/openai/v1/messages", "/openai/v1/images/generations", "/openai/v1/alpha/search"} {
+		for _, enabled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/enabled=%t", path, enabled), func(t *testing.T) {
+				repo, upstream, router := newOAuth429HandlerFixture(t)
+				for i := range repo.accounts {
+					repo.accounts[i].Extra = map[string]any{"openai_oauth_429_retry_enabled": enabled, "openai_oauth_429_retry_count": 1}
+				}
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, oauth429HandlerRequest(path, false))
+				expected := []int64{1, 2, 3}
+				if enabled {
+					expected = []int64{1, 1, 2, 2, 3, 3}
+				}
+				require.Equal(t, expected, upstream.accountHits(), rec.Body.String())
+				require.Empty(t, repo.rateLimitedAccountIDs())
+				require.Empty(t, upstream.usageLogs)
+				require.Equal(t, atomic.LoadInt32(&upstream.acquired), atomic.LoadInt32(&upstream.slots.releaseAccountCalled))
+			})
+		}
+	}
+}
+
+func configureOAuth429APIKeyFallbackFixture(repo *grokCredentialHandlerRepo, enabled bool) {
+	for i := range repo.accounts {
+		repo.accounts[i].Extra = map[string]any{"openai_oauth_429_retry_enabled": false}
+	}
+	repo.accounts[0].Extra = map[string]any{
+		"openai_oauth_429_retry_enabled": true, "openai_oauth_429_retry_count": 1,
+		"openai_oauth_429_api_key_fallback_enabled": enabled,
+	}
+	// Account 2 has better priority than every API key. Opting into fallback must
+	// bypass it without changing group/model/slot admission for accounts 3–5.
+	for i := 2; i < len(repo.accounts); i++ {
+		repo.accounts[i].Type = service.AccountTypeAPIKey
+		repo.accounts[i].Credentials = map[string]any{
+			"api_key": "test-only-placeholder", "base_url": "https://api.example.test",
+			"pool_mode": true, "pool_mode_retry_count": 5,
+		}
+	}
+}
+
+func TestOpenAIOAuth429HandlerAPIKeyFallback(t *testing.T) {
+	for _, path := range []string{"/openai/v1/responses", "/openai/v1/chat/completions", "/openai/v1/messages", "/openai/v1/images/generations", "/openai/v1/alpha/search"} {
+		for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError} {
+			t.Run(fmt.Sprintf("%s/status=%d", path, status), func(t *testing.T) {
+				repo, upstream, router := newOAuth429HandlerFixture(t)
+				configureOAuth429APIKeyFallbackFixture(repo, true)
+				upstream.respond = func(id int64, _ int) (int, string, string) {
+					if id == 1 {
+						return 429, oauth429TestBody, "application/json"
+					}
+					return status, `{"error":{"message":"temporary upstream failure"}}`, "application/json"
+				}
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, oauth429HandlerRequest(path, false))
+				require.Equal(t, []int64{1, 1, 3, 4}, upstream.accountHits(), rec.Body.String())
+				require.NotContains(t, repo.rateLimitedAccountIDs(), int64(1), "OAuth ordinary 429 remains free of cooldown")
+				require.Empty(t, upstream.usageLogs)
+				require.Equal(t, atomic.LoadInt32(&upstream.acquired), atomic.LoadInt32(&upstream.slots.releaseAccountCalled))
+			})
+		}
+	}
+}
+
+func TestOpenAIOAuth429HandlerAPIKeyFallbackBoundaries(t *testing.T) {
+	t.Run("disabled preserves original mixed-account selection", func(t *testing.T) {
+		repo, upstream, router := newOAuth429HandlerFixture(t)
+		configureOAuth429APIKeyFallbackFixture(repo, false)
+		upstream.respond = func(id int64, _ int) (int, string, string) {
+			if id == 2 {
+				return oauth429SuccessResponse()
+			}
+			return 429, oauth429TestBody, "application/json"
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, oauth429HandlerRequest("/openai/v1/responses", false))
+		require.Equal(t, []int64{1, 1, 2}, upstream.accountHits(), rec.Body.String())
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Len(t, upstream.usageLogs, 1)
+	})
+	t.Run("quota bypasses same-account and enters API-only selection", func(t *testing.T) {
+		repo, upstream, router := newOAuth429HandlerFixture(t)
+		configureOAuth429APIKeyFallbackFixture(repo, true)
+		upstream.respond = func(id int64, _ int) (int, string, string) {
+			if id == 1 {
+				return 429, `{"error":{"code":"insufficient_quota"}}`, "application/json"
+			}
+			return 500, `{"error":{"message":"temporary failure"}}`, "application/json"
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, oauth429HandlerRequest("/openai/v1/responses", false))
+		require.Equal(t, []int64{1, 3, 4}, upstream.accountHits(), rec.Body.String())
+		require.Contains(t, repo.rateLimitedAccountIDs(), int64(1), "real quota cooldown remains")
+	})
+	t.Run("no API account does not fall back into OAuth", func(t *testing.T) {
+		repo, upstream, router := newOAuth429HandlerFixture(t)
+		repo.accounts[0].Extra = map[string]any{"openai_oauth_429_retry_enabled": false, "openai_oauth_429_api_key_fallback_enabled": true}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, oauth429HandlerRequest("/openai/v1/responses", false))
+		require.Equal(t, []int64{1}, upstream.accountHits(), rec.Body.String())
+		require.Equal(t, http.StatusTooManyRequests, rec.Code)
+		require.Empty(t, upstream.usageLogs)
+	})
+	t.Run("429 followed by 500 keeps API-only fallback", func(t *testing.T) {
+		repo, upstream, router := newOAuth429HandlerFixture(t)
+		configureOAuth429APIKeyFallbackFixture(repo, true)
+		upstream.respond = func(_ int64, total int) (int, string, string) {
+			if total == 1 {
+				return 429, oauth429TestBody, "application/json"
+			}
+			return 500, `{"error":{"message":"temporary failure"}}`, "application/json"
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, oauth429HandlerRequest("/openai/v1/responses", false))
+		require.Equal(t, []int64{1, 1, 3, 4}, upstream.accountHits(), rec.Body.String())
+	})
+	t.Run("successful API fallback bills once and stops immediately", func(t *testing.T) {
+		repo, upstream, router := newOAuth429HandlerFixture(t)
+		configureOAuth429APIKeyFallbackFixture(repo, true)
+		upstream.respond = func(id int64, _ int) (int, string, string) {
+			if id == 3 {
+				return oauth429SuccessResponse()
+			}
+			return 429, oauth429TestBody, "application/json"
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, oauth429HandlerRequest("/openai/v1/responses", false))
+		require.Equal(t, []int64{1, 1, 3}, upstream.accountHits(), rec.Body.String())
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), "resp_retry_success")
+		require.Len(t, upstream.usageLogs, 1)
+		require.EqualValues(t, 3, (<-upstream.usageLogs).AccountID)
+	})
+	t.Run("policy switched off during delay stops the original account", func(t *testing.T) {
+		repo, upstream, router := newOAuth429HandlerFixture(t)
+		upstream.respond = func(id int64, total int) (int, string, string) {
+			if total == 1 {
+				repo.mu.Lock()
+				repo.accounts[0].Extra = map[string]any{"openai_oauth_429_retry_enabled": false}
+				repo.mu.Unlock()
+			}
+			if id != 1 {
+				return oauth429SuccessResponse()
+			}
+			return 429, oauth429TestBody, "application/json"
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, oauth429HandlerRequest("/openai/v1/responses", false))
+		require.Equal(t, []int64{1, 2}, upstream.accountHits(), rec.Body.String())
 	})
 }

@@ -26,15 +26,18 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 					"base_url":            "https://relay.example.com/api/v3",
 				},
 				Extra: map[string]any{
-					"openai_responses_only":           true,
-					"openai_disable_sync":             true,
-					"openai_sync_upstream_stream":     true,
-					"codex_cli_only":                  true,
-					"codex_cli_only_allow_app_server": true,
-					"openai_passthrough":              true,
-					"openai_oauth_passthrough":        true,
-					"openai_passthrough_model_filter": true,
-					"unlisted_private_setting":        "must-be-dropped",
+					service.OpenAIOAuth429RetryEnabledExtraKey:          true,
+					service.OpenAIOAuth429RetryCountExtraKey:            10,
+					service.OpenAIOAuth429APIKeyFallbackEnabledExtraKey: true,
+					"openai_responses_only":                             true,
+					"openai_disable_sync":                               true,
+					"openai_sync_upstream_stream":                       true,
+					"codex_cli_only":                                    true,
+					"codex_cli_only_allow_app_server":                   true,
+					"openai_passthrough":                                true,
+					"openai_oauth_passthrough":                          true,
+					"openai_passthrough_model_filter":                   true,
+					"unlisted_private_setting":                          "must-be-dropped",
 				},
 			}
 			token, err := cache.CaptureBucketWriteToken(ctx, bucket)
@@ -61,6 +64,13 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 			}
 
 			before := read()
+			if before.IsOpenAIOAuthLike() {
+				require.Equal(t, 10, before.OpenAIOAuth429RetryLimit())
+				require.True(t, before.OpenAIOAuth429APIKeyFallbackEnabled())
+			} else {
+				require.Zero(t, before.OpenAIOAuth429RetryLimit())
+				require.False(t, before.OpenAIOAuth429APIKeyFallbackEnabled())
+			}
 			require.Equal(t, accountType == service.AccountTypeAPIKey, before.IsOpenAISyncUpstreamStreamEnabled())
 			require.True(t, before.IsOpenAISyncDisabled())
 			require.True(t, before.IsCodexCLIOnlyEnabled())
@@ -72,18 +82,25 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 			// An account edit must invalidate the memoized projection without a
 			// whole-bucket rebuild, including false values and a new allowlist.
 			account.Extra = map[string]any{
-				"openai_inbound_capabilities":     []string{"chat_completions"},
-				"openai_responses_only":           false,
-				"openai_disable_sync":             false,
-				"openai_sync_upstream_stream":     false,
-				"codex_cli_only":                  false,
-				"codex_cli_only_allow_app_server": false,
-				"openai_passthrough":              true,
-				"openai_oauth_passthrough":        true,
-				"openai_passthrough_model_filter": true,
+				service.OpenAIOAuth429RetryEnabledExtraKey:          false,
+				service.OpenAIOAuth429RetryCountExtraKey:            1,
+				service.OpenAIOAuth429APIKeyFallbackEnabledExtraKey: false,
+				"openai_inbound_capabilities":                       []string{"chat_completions"},
+				"openai_responses_only":                             false,
+				"openai_disable_sync":                               false,
+				"openai_sync_upstream_stream":                       false,
+				"codex_cli_only":                                    false,
+				"codex_cli_only_allow_app_server":                   false,
+				"openai_passthrough":                                true,
+				"openai_oauth_passthrough":                          true,
+				"openai_passthrough_model_filter":                   true,
 			}
 			require.NoError(t, cache.SetAccount(ctx, &account))
 			after := read()
+			require.Zero(t, after.OpenAIOAuth429RetryLimit())
+			require.Equal(t, false, after.Extra[service.OpenAIOAuth429RetryEnabledExtraKey])
+			require.Equal(t, float64(1), after.Extra[service.OpenAIOAuth429RetryCountExtraKey])
+			require.False(t, after.OpenAIOAuth429APIKeyFallbackEnabled())
 			require.False(t, after.IsOpenAISyncUpstreamStreamEnabled())
 			require.False(t, after.IsOpenAISyncDisabled())
 			require.True(t, before.IsOpenAISyncDisabled(), "refresh must not mutate a previous snapshot")

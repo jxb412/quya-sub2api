@@ -222,6 +222,50 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('uses legacy OAuth 429 defaults on Codex import', async () => {
+    const wrapper = await openCodexImportStep()
+    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
+    await flushPromises()
+    expect(importCodexSessionMock.mock.calls[0]?.[0]?.extra).toMatchObject({
+      openai_oauth_429_retry_enabled: true,
+      openai_oauth_429_retry_count: 3,
+      openai_oauth_429_api_key_fallback_enabled: false
+    })
+    wrapper.unmount()
+  })
+
+  it('submits explicit disabled retries and API-key fallback on OAuth import', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('true')
+    await wrapper.get('[data-testid="openai-oauth429-retry-count"]').setValue(7)
+    await wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="openai-oauth429-fallback-toggle"]').trigger('click')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('OAuth retry policy')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await wrapper.get('[data-testid="import-codex-pat"]').trigger('click')
+    await flushPromises()
+    expect(createOpenAICodexPATMock.mock.calls[0]?.[0]?.extra).toMatchObject({
+      openai_oauth_429_retry_enabled: false,
+      openai_oauth_429_retry_count: 7,
+      openai_oauth_429_api_key_fallback_enabled: true
+    })
+    wrapper.unmount()
+  })
+
+  it('hides OAuth 429 controls for API-key accounts and resets on platform change', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').trigger('click')
+    await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.find('[data-testid="openai-oauth429-retry-toggle"]').exists()).toBe(false)
+    await selectButtonByText(wrapper, 'Kimi')
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'admin.accounts.types.chatgptOauth')
+    expect(wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('true')
+    wrapper.unmount()
+  })
+
   it('keeps synchronous upstream streaming off unless explicitly enabled', async () => {
     const wrapper = await submitApiKeyAccount('openai')
     expect(createAccountMock.mock.calls[0]?.[0]?.extra).not.toHaveProperty('openai_sync_upstream_stream')

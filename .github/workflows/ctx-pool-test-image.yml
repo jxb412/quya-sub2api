@@ -38,9 +38,9 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      # 2026-12-01: ordinary OAuth 429 retries the selected account at most three
-      # times before bounded failover without an account cooldown; explicit quota
-      # exhaustion switches immediately and preserves its quota reset.
+      # 2026-12-02: gate per-account OAuth 429 retry/fallback settings, including
+      # the default three retries, no ordinary-429 cooldown, bounded API-only
+      # fallback, and preserved quota/compatibility recovery behavior.
       - name: Verify OpenAI OAuth 429 retry and account switching
         working-directory: backend
         run: go test -tags=unit ./internal/service ./internal/handler -run 'Test.*(OpenAIOAuth429|OpenAI429FastPath|OpenAIHTTP429|OpenAIStream429|OpenAIStreamFailover|ShouldStopOpenAIOAuth429Failover|OpenAIStreamingResponseFailedRateLimit|Handle429)' -count=1 -timeout=240s

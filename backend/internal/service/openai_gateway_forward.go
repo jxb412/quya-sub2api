@@ -847,6 +847,14 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			hasPreviousResponseID,
 		)
 		maxAttempts := openAIWSReconnectRetryLimit + 1
+		// 2026-12-02: the OAuth -> API Key fallback has a handler-owned
+		// dispatch budget. Disable ordinary reconnects while retaining the
+		// existing once-only task/continuation/encrypted-content recoveries.
+		allowWSReconnect := !openAIOAuth429APIKeyFallbackFromContext(ctx)
+		maxReconnectRetries := openAIWSReconnectRetryLimit
+		if !allowWSReconnect {
+			maxReconnectRetries = 0
+		}
 		wsAttempts := 0
 		var wsResult *OpenAIForwardResult
 		var wsErr error
@@ -973,7 +981,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			if reason == "invalid_encrypted_content" && recoverInvalidEncryptedContent(attempt) {
 				continue
 			}
-			if retryable && attempt < maxAttempts {
+			if retryable && allowWSReconnect && attempt < maxAttempts {
 				backoff := s.openAIWSRetryBackoff(attempt)
 				if retryBudget > 0 && time.Since(retryStartedAt)+backoff > retryBudget {
 					s.recordOpenAIWSRetryExhausted()
@@ -981,7 +989,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 						"reconnect_budget_exhausted account_id=%d attempts=%d max_retries=%d reason=%s elapsed_ms=%d budget_ms=%d",
 						account.ID,
 						attempt,
-						openAIWSReconnectRetryLimit,
+						maxReconnectRetries,
 						normalizeOpenAIWSLogValue(reason),
 						time.Since(retryStartedAt).Milliseconds(),
 						retryBudget.Milliseconds(),
@@ -993,7 +1001,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 					"reconnect_retry account_id=%d retry=%d max_retries=%d reason=%s backoff_ms=%d",
 					account.ID,
 					attempt,
-					openAIWSReconnectRetryLimit,
+					maxReconnectRetries,
 					normalizeOpenAIWSLogValue(reason),
 					backoff.Milliseconds(),
 				)
@@ -1017,7 +1025,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 					"reconnect_exhausted account_id=%d attempts=%d max_retries=%d reason=%s",
 					account.ID,
 					attempt,
-					openAIWSReconnectRetryLimit,
+					maxReconnectRetries,
 					normalizeOpenAIWSLogValue(reason),
 				)
 			} else if reason != "" {

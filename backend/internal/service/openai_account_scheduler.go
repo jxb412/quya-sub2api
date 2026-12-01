@@ -1774,6 +1774,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	if account == nil {
 		return false, "account_nil"
 	}
+	if !openAIOAuth429APIKeyFallbackAllowsAccount(ctx, account) {
+		return false, "oauth_429_api_key_fallback_required"
+	}
 	if reason := openAIInboundAccountRestrictionReason(ctx, account); reason != "" {
 		if reason == OpenAIInboundSyncRestrictionReason {
 			return false, string(reason)

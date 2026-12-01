@@ -3653,6 +3653,14 @@
         </div>
       </div>
 
+      <OpenAIOAuth429PolicyFields
+        v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
+        id-prefix="create-openai-oauth429"
+        v-model:retry-enabled="openAIOAuth429Policy.retryEnabled"
+        v-model:retry-count="openAIOAuth429Policy.retryCount"
+        v-model:api-key-fallback-enabled="openAIOAuth429Policy.apiKeyFallbackEnabled"
+      />
+
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div
         v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
@@ -4236,6 +4244,9 @@
 </template>
 
 <script setup lang="ts">
+import OpenAIOAuth429PolicyFields from './OpenAIOAuth429PolicyFields.vue'
+import { readOpenAIOAuth429Policy, openAIOAuth429PolicyExtra, validOpenAIOAuth429RetryCount } from '@/utils/openaiOAuth429Policy'
+
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -4869,6 +4880,8 @@ const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
+// 2026-12-02: legacy OAuth accounts keep three retries; explicit false survives saves.
+const openAIOAuth429Policy = reactive(readOpenAIOAuth429Policy())
 const openAIResponsesOnlyEnabled = ref(false)
 // 2026-11-28: Route client non-streaming requests away from opted-in accounts.
 const openAIDisableSyncEnabled = ref(false)
@@ -5376,6 +5389,7 @@ watch(
       openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
+      Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
       openAIResponsesOnlyEnabled.value = false
       openAIDisableSyncEnabled.value = false
       openAISyncUpstreamStreamEnabled.value = false
@@ -5410,6 +5424,7 @@ watch(
     if (platform === 'openai' && category !== 'oauth-based') {
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
+      Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
       openAIResponsesOnlyEnabled.value = false
       openAIDisableSyncEnabled.value = false
     }
@@ -5850,6 +5865,7 @@ const resetForm = () => {
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
   codexCLIOnlyAppServerEnabled.value = false
+  Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
   openAIResponsesOnlyEnabled.value = false
   openAIDisableSyncEnabled.value = false
   openAISyncUpstreamStreamEnabled.value = false
@@ -5917,6 +5933,7 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
 
   const extra: Record<string, unknown> = { ...(base || {}) }
   if (accountCategory.value === 'oauth-based') {
+    Object.assign(extra, openAIOAuth429PolicyExtra(openAIOAuth429Policy))
     extra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
     extra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
   } else if (accountCategory.value === 'apikey') {
@@ -6135,6 +6152,11 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
+  if (form.platform === 'openai' && accountCategory.value === 'oauth-based' && !validOpenAIOAuth429RetryCount(openAIOAuth429Policy.retryCount)) {
+    appStore.showError(t('admin.accounts.openai.oauth429RetryCountInvalid'))
+    return
+  }
+
   // For OAuth-based type, handle OAuth flow (goes to step 2)
   if (isOAuthFlow.value) {
     if (!isGrokSSOInputMethod.value && !form.name.trim()) {

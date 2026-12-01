@@ -1197,6 +1197,18 @@
         </div>
       </div>
 
+      <OpenAIOAuth429PolicyFields
+        v-if="allOpenAIOAuth"
+        id-prefix="bulk-openai-oauth429"
+        v-model:retry-enabled="openAIOAuth429Policy.retryEnabled"
+        v-model:retry-count="openAIOAuth429Policy.retryCount"
+        v-model:api-key-fallback-enabled="openAIOAuth429Policy.apiKeyFallbackEnabled"
+        bulk
+        v-model:apply-retry-enabled="enableOpenAIOAuth429Retry"
+        v-model:apply-retry-count="enableOpenAIOAuth429RetryCount"
+        v-model:apply-api-key-fallback="enableOpenAIOAuth429ApiKeyFallback"
+      />
+
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div v-if="allOpenAIOAuth" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1697,7 +1709,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue'
+import OpenAIOAuth429PolicyFields from './OpenAIOAuth429PolicyFields.vue'
+import { readOpenAIOAuth429Policy, validOpenAIOAuth429RetryCount } from '@/utils/openaiOAuth429Policy'
+
+import { ref, watch, computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
@@ -1959,6 +1974,11 @@ const upstreamBillingAutoProbeMode = ref<'enabled' | 'disabled'>('enabled')
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
 const enableOpenAIResponsesOnly = ref(false)
+// 2026-12-02: legacy OAuth accounts keep three retries; explicit false survives saves.
+const openAIOAuth429Policy = reactive(readOpenAIOAuth429Policy())
+const enableOpenAIOAuth429Retry = ref(false)
+const enableOpenAIOAuth429RetryCount = ref(false)
+const enableOpenAIOAuth429ApiKeyFallback = ref(false)
 const openAIResponsesOnlyEnabled = ref(false)
 const enableOpenAIDisableSync = ref(false)
 const openAIDisableSyncEnabled = ref(false)
@@ -2363,6 +2383,13 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.openai_disable_sync = openAIDisableSyncEnabled.value
   }
 
+  // 2026-12-02: each checked field is an independent JSONB patch; false is data.
+  if (allOpenAIOAuth.value) {
+    if (enableOpenAIOAuth429Retry.value) ensureExtra().openai_oauth_429_retry_enabled = openAIOAuth429Policy.retryEnabled
+    if (enableOpenAIOAuth429RetryCount.value) ensureExtra().openai_oauth_429_retry_count = openAIOAuth429Policy.retryCount
+    if (enableOpenAIOAuth429ApiKeyFallback.value) ensureExtra().openai_oauth_429_api_key_fallback_enabled = openAIOAuth429Policy.apiKeyFallbackEnabled
+  }
+
   // Explicit false clears this opt-in flag through the JSONB merge endpoint.
   if (enableOpenAISyncUpstreamStream.value && allOpenAIAPIKey.value) {
     const extra = ensureExtra()
@@ -2491,7 +2518,13 @@ const handleSubmit = async () => {
     return
   }
 
+  if (allOpenAIOAuth.value && enableOpenAIOAuth429RetryCount.value && !validOpenAIOAuth429RetryCount(openAIOAuth429Policy.retryCount)) {
+    appStore.showError(t('admin.accounts.openai.oauth429RetryCountInvalid'))
+    return
+  }
+
   const hasAnyFieldEnabled =
+    (allOpenAIOAuth.value && (enableOpenAIOAuth429Retry.value || enableOpenAIOAuth429RetryCount.value || enableOpenAIOAuth429ApiKeyFallback.value)) ||
     enableBaseUrl.value ||
     enableOpenAIPassthrough.value ||
     (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) ||
@@ -2708,7 +2741,11 @@ watch(
       upstreamBillingAutoProbeMode.value = 'enabled'
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
+      enableOpenAIOAuth429Retry.value = false
+      enableOpenAIOAuth429RetryCount.value = false
+      enableOpenAIOAuth429ApiKeyFallback.value = false
       enableOpenAIResponsesOnly.value = false
+      Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
       openAIResponsesOnlyEnabled.value = false
       enableOpenAISyncUpstreamStream.value = false
       openAISyncUpstreamStreamEnabled.value = false

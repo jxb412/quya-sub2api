@@ -701,6 +701,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	sameAccountRetryCount := make(map[int64]int)
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
+	var oauth429AccountPolicy openAIOAuth429AccountPolicyState
 	var passthroughFailoverState openAIPassthroughFailoverState
 
 	// 生图意图的 /v1/responses 请求必须调度到确实支持 Responses API 的账号，否则
@@ -733,6 +734,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		}
 		// Select account supporting the requested model
 		reqLog.Debug("openai.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
+		c.Request = c.Request.WithContext(oauth429AccountPolicy.selectionContext(c.Request.Context()))
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			c.Request.Context(),
 			apiKey.GroupID,
@@ -882,7 +884,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				ctx:     service.ContextWithSelectionProfitGate(c.Request.Context(), selection),
 				groupID: apiKey.GroupID, platform: requestPlatform, model: forwardModel,
 				requireCompact: requireCompact, capability: requiredCapability,
-				completedSwitches: switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				completedSwitches: switchCount, failoverState: &oauth429FailoverState, accountPolicy: &oauth429AccountPolicy, log: reqLog,
 				canReplay: func(failoverErr *service.UpstreamFailoverError) bool {
 					return openAIForwardMayFailover(c, writerSizeBeforeForward, failoverErr)
 				},
@@ -1398,6 +1400,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	sameAccountRetryCount := make(map[int64]int)
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
+	var oauth429AccountPolicy openAIOAuth429AccountPolicyState
 	effectiveMappedModel := preferredMappedModel
 
 	// 分组利润控制：Messages 文本入口同样请求级装门并固定 pricingAt。
@@ -1413,6 +1416,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			currentRoutingModel = effectiveMappedModel
 		}
 		reqLog.Debug("openai_messages.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
+		c.Request = c.Request.WithContext(oauth429AccountPolicy.selectionContext(c.Request.Context()))
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			c.Request.Context(),
 			apiKey.GroupID,
@@ -1499,7 +1503,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 				ctx:     service.ContextWithSelectionProfitGate(c.Request.Context(), selection),
 				groupID: apiKey.GroupID, platform: requestPlatform, model: currentRoutingModel,
 				capability:        service.OpenAIEndpointCapabilityChatCompletions,
-				completedSwitches: switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				completedSwitches: switchCount, failoverState: &oauth429FailoverState, accountPolicy: &oauth429AccountPolicy, log: reqLog,
 				canReplay: func(failoverErr *service.UpstreamFailoverError) bool {
 					return openAIForwardMayFailover(c, writerSizeBeforeForward, failoverErr)
 				},
@@ -2911,16 +2915,20 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	sameAccountRetryCount := make(map[int64]int)
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
+	var oauth429AccountPolicy openAIOAuth429AccountPolicyState
 	wsAttemptMessage := append([]byte(nil), firstMessage...)
 	waitForWSSameAccountRetry := func(account *service.Account, failoverErr *service.UpstreamFailoverError) bool {
+		if oauth429AccountPolicy.isAPIKeyAttempt(account) {
+			return false
+		}
 		if account == nil || failoverErr == nil || !failoverErr.ShouldRetryNextAccount() || failoverErr.StatusCode != http.StatusTooManyRequests ||
 			(!failoverErr.IsOpenAIOAuth429Retry() && failoverErr.SameAccountRetryDeadline.IsZero()) {
 			return false
 		}
 		retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
 		if failoverErr.IsOpenAIOAuth429Retry() {
-			// 2026-12-01: OAuth's fixed three-retry policy is independent of pool mode.
-			retryLimit = 3
+			// 2026-12-02: the account policy applies to safe WS retries too.
+			retryLimit = account.OpenAIOAuth429RetryLimit()
 		}
 		if !sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
 			return false
@@ -3000,6 +3008,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			return
 		}
 		reqLog.Debug("openai.websocket_account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
+		ctx = oauth429AccountPolicy.selectionContext(ctx)
+		c.Request = c.Request.WithContext(ctx)
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			ctx,
 			apiKey.GroupID,
@@ -3448,6 +3458,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		}
 
 		for {
+			if failure := oauth429AccountPolicy.beginAttempt(account); failure != nil {
+				closeOpenAIWSFailoverExhausted(c, wsConn, failure)
+				return
+			}
 			err := h.gatewayService.ProxyResponsesWebSocketFromClient(ctx, c, wsConn, account, token, wsFirstMessage, hooks)
 			if err == nil {
 				reqLog.Info("openai.websocket_ingress_closed", zap.Int64("account_id", account.ID))
@@ -3461,6 +3475,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
 				h.gatewayService.ObserveOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState)
+				oauth429AccountPolicy.observe(account, failoverErr)
+				if oauth429AccountPolicy.isAPIKeyAttempt(account) {
+					failoverErr = oauth429AccountPolicy.boundFailure(failoverErr)
+				}
 				retryPayload, retryCurrentTurn := service.OpenAIWSCurrentTurnRetryPayload(err)
 				nextAttemptMessage, retrySafe := openAIWSNextAttemptMessage(wsAttemptMessage, retryPayload, retryCurrentTurn)
 				if !retrySafe {
@@ -3486,7 +3504,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					}
 					latest := h.gatewayService.RecheckOpenAIOAuth429RetryAccount(ctx, account, apiKey.GroupID,
 						requestPlatform, retryModel, false, requiredCapability, requiredTransport)
-					if latest == nil {
+					if latest == nil || sameAccountRetryCount[account.ID] > latest.OpenAIOAuth429RetryLimit() {
 						retrySameAccount = false
 					} else {
 						c.Request = c.Request.WithContext(ctx)
@@ -3547,7 +3565,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					wsFirstMessage = wsAttemptMessage
 					continue
 				}
-				if failoverErr.IsOpenAIOAuth429Retry() && sameAccountRetryCount[account.ID] >= 3 && ctx.Err() == nil {
+				if failoverErr.IsOpenAIOAuth429Retry() && sameAccountRetryCount[account.ID] >= account.OpenAIOAuth429RetryLimit() && ctx.Err() == nil {
 					h.gatewayService.RecordOpenAIOAuth429RetriesExhausted(account, failoverErr)
 				}
 				if handleWSFailover(account, failoverErr) {

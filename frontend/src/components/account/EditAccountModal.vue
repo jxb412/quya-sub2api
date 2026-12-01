@@ -2748,6 +2748,14 @@
         </div>
       </div>
 
+      <OpenAIOAuth429PolicyFields
+        v-if="account?.platform === 'openai' && (account.type === 'oauth' || account.type === 'setup-token')"
+        id-prefix="edit-openai-oauth429"
+        v-model:retry-enabled="openAIOAuth429Policy.retryEnabled"
+        v-model:retry-count="openAIOAuth429Policy.retryCount"
+        v-model:api-key-fallback-enabled="openAIOAuth429Policy.apiKeyFallbackEnabled"
+      />
+
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div
         v-if="account?.platform === 'openai' && account?.type === 'oauth'"
@@ -3503,6 +3511,9 @@
 </template>
 
 <script setup lang="ts">
+import OpenAIOAuth429PolicyFields from './OpenAIOAuth429PolicyFields.vue'
+import { readOpenAIOAuth429Policy, openAIOAuth429PolicyExtra, validOpenAIOAuth429RetryCount } from '@/utils/openaiOAuth429Policy'
+
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -4300,6 +4311,8 @@ const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
+// 2026-12-02: legacy OAuth accounts keep three retries; explicit false survives saves.
+const openAIOAuth429Policy = reactive(readOpenAIOAuth429Policy())
 const openAIResponsesOnlyEnabled = ref(false)
 // 2026-11-28: Route client non-streaming requests away from opted-in accounts.
 const openAIDisableSyncEnabled = ref(false)
@@ -4825,6 +4838,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
   codexCLIOnlyAppServerEnabled.value = false
+  Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
   openAIResponsesOnlyEnabled.value = false
   openAIDisableSyncEnabled.value = false
   openAISyncUpstreamStreamEnabled.value = false
@@ -4880,6 +4894,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       codexCLIOnlyEnabled.value = extra?.codex_cli_only === true
       codexCLIOnlyAppServerEnabled.value =
         extra?.codex_cli_only_allow_app_server === true
+      Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy(extra))
       openAIResponsesOnlyEnabled.value = extra?.openai_responses_only === true
       openAIDisableSyncEnabled.value = extra?.openai_disable_sync === true
       openAISyncUpstreamStreamEnabled.value = newAccount.type === 'apikey' && extra?.openai_sync_upstream_stream === true
@@ -5803,6 +5818,10 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 
 const handleSubmit = async () => {
   if (!props.account) return
+  if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token') && !validOpenAIOAuth429RetryCount(openAIOAuth429Policy.retryCount)) {
+    appStore.showError(t('admin.accounts.openai.oauth429RetryCountInvalid'))
+    return
+  }
   const accountID = props.account.id
 
   if (form.status !== 'active' && form.status !== 'inactive' && form.status !== 'error') {
@@ -6502,6 +6521,10 @@ const handleSubmit = async () => {
         } else {
           delete newExtra.openai_disable_sync
         }
+      }
+
+      if (props.account.type === 'oauth' || props.account.type === 'setup-token') {
+        Object.assign(newExtra, openAIOAuth429PolicyExtra(openAIOAuth429Policy))
       }
 
       if (props.account.type === 'apikey') {

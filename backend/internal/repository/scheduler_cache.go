@@ -1561,6 +1561,11 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_disable_sync",
 		// 2026-11-28: forwarding must retain the opt-in upstream SSE policy.
 		"openai_sync_upstream_stream",
+		// 2026-12-02: keep account retry/fallback decisions identical when
+		// selecting from a compact snapshot or a freshly loaded account.
+		service.OpenAIOAuth429RetryEnabledExtraKey,
+		service.OpenAIOAuth429RetryCountExtraKey,
+		service.OpenAIOAuth429APIKeyFallbackEnabledExtraKey,
 		"codex_cli_only",
 		"codex_cli_only_allow_app_server",
 		// 透传开关必须进投影：候选过滤(ListSchedulableAccounts)读的是本投影，

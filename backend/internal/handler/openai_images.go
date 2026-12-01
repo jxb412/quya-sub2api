@@ -168,9 +168,12 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 	jsonKeepaliveStarted := false
 	defer func() { stopJSONKeepalive() }()
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
+	var oauth429AccountPolicy openAIOAuth429AccountPolicyState
 
 	for {
 		reqLog.Debug("openai.images.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
+		requestCtx = oauth429AccountPolicy.selectionContext(requestCtx)
+		c.Request = c.Request.WithContext(requestCtx)
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForImages(
 			requestCtx,
 			apiKey.GroupID,
@@ -284,7 +287,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 			return h.forwardWithOpenAIOAuth429Retries(c, &account, openAIOAuth429RetryOptions{
 				ctx: requestCtx, groupID: apiKey.GroupID, platform: service.PlatformOpenAI, model: routingModel,
 				requiredImageCapability: parsed.RequiredCapabilityForModel(channelMapping.MappedModel),
-				completedSwitches:       switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				completedSwitches:       switchCount, failoverState: &oauth429FailoverState, accountPolicy: &oauth429AccountPolicy, log: reqLog,
 				canReplay: func(_ *service.UpstreamFailoverError) bool {
 					return service.OpenAIImagesJSONKeepaliveAdjustedWrittenSize(c) == writerSizeBeforeForward
 				},
@@ -338,7 +341,9 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 				}
 				var failoverErr *service.UpstreamFailoverError
 				if !openAIForwardResultPreventsReplay(result) && errors.As(err, &failoverErr) {
-					h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestModel, false, result), false, nil, err)
+					if failoverErr.ShouldReportAccountScheduleFailure() {
+						h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestModel, false, result), false, nil, err)
+					}
 					if service.OpenAIImagesJSONKeepaliveAdjustedWrittenSize(c) != writerSizeBeforeForward {
 						reqLog.Warn("openai.images.upstream_failover_skipped_after_flush",
 							zap.Int64("account_id", account.ID),
@@ -352,6 +357,12 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 							zap.Int64("account_id", account.ID),
 							zap.Int("upstream_status", failoverErr.StatusCode),
 						)
+						return
+					}
+					// 2026-12-02: honor the shared request stop decision before any
+					// pool retry or new selection, including the two-API fallback cap.
+					if !failoverErr.ShouldRetryNextAccount() {
+						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
 					if failoverErr.RetryableOnSameAccount && !failoverErr.IsOpenAIOAuth429Retry() {

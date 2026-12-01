@@ -135,6 +135,12 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 			if isOpenAIOAuthAccount(account) && failover.StatusCode == http.StatusTooManyRequests && !attempt.sent.Load() {
 				return result, err
 			}
+			// 2026-12-02: API Key fallback handshake rejection has not sent a
+			// generation either. Let the handler spend its next dispatch slot.
+			if openAIOAuth429APIKeyFallbackFromContext(ctx) && !attempt.sent.Load() &&
+				(failover.StatusCode == http.StatusTooManyRequests || failover.StatusCode >= 500) {
+				return result, err
+			}
 			// Keep the upstream status/error envelope for normal handler mapping,
 			// but prevent replay after dispatch or an adapter validation failure.
 			stopped := *failover
@@ -175,8 +181,18 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 	if attempt.fallback.Load() {
 		return nil, false, nil
 	}
-	for i := 0; i <= 3; i++ {
+	maxConnectionAttempts := 4
+	apiKeyFallback := openAIOAuth429APIKeyFallbackFromContext(req.Context())
+	if apiKeyFallback {
+		maxConnectionAttempts = 1
+	}
+	for i := 0; i < maxConnectionAttempts; i++ {
 		resp, err := s.doOpenAIHTTPWSPool(req, proxyURL, account)
+		// Keep 429/5xx rejection within the handler's two-account budget.
+		// Only a connection failure before dispatch may use the HTTP transport.
+		if apiKeyFallback && resp != nil && resp.StatusCode >= 400 && !attempt.sent.Load() {
+			return resp, true, err
+		}
 		if resp != nil && resp.StatusCode == http.StatusTooManyRequests && isOpenAIOAuthAccount(account) && !attempt.sent.Load() {
 			// A rate-limit response is not a connection failure: do not multiply
 			// the handler's three retries or fall back to HTTP on the same account.
@@ -203,6 +219,6 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 		logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] ws_connection_failed account=%d connection_attempt=%d status=%d", account.ID, i+1, status)
 	}
 	attempt.fallback.Store(true)
-	logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] upstream=http fallback=ws_connection_exhausted account=%d retries=3 timeout_seconds=5", account.ID)
+	logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] upstream=http fallback=ws_connection_exhausted account=%d retries=%d timeout_seconds=5", account.ID, maxConnectionAttempts-1)
 	return nil, false, nil
 }

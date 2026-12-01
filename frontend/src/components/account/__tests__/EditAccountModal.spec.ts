@@ -338,6 +338,61 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each(['oauth', 'setup-token'])('edits and reloads 429 policy for %s without losing explicit false or other metadata', async (type) => {
+    const account = { ...buildAccount(), type, credentials: { access_token: 'test-token' }, extra: { custom_metadata: 'keep-me' } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    expect(wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-oauth429-retry-count"]').element.value).toBe('3')
+    expect(wrapper.get('[data-testid="openai-oauth429-fallback-toggle"]').attributes('aria-checked')).toBe('false')
+    await wrapper.get('[data-testid="openai-oauth429-retry-count"]').setValue(5)
+    await wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="openai-oauth429-fallback-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra).toMatchObject({ custom_metadata: 'keep-me', openai_oauth_429_retry_enabled: false,
+      openai_oauth_429_retry_count: 5, openai_oauth_429_api_key_fallback_enabled: true })
+    wrapper.unmount()
+    const reloaded = mountModal({ ...account, extra })
+    expect(reloaded.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('false')
+    expect(reloaded.get<HTMLInputElement>('[data-testid="openai-oauth429-retry-count"]').element.value).toBe('5')
+    expect(reloaded.get('[data-testid="openai-oauth429-fallback-toggle"]').attributes('aria-checked')).toBe('true')
+    reloaded.unmount()
+  })
+
+  it.each([0, 11, 1.5])('rejects invalid OAuth 429 retry count %s', async (count) => {
+    updateAccountMock.mockReset()
+    const wrapper = mountModal({ ...buildAccount(), type: 'oauth' })
+    await wrapper.get('[data-testid="openai-oauth429-retry-count"]').setValue(count)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('can disable retries after clearing the now-disabled retry count', async () => {
+    const account = { ...buildAccount(), type: 'oauth' }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="openai-oauth429-retry-count"]').setValue('')
+    await wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toMatchObject({
+      openai_oauth_429_retry_enabled: false, openai_oauth_429_retry_count: 3
+    })
+    wrapper.unmount()
+  })
+
+  it('hides OAuth retry settings on API-key accounts', () => {
+    const wrapper = mountModal()
+    expect(wrapper.find('[data-testid="openai-oauth429-retry-toggle"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it.each([false, true])('persists synchronous upstream streaming=%s while preserving unrelated extra', async (enabled) => {
     const account = buildAccount()
     account.extra = { openai_sync_upstream_stream: !enabled, custom_metadata: 'keep-me' }

@@ -98,6 +98,60 @@ describe('BulkEditAccountModal', () => {
     } as any)
   })
 
+  it.each(['oauth', 'setup-token'])('patches only the checked 429 retry flag for %s, preserving explicit false', async (type) => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: [type] })
+    const toggle = wrapper.get('[data-testid="openai-oauth429-retry-toggle"]')
+    expect(toggle.attributes('disabled')).toBeDefined()
+    await wrapper.get('#bulk-openai-oauth429-apply-retry').setValue(true)
+    await toggle.trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], { extra: { openai_oauth_429_retry_enabled: false } })
+    wrapper.unmount()
+  })
+
+  it('can change only retry count and only fallback independently', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'setup-token'] })
+    await wrapper.get('#bulk-openai-oauth429-apply-count').setValue(true)
+    await wrapper.get('[data-testid="openai-oauth429-retry-count"]').setValue(8)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], { extra: { openai_oauth_429_retry_count: 8 } })
+    await wrapper.get('#bulk-openai-oauth429-apply-count').setValue(false)
+    await wrapper.get('#bulk-openai-oauth429-apply-fallback').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], { extra: { openai_oauth_429_api_key_fallback_enabled: false } })
+    wrapper.unmount()
+  })
+
+  it('does not send unchecked OAuth policy fields and resets bulk opt-ins on reopen', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'] })
+    await wrapper.get('#bulk-edit-rate-multiplier-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(vi.mocked(adminAPI.accounts.bulkUpdate).mock.calls[0]?.[1]?.extra).toBeUndefined()
+    await wrapper.get('#bulk-openai-oauth429-apply-retry').setValue(true)
+    await wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').trigger('click')
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect(wrapper.get<HTMLInputElement>('#bulk-openai-oauth429-apply-retry').element.checked).toBe(false)
+    expect(wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('hides OAuth 429 settings for mixed API-key or non-OpenAI selections', () => {
+    for (const props of [
+      { selectedPlatforms: ['openai'], selectedTypes: ['apikey'] },
+      { selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] },
+      { selectedPlatforms: ['openai', 'anthropic'], selectedTypes: ['oauth'] }
+    ]) {
+      const wrapper = mountModal(props)
+      expect(wrapper.find('[data-testid="openai-oauth429-retry-toggle"]').exists()).toBe(false)
+      wrapper.unmount()
+    }
+  })
+
   it.each([false, true])('submits an explicit synchronous upstream streaming=%s only after opt-in', async (enabled) => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
     const toggle = wrapper.get('#bulk-edit-openai-sync-upstream-stream-toggle')

@@ -129,6 +129,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 	var lastFailoverErr *service.UpstreamFailoverError
 	switchCount := 0
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
+	var oauth429AccountPolicy openAIOAuth429AccountPolicyState
 	routingStart := time.Now()
 
 	// 分组利润控制：alpha search 文本入口请求级装门并固定 pricingAt
@@ -137,6 +138,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 	c.Request = c.Request.WithContext(asPricingCtx)
 
 	for {
+		c.Request = c.Request.WithContext(oauth429AccountPolicy.selectionContext(c.Request.Context()))
 		selection, _, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			c.Request.Context(),
 			apiKey.GroupID,
@@ -198,7 +200,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 				ctx:     service.ContextWithSelectionProfitGate(c.Request.Context(), selection),
 				groupID: apiKey.GroupID, platform: service.PlatformOpenAI, model: requestedModel,
 				capability:        service.OpenAIEndpointCapabilityAlphaSearch,
-				completedSwitches: switchCount, failoverState: &oauth429FailoverState, log: reqLog,
+				completedSwitches: switchCount, failoverState: &oauth429FailoverState, accountPolicy: &oauth429AccountPolicy, log: reqLog,
 				canReplay: func(_ *service.UpstreamFailoverError) bool { return c.Writer.Size() == writerSizeBeforeForward },
 				audit:     h.openAIOAuthRetryAudit(c, reqLog, apiKey, subject, "openai_alpha_search", requestedModel, body),
 			}, func(current *service.Account) (*service.OpenAIForwardResult, error) {
@@ -232,7 +234,9 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			return
 		}
 
-		h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), false, nil, err)
+		if failoverErr.ShouldReportAccountScheduleFailure() {
+			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), false, nil, err)
+		}
 		if c.Writer.Size() != writerSizeBeforeForward {
 			h.handleFailoverExhausted(c, failoverErr, true)
 			return
@@ -242,6 +246,12 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 				zap.Int64("account_id", account.ID),
 				zap.Int("upstream_status", failoverErr.StatusCode),
 			)
+			return
+		}
+		// 2026-12-02: the API-only fallback cap and request-level stop decisions
+		// must end this endpoint just as they end Responses/Chat retries.
+		if !failoverErr.ShouldRetryNextAccount() {
+			h.handleFailoverExhausted(c, failoverErr, false)
 			return
 		}
 		if failoverErr.RetryableOnSameAccount && !failoverErr.IsOpenAIOAuth429Retry() {
