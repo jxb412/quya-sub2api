@@ -161,6 +161,10 @@ func (h *GatewayHandler) SystemOne(c *gin.Context) {
 			}
 		}
 		account := selection.Account
+		bindContentModerationAccountScope(c, account)
+		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
+			return
+		}
 
 		accountRelease := selection.ReleaseFunc
 		if !selection.Acquired {

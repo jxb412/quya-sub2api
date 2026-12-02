@@ -136,6 +136,10 @@ func TestOpenAIZeroPromptInjection_WSIngressImageBridge(t *testing.T) {
 						// Changing tools requires a full create on OAuth; replay may
 						// contain both client turns, but no newly authored prompt.
 						require.JSONEq(t, `["draw a cat","draw a dog"]`, gjson.GetBytes(encoded, "input").Raw)
+					} else if accountType == AccountTypeOAuth {
+						// v0.2.27 changes the wire shape for Codex WS, while the
+						// customer's exact text and zero-added-prompt policy stay intact.
+						require.JSONEq(t, `[{"type":"message","role":"user","content":"draw a cat"}]`, gjson.GetBytes(encoded, "input").Raw)
 					} else {
 						require.Equal(t, gjson.Get(frames[index], "input").String(), gjson.GetBytes(encoded, "input").String())
 					}
@@ -170,7 +174,7 @@ func TestOpenAIZeroPromptInjection_WSHTTPBridgeInheritedTools(t *testing.T) {
 	for index, frame := range frames {
 		_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 			context.Background(), c, account, "test-token", []byte(frame), len(frame),
-			"gpt-5.5", "", "", "", "", index+1, func([]byte) error { return nil },
+			"gpt-5.5", "", "", "", "", index+1, nil, func([]byte) error { return nil },
 		)
 		require.NoError(t, err)
 	}

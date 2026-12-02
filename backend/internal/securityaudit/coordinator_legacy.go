@@ -15,7 +15,7 @@ func NewLegacyModerationAdapter(svc *service.ContentModerationService) LegacyEng
 }
 
 func (a *LegacyModerationAdapter) Check(ctx context.Context, req Request) (*LegacyDecision, error) {
-	if a == nil || a.service == nil {
+	if a == nil || a.service == nil || req.SkipLegacy {
 		return nil, nil
 	}
 	decision, err := a.service.Check(ctx, service.ContentModerationCheckInput{

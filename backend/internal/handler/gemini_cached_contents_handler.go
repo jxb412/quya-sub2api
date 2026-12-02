@@ -194,6 +194,10 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 			ttlRejectedLimit = max(ttlRejectedLimit, account.GeminiExplicitCacheUpstreamMaxTTL())
 			continue
 		}
+		bindContentModerationAccountScope(c, account)
+		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), googleSecurityAuditError) {
+			return
+		}
 		accountReleaseFunc, ok := h.acquireGeminiCachedContentAccountSlot(c, reqLog, geminiConcurrency, selection)
 		if !ok {
 			return

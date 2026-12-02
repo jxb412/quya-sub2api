@@ -406,6 +406,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				googleSecurityAuditError(c, decision)
 				return
 			}
+			if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
+				return
+			}
 			setOpsSelectedAccount(c, account.ID, account.Platform)
 
 			// 检查请求拦截（预热请求、SUGGESTION MODE等）
@@ -754,6 +757,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					selection.ReleaseFunc()
 				}
 				h.anthropicSecurityAuditError(c, decision)
+				return
+			}
+			if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
 				return
 			}
 			setOpsSelectedAccount(c, account.ID, account.Platform)

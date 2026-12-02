@@ -79,6 +79,7 @@ type Request struct {
 	AccountPlanTypeResolved bool
 	AccountType             string
 	AccountID               int64
+	SkipLegacy              bool
 	// AccountSelectionResolved 与 AccountPlanTypeResolved 等价（旧字段名保留）。
 	AccountSelectionResolved bool
 	Provider                 string

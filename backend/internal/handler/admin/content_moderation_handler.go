@@ -40,6 +40,7 @@ type contentModerationConfigRequest struct {
 	AccountPlanTypes     *[]string           `json:"account_plan_types"`
 	AccountTypes         *[]string           `json:"account_types"`
 	AccountIDs           *[]int64            `json:"account_ids"`
+	ExcludedAccountIDs   *[]int64            `json:"excluded_account_ids"`
 	RecordNonHits        *bool               `json:"record_non_hits"`
 	Thresholds           *map[string]float64 `json:"thresholds"`
 	WorkerCount          *int                `json:"worker_count"`
@@ -112,6 +113,7 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		AccountPlanTypes:               req.AccountPlanTypes,
 		AccountTypes:                   req.AccountTypes,
 		AccountIDs:                     req.AccountIDs,
+		ExcludedAccountIDs:             req.ExcludedAccountIDs,
 		RecordNonHits:                  req.RecordNonHits,
 		Thresholds:                     req.Thresholds,
 		WorkerCount:                    req.WorkerCount,
@@ -252,6 +254,45 @@ func (h *ContentModerationHandler) ClearFlaggedHashes(c *gin.Context) {
 		return
 	}
 	response.Success(c, result)
+}
+
+func (h *ContentModerationHandler) SearchAccounts(c *gin.Context) {
+	allGroups := strings.EqualFold(strings.TrimSpace(c.Query("all_groups")), "true") || strings.TrimSpace(c.Query("all_groups")) == "1"
+	var groupIDs []int64
+	for _, rawVal := range c.QueryArray("group_ids") {
+		for _, part := range strings.Split(rawVal, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			id, err := strconv.ParseInt(part, 10, 64)
+			if err != nil || id <= 0 {
+				response.BadRequest(c, "Invalid group_ids")
+				return
+			}
+			groupIDs = append(groupIDs, id)
+		}
+	}
+	limit := 20
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		parsedLimit, err := strconv.Atoi(rawLimit)
+		if err != nil || parsedLimit <= 0 {
+			response.BadRequest(c, "Invalid limit")
+			return
+		}
+		limit = parsedLimit
+	}
+	items, err := h.service.SearchAccounts(c.Request.Context(), service.ContentModerationAccountSearchFilter{
+		Search:    strings.TrimSpace(c.Query("search")),
+		AllGroups: allGroups,
+		GroupIDs:  groupIDs,
+		Limit:     limit,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, items)
 }
 
 func parseContentModerationDate(raw string) (time.Time, bool, error) {

@@ -191,6 +191,9 @@ func (h *OpenAIGatewayHandler) openAIOAuthRetryAudit(c *gin.Context, log *zap.Lo
 		if securityAuditAccountPlanPending(decision) {
 			return false, nil
 		}
+		if decision == nil || decision.AllowNextStage {
+			decision = checkSelectedAccountModeration(c, account.ID)
+		}
 		if decision != nil && !decision.AllowNextStage {
 			if protocol == service.ContentModerationProtocolAnthropicMessages {
 				h.anthropicSecurityAuditError(c, decision)

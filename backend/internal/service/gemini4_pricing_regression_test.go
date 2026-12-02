@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -25,19 +24,21 @@ func gemini4CatalogForTest(t *testing.T) *PricingService {
 
 // Exercise charged amounts, including cached input and the group multiplier,
 // at a context size above the historical Gemini Pro 200k price boundary.
+// 2026-12-02: Argon/Carbon follow upstream v0.2.27 regular prices; keep
+// coverage of every Quya alias, cache read, priority tier and group multiplier.
 func TestGemini4PricingCatalogAndFallbackChargeAllRequestedModels(t *testing.T) {
 	models := []struct {
 		name                string
 		input, output, read float64
 	}{
-		{"gemini-4-argon", 2, 10, .1},
-		{"gemini-4-argon-high", 2, 10, .1},
-		{"gemini-4-argon-low", 2, 10, .1},
-		{"gemini-4-argon-medium", 2, 10, .1},
-		{"gemini-4-carbon", 2, 10, .1},
-		{"gemini-4-carbon-high", 2, 10, .1},
-		{"gemini-4-carbon-low", 2, 10, .1},
-		{"gemini-4-carbon-medium", 2, 10, .1},
+		{"gemini-4-argon", 4, 20, .2},
+		{"gemini-4-argon-high", 4, 20, .2},
+		{"gemini-4-argon-low", 4, 20, .2},
+		{"gemini-4-argon-medium", 4, 20, .2},
+		{"gemini-4-carbon", 4, 20, .2},
+		{"gemini-4-carbon-high", 4, 20, .2},
+		{"gemini-4-carbon-low", 4, 20, .2},
+		{"gemini-4-carbon-medium", 4, 20, .2},
 		{"gemini-4-hydrogen", 1.5, 7.5, .075},
 		{"gemini-4-hydrogen-high", 1.5, 7.5, .075},
 		{"gemini-4-hydrogen-low", 1.5, 7.5, .075},
@@ -55,12 +56,7 @@ func TestGemini4PricingCatalogAndFallbackChargeAllRequestedModels(t *testing.T) 
 						name string
 						rate float64
 					}{{"", 1}, {"priority", 1.8}} {
-						// Upstream v0.2.23 only supplies explicit Priority cards for
-						// Carbon/Hydrogen in the hardcoded fallback. Argon/Cyber
-						// retain the existing generic 2x tier when no catalog exists.
-						if source == "missing_remote" && tier.name == "priority" && strings.HasPrefix(tc.name, "gemini-4-argon") {
-							tier.rate = 2
-						}
+						// v0.2.27 also supplies the official 1.8x Priority fallback for Argon/Cyber.
 						cost, err := svc.CalculateCostWithServiceTier(model, UsageTokens{
 							InputTokens: 800_000, OutputTokens: 12_000, CacheReadTokens: 200_000,
 						}, 1.2, tier.name)

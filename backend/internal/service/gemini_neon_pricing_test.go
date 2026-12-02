@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/stretchr/testify/require"
 )
 
@@ -94,7 +95,7 @@ func TestDefaultPricingIncludesGeminiNeon(t *testing.T) {
 	require.Zero(t, pricing.CacheCreationInputTokenCostPriority)
 	require.Zero(t, pricing.CacheStorageCostPerTokenPerHour)
 	require.Zero(t, pricing.LongContextInputTokenThreshold)
-	require.Contains(t, catalog.ListModelNamesByProvider("gemini"), "gemini-4-neon")
+	require.Contains(t, catalog.ListModelNamesForPlatform(domain.PlatformSpec{LiteLLMProvider: "gemini"}), "gemini-4-neon")
 
 	body, err := os.ReadFile(filepath.Join("..", "..", "resources", "model-pricing", "model_prices_and_context_window.json"))
 	require.NoError(t, err)
@@ -116,7 +117,7 @@ func TestGeminiNeonPricingBundledFallbackCompletesStaleCatalog(t *testing.T) {
 	}`))
 	require.NoError(t, err)
 	require.InDelta(t, 9e-6, catalog.GetModelPricing("gemini-4-hydrogen-xhigh").InputCostPerToken, 1e-15)
-	require.Contains(t, catalog.ListModelNamesByProvider("gemini"), "gemini-4-neon")
+	require.Contains(t, catalog.ListModelNamesForPlatform(domain.PlatformSpec{LiteLLMProvider: "gemini"}), "gemini-4-neon")
 
 	models := []SupportedModel{{Name: "gemini-4-neon-high"}}
 	fillGlobalPricingFallback(catalog, models)

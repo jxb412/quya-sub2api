@@ -42,14 +42,21 @@ func TestNormalizeCodexStandaloneContextHTTPValidation(t *testing.T) {
 	}
 }
 
-func TestNormalizeCodexStandaloneContextExactNamesOnly(t *testing.T) {
-	for _, name := range []string{"browser_tabs", "terminal_info"} {
-		for _, invalid := range []string{"prefix_" + name, name + "_extra", strings.ToUpper(name), " " + name, name + " "} {
-			body := pageContextRequest(t, pageContextItem(invalid, "context"))
-			got, changed := normalizeCodexUntrustedContext(body)
-			require.False(t, changed, "name=%s", invalid)
-			require.Equal(t, body, got)
-		}
+// 2026-12-02: official v0.2.27 supports new agent-context names. Keep its
+// generic fallback, while preserving the real-tool ambiguity tests below.
+func TestNormalizeCodexStandaloneContextUsesOfficialUnknownNameFallback(t *testing.T) {
+	for _, tc := range []struct{ name, tag string }{
+		{"prefix_browser_tabs", "prefix_browser_tabs"},
+		{"terminal_info_extra", "terminal_info_extra"},
+		{"BROWSER_TABS", "BROWSER_TABS"},
+		{" browser_tabs", "agent_context"},
+		{"terminal_info ", "agent_context"},
+	} {
+		body := pageContextRequest(t, pageContextItem(tc.name, "context"))
+		got, changed := normalizeCodexUntrustedContext(body)
+		require.True(t, changed, "name=%s", tc.name)
+		require.Equal(t, "<external_"+tc.tag+">context</external_"+tc.tag+">", gjson.GetBytes(got, "input.0.content.0.text").String())
+		require.Equal(t, "user", gjson.GetBytes(got, "input.0.role").String())
 	}
 }
 
