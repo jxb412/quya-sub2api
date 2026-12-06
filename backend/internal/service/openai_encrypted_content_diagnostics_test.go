@@ -10,7 +10,7 @@ import (
 )
 
 func TestOpenAIEncryptedDiagnosticsSameCiphertextDifferentHistory(t *testing.T) {
-	input := make([]any, 0, 29)
+	input := make([]map[string]any, 0, 29)
 	for i := 0; i < 28; i++ {
 		input = append(input, map[string]any{
 			"type": "function_call_output", "call_id": fmt.Sprintf("call-%d", i),
@@ -31,7 +31,7 @@ func TestOpenAIEncryptedDiagnosticsSameCiphertextDifferentHistory(t *testing.T) 
 	require.Equal(t, "input[0].output[0].data", before.Entries[0].Path)
 	require.Equal(t, "function_call_output", before.Entries[0].ItemType)
 
-	input[0].(map[string]any)["call_id"] = "different-call"
+	input[0]["call_id"] = "different-call"
 	afterOwnerChange := summarizeOpenAIEncryptedRequest(encode())
 	require.Equal(t, before.CiphertextSetSHA256, afterOwnerChange.CiphertextSetSHA256)
 	require.NotEqual(t, before.StructureSHA256, afterOwnerChange.StructureSHA256)

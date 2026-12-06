@@ -89,9 +89,9 @@ func openAIEncryptedFailureRecoveryFrames(body string, terminal []byte) string {
 			}
 			event, err := json.Marshal(gin.H{"type": snapshotEvent, "output_index": index, "item": json.RawMessage(item.Raw)})
 			if err == nil {
-				frames.WriteString("\nevent: " + snapshotEvent + "\ndata: ")
-				frames.Write(event)
-				frames.WriteString("\n\n")
+				_, _ = frames.WriteString("\nevent: " + snapshotEvent + "\ndata: ")
+				_, _ = frames.Write(event)
+				_, _ = frames.WriteString("\n\n")
 			}
 		}
 	}
@@ -102,11 +102,11 @@ func openAIEncryptedFailureRecoveryFrames(body string, terminal []byte) string {
 		// This stream is internal to the JSON recovery parser. Preserve data
 		// and event ordering, including multiline JSON, while inserting a
 		// snapshot immediately after its source instead of after later output.
-		frames.WriteString("event: " + eventType + "\n")
+		_, _ = frames.WriteString("event: " + eventType + "\n")
 		for _, line := range strings.Split(string(payload), "\n") {
-			frames.WriteString("data: " + line + "\n")
+			_, _ = frames.WriteString("data: " + line + "\n")
 		}
-		frames.WriteString("\n")
+		_, _ = frames.WriteString("\n")
 		switch eventType {
 		case "response.output_item.added", "response.output_item.done":
 			if item := gjson.GetBytes(payload, "item"); item.Get("type").String() == "message" {

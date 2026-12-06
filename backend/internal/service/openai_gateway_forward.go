@@ -1321,7 +1321,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 				)
 			}
 			result, responseError := s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
-			if invalidEncryptedContentError && responseError != nil {
+			if invalidEncryptedContentError {
 				responseError = errors.Join(responseError, ErrOpenAIInvalidEncryptedContent)
 			}
 			return result, responseError

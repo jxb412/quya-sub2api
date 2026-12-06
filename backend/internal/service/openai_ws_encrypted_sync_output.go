@@ -43,9 +43,9 @@ func (b *openAIWSEncryptedSyncOutput) add(eventType string, message []byte) {
 		b.truncated = true
 		return
 	}
-	b.frames.WriteString(prefix)
-	b.frames.Write(message)
-	b.frames.WriteString(suffix)
+	_, _ = b.frames.WriteString(prefix)
+	_, _ = b.frames.Write(message)
+	_, _ = b.frames.WriteString(suffix)
 }
 
 func (b *openAIWSEncryptedSyncOutput) recover(terminal []byte, model string, usage *OpenAIUsage) ([]byte, bool) {

@@ -31,7 +31,7 @@ func TestQuyaEncryptedWSFailedImageRetainsBillingMetadata(t *testing.T) {
 					t.Errorf("upgrade local websocket: %v", err)
 					return
 				}
-				defer conn.Close()
+				defer func() { _ = conn.Close() }()
 				if _, _, err := conn.ReadMessage(); err != nil {
 					t.Errorf("read response.create: %v", err)
 					return
@@ -89,7 +89,7 @@ func TestQuyaEncryptedWSSyncFailureReturnsReceivedOutput(t *testing.T) {
 					t.Errorf("upgrade local websocket: %v", err)
 					return
 				}
-				defer conn.Close()
+				defer func() { _ = conn.Close() }()
 				if _, _, err := conn.ReadMessage(); err != nil {
 					t.Errorf("read request: %v", err)
 					return

@@ -32,7 +32,7 @@ func TestQuyaEncryptedPassthroughHTTPClassification(t *testing.T) {
 // recoverable body must never override that transport's dispatched-generation
 // latch, including when no semantic output or usage reached the client.
 func TestQuyaEncryptedRecoveryTransportLifecycle(t *testing.T) {
-	require.True(t, openAIEncryptedRecoveryTransportAllowed(nil))
+	require.True(t, openAIEncryptedRecoveryTransportAllowed(nil)) //nolint:staticcheck // Explicitly exercise the missing-context compatibility path.
 	require.True(t, openAIEncryptedRecoveryTransportAllowed(context.Background()))
 	for _, tc := range []struct {
 		name     string

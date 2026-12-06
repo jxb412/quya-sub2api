@@ -24,9 +24,10 @@ func TestQuyaEncryptedSyncRecoveryAcrossFormats(t *testing.T) {
 		t.Run(format, func(t *testing.T) {
 			failed := openAIStreamEncryptedRecoveryResponse(quyaEncryptedFailedEvent(""))
 			_, payload, _ := extractOpenAISSETerminalEvent(quyaEncryptedFailedEvent(""))
-			if format == "json_event" {
+			switch format {
+			case "json_event":
 				failed = quyaEncryptedJSONResponse(200, string(payload))
-			} else if format == "json_response" {
+			case "json_response":
 				failed = quyaEncryptedJSONResponse(200, gjson.GetBytes(payload, "response").Raw)
 			}
 			svc, upstream := openAIStreamEncryptedRecoveryService(failed, openAIStreamEncryptedRecoveryResponse(openAIStreamEncryptedRecoveryCompletedEvent()))
@@ -212,10 +213,11 @@ func TestQuyaEncryptedFailedSnapshotBlocksReplayWithoutInventingToolCompletion(t
 		t.Run(transport, func(t *testing.T) {
 			upstreamResponse := openAIStreamEncryptedRecoveryResponse(failure)
 			body := quyaEncryptedSyncBody()
-			if transport == "http400" {
+			switch transport {
+			case "http400":
 				_, payload, _ := extractOpenAISSETerminalEvent(failure)
 				upstreamResponse = quyaEncryptedJSONResponse(400, string(payload))
-			} else if transport == "sse_stream" {
+			case "sse_stream":
 				body = openAIStreamEncryptedRecoveryBody()
 			}
 			svc, upstream := openAIStreamEncryptedRecoveryService(upstreamResponse)

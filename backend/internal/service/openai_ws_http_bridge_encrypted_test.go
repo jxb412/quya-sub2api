@@ -45,7 +45,7 @@ func TestQuyaWSHTTPBridgeEncryptedFailurePreservesUsageAndScope(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 			var downstream strings.Builder
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "synthetic-token", payload, len(payload), "gpt-5", "gpt-image", "1024x1024", "", "", 1, nil, func(message []byte) error {
-				downstream.Write(message)
+				_, _ = downstream.Write(message)
 				return nil
 			})
 			if tc.wantError {
@@ -101,7 +101,7 @@ func TestQuyaWSHTTPBridgeEncryptedTerminalKeepsClientSession(t *testing.T) {
 			serverErrors <- err
 			return
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		_, first, err := conn.Read(ctx)
@@ -118,7 +118,7 @@ func TestQuyaWSHTTPBridgeEncryptedTerminalKeepsClientSession(t *testing.T) {
 	defer cancel()
 	conn, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
 	require.NoError(t, err)
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	for _, expected := range []string{"response.failed", "response.completed"} {
 		require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5","input":"continue"}`)))
 		_, event, err := conn.Read(ctx)

@@ -38,6 +38,8 @@
 
 ## 源码、测试和验证
 
+测试发布记录：提交 `593ef646b` 的[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/47630887881)及隔离测试部署已完成。使用同一镜像和模拟上游分别触发同步 HTTP 502 与 HTTP 200 流内解密错误：两种请求均成功保留可恢复内容，只重试一次，仅记一条用量。未使用生产数据或供应商账号。随后为测试镜像工作流增加了合成请求的专项回归，并修正 Go 静态检查和前端 DOMPurify、Vue I18n 的依赖审计问题。
+
 主要实现见 [恢复计划](../../../backend/internal/service/openai_encrypted_history_recovery.go)、[错误恢复入口](../../../backend/internal/service/openai_encrypted_content_recovery.go)、[同步恢复](../../../backend/internal/service/openai_nonstream_encrypted_recovery.go)、[WS输出保留](../../../backend/internal/service/openai_ws_encrypted_sync_output.go)。入口及处理器完整改动可用 `git diff --stat 1e0392afa fdc0348dd` 核对。
 
 回归入口包括 [HTTP审查](../../../backend/internal/service/openai_encrypted_http_review_test.go)、[WS审查](../../../backend/internal/service/openai_encrypted_ws_review_test.go)、[处理器](../../../backend/internal/handler/openai_gateway_encrypted_content_test.go) 及两阶段提交中的合成用例。

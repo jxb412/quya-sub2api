@@ -47,6 +47,9 @@ jobs:
       - name: Verify HTTP to WS transport regressions
         working-directory: backend
         run: go test -tags=unit ./internal/service -run 'Test.*(HTTPWS|CtxPool|OpenAIWS|OpenAIClientTransport|OpenAIUpstreamTransport|OpenAIPlugin|CodexStable|PrependCodexStable|ApplyCodexOAuthTransform|ExtractSystemMessagesFromInput|ForcedCodexInstructions)' -count=1
+      - name: Verify encrypted history recovery with synthetic requests
+        working-directory: backend
+        run: go test -tags=unit ./internal/service ./internal/handler -run 'Test(QuyaEncrypted|PrepareOpenAIEncryptedRecovery|OpenAIStreamInvalidEncryptedContent|OpenAIEncryptedContentAccountFailureAttribution)' -count=1 -timeout=180s
       - name: Verify risk-control account scope
         working-directory: backend
         run: go test -tags=unit ./internal/service -run 'Test.*ContentModeration.*(Account|Plan|Scope)' -count=1

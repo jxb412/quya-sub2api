@@ -47,7 +47,7 @@ func TestQuyaWSV2EncryptedFailureAccountingAndRecovery(t *testing.T) {
 						t.Errorf("upgrade websocket: %v", err)
 						return
 					}
-					defer conn.Close()
+					defer func() { _ = conn.Close() }()
 					if _, _, err := conn.ReadMessage(); err != nil {
 						t.Errorf("read response.create: %v", err)
 						return
