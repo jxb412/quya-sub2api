@@ -310,6 +310,10 @@ func (s *OpenAIGatewayService) shouldFailoverUpstreamError(statusCode int) bool 
 }
 
 func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Account, statusCode int, upstreamMsg string, upstreamBody []byte) bool {
+	// 2026-12-04: rejected ciphertext belongs to the request, not account health.
+	if isOpenAIInvalidEncryptedContentError(statusCode, upstreamMsg, upstreamBody) {
+		return false
+	}
 	// cyber_policy is request-scoped even when an intermediary wraps the
 	// provider response in a retryable 5xx status. Never punish or rotate the
 	// selected credential for it.
@@ -708,6 +712,20 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
 		}
 		return nil, fmt.Errorf("upstream error: %d (passthrough rule matched) message=%s", resp.StatusCode, upstreamMsg)
+	}
+
+	// 2026-12-04: retain client-facing rules above, without account cooldown or
+	// failover side effects when this request's encrypted history was rejected.
+	if isOpenAIInvalidEncryptedContentError(resp.StatusCode, upstreamMsg, body) {
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			ProxyID: opsUpstreamProxyID(account), ProxyName: opsUpstreamProxyName(account),
+			Platform: account.Platform, AccountID: account.ID, AccountName: account.Name,
+			UpstreamStatusCode: resp.StatusCode, UpstreamRequestID: resp.Header.Get("x-request-id"),
+			Kind: "encrypted_content_rejected", Message: upstreamMsg, Detail: upstreamDetail,
+		})
+		MarkResponseCommitted(c)
+		writeOpenAIUpstreamClientError(c, resp.StatusCode, body, upstreamMsg)
+		return nil, fmt.Errorf("upstream rejected encrypted content: %s: %w", upstreamMsg, ErrOpenAIInvalidEncryptedContent)
 	}
 
 	// Check custom error codes

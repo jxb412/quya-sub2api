@@ -452,6 +452,23 @@ func buildOpenAIWSHTTPBridgeFailedEvent(responseID, model string, createdAt int6
 	return body
 }
 
+// A failed terminal was already delivered; preserve the bridge's existing
+// next-turn lifecycle while exposing request scope to accounting hooks.
+type openAIWSHTTPBridgeEncryptedTerminalError struct{}
+
+func (*openAIWSHTTPBridgeEncryptedTerminalError) Error() string {
+	return "upstream http bridge terminal rejected encrypted content"
+}
+
+func (*openAIWSHTTPBridgeEncryptedTerminalError) Unwrap() error {
+	return ErrOpenAIInvalidEncryptedContent
+}
+
+func openAIWSHTTPBridgeEncryptedTerminalDelivered(err error) bool {
+	var terminal *openAIWSHTTPBridgeEncryptedTerminalError
+	return errors.As(err, &terminal)
+}
+
 func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	ctx context.Context,
 	c *gin.Context,
@@ -467,7 +484,16 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	turn int,
 	replayCollector *openAIWSToolCallReplayCollector,
 	writeClientMessage func([]byte) error,
-) (*OpenAIForwardResult, error) {
+) (returnResult *OpenAIForwardResult, returnErr error) {
+	// 2026-12-06: this bridge preserves upstream failure frames and never
+	// retries rejected history. Propagate request scope alongside measured
+	// usage so the handler does not penalize a healthy account for that turn.
+	invalidEncryptedFailure := false
+	defer func() {
+		if invalidEncryptedFailure {
+			returnErr = errors.Join(returnErr, ErrOpenAIInvalidEncryptedContent)
+		}
+	}()
 	if s == nil {
 		return nil, errors.New("service is nil")
 	}
@@ -631,14 +657,15 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			return nil, fmt.Errorf("upstream http bridge request failed: %s", safeErr)
 		}
 		if resp.StatusCode < 400 {
+			invalidEncryptedFailure = false
 			break
 		}
 
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
 		_ = resp.Body.Close()
 		markOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, nil)
-		if resp.StatusCode == http.StatusBadRequest &&
-			extractUpstreamErrorCode(respBody) == openAIWSFallbackReasonInvalidEncryptedContent {
+		invalidEncryptedFailure = account.Platform == PlatformOpenAI && isOpenAIInvalidEncryptedContentError(resp.StatusCode, "", respBody)
+		if invalidEncryptedFailure {
 			s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
 				c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
 			)
@@ -647,7 +674,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if retryErr != nil {
 			return nil, fmt.Errorf("normalize websocket http bridge rejected field retry: %w", retryErr)
 		}
-		if changed && rejectedFieldRetryState.Allow(retryBody) {
+		if changed && !invalidEncryptedFailure && rejectedFieldRetryState.Allow(retryBody) {
 			logOpenAIWSModeInfo(
 				"ingress_ws_http_bridge_rejected_field_retry account_id=%d turn=%d reason=%s",
 				account.ID,
@@ -663,7 +690,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if upstreamMsg == "" {
 			upstreamMsg = http.StatusText(resp.StatusCode)
 		}
-		shouldFailover := s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMsg, respBody)
+		shouldFailover := !invalidEncryptedFailure && s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMsg, respBody)
 		if account.Platform == PlatformGrok {
 			shouldFailover = s.shouldFailoverGrokUpstreamError(resp.StatusCode, respBody)
 			s.handleGrokAccountUpstreamError(withGrokTeamRateLimitModel(ctx, resolveGrokWSUpstreamModel(account, body, originalModel)), account, resp.StatusCode, resp.Header, respBody)
@@ -673,12 +700,31 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		} else if shouldFailover && (turn == 1 || resp.StatusCode == http.StatusTooManyRequests) {
 			return nil, s.handleFailoverErrorResponsePassthrough(ctx, resp, c, account, body, respBody)
 		}
-		if account.Platform != PlatformGrok && (shouldFailover || shouldCooldownOpenAITransientUpstreamError(resp.StatusCode, respBody)) {
+		if account.Platform != PlatformGrok && !invalidEncryptedFailure && (shouldFailover || shouldCooldownOpenAITransientUpstreamError(resp.StatusCode, respBody)) {
 			s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, actualModel)
 		}
 		clientError := buildOpenAIWSHTTPBridgeErrorEvent(resp.StatusCode, upstreamMsg)
 		if writeErr := writeClientMessage(clientError); writeErr == nil {
 			markOpenAIWSClientVisibleFailure(c, "error", clientError)
+		}
+		if invalidEncryptedFailure {
+			result := openAIEncryptedHTTPFailureResult(c, resp, respBody, originalModel, actualModel, openAIWSPayloadBoolFromRaw(body, "stream", true), turnStart)
+			failureImages := newOpenAIImageOutputCounter()
+			failureImages.AddJSONResponse(respBody)
+			if result == nil && failureImages.Count() > 0 {
+				result = &OpenAIForwardResult{RequestID: resp.Header.Get("x-request-id"), Model: originalModel, UpstreamModel: actualModel, Stream: openAIWSPayloadBoolFromRaw(body, "stream", true), Duration: time.Since(turnStart)}
+			}
+			if result != nil {
+				result.OpenAIWSMode, result.UpstreamTerminalEvent = true, "response.failed"
+				result.ResponseHeaders = cloneHeader(resp.Header)
+				result.ServiceTier = extractOpenAIServiceTierFromBody(body)
+				result.ReasoningEffort = extractOpenAIReasoningEffortFromBody(body, actualModel, originalModel)
+				if failureImages.Count() > 0 {
+					result.ImageCount, result.ImageOutputSizes = failureImages.Count(), failureImages.Sizes()
+					result.ImageSize, result.ImageInputSize, result.BillingModel = imageSizeTier, imageInputSize, imageBillingModel
+				}
+			}
+			return result, fmt.Errorf("upstream http bridge error: status=%d message=%s", resp.StatusCode, upstreamMsg)
 		}
 		return nil, fmt.Errorf("upstream http bridge error: status=%d message=%s", resp.StatusCode, upstreamMsg)
 	}
@@ -777,7 +823,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if !bareErrorPending {
 			return nil
 		}
-		if !failureAccountSideEffectsApplied {
+		if !invalidEncryptedFailure && !failureAccountSideEffectsApplied {
 			failureAccountSideEffectsApplied = s.handleOpenAIWSFailureAccountSideEffects(ctx, account, mappedModel, resp.Header, bareErrorPayload)
 		}
 		upstreamTerminalEvent = "response.failed"
@@ -879,9 +925,19 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			bareErrorPending = false
 			bareErrorPayload = nil
 			bareErrorMessage = ""
+			invalidEncryptedFailure = false
 		}
 		suppressClientMessage := officialOpenAIResponses && bareErrorPending && eventType != "response.failed"
 		if eventType == "error" || eventType == "response.failed" {
+			invalidEncryptedFailure = account.Platform == PlatformOpenAI && openAIStreamInvalidEncryptedContentEvent(upstreamMessage)
+			if invalidEncryptedFailure {
+				imageCounter.AddJSONResponse(upstreamMessage)
+				if !openAIUsageHasTokens(&usage) {
+					if reported, ok := openAIUsageFromGJSON(gjson.GetBytes(upstreamMessage, "error.usage")); ok {
+						usage = reported
+					}
+				}
+			}
 			errMessage := extractOpenAISSEErrorMessage(upstreamMessage)
 			if errMessage == "" {
 				errMessage = "upstream error event"
@@ -921,7 +977,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				}
 				return nil, s.newOpenAIStreamFailoverErrorWithModel(c, account, true, resp.Header.Get("x-request-id"), upstreamMessage, errMessage, mappedModel, resp.Header)
 			}
-			if account.Platform != PlatformGrok && !failureAccountSideEffectsApplied {
+			if account.Platform != PlatformGrok && !invalidEncryptedFailure && !failureAccountSideEffectsApplied {
 				if eventType == "response.failed" || (!officialOpenAIResponses && shouldFailover && !requestScopedCapacity) {
 					failureAccountSideEffectsApplied = s.handleOpenAIWSFailureAccountSideEffects(ctx, account, mappedModel, resp.Header, upstreamMessage)
 				}
@@ -1044,6 +1100,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				firstTokenMsValue,
 				clientDisconnected,
 			)
+			if invalidEncryptedFailure && eventType == "response.failed" {
+				return resultWithUsage(), &openAIWSHTTPBridgeEncryptedTerminalError{}
+			}
 			return resultWithUsage(), nil
 		}
 	}

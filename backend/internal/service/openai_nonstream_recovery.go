@@ -12,7 +12,7 @@ import (
 const openAINonStreamingIncompleteCode = "upstream_incomplete_response"
 
 func hasOpenAINumericUsage(data []byte) bool {
-	for _, path := range []string{"usage", "response.usage", "data.usage", "data.response.usage"} {
+	for _, path := range []string{"usage", "response.usage", "data.usage", "data.response.usage", "error.usage"} {
 		value := gjson.GetBytes(data, path)
 		for _, field := range []string{"input_tokens", "output_tokens", "prompt_tokens", "completion_tokens"} {
 			if value.Get(field).Type == gjson.Number {

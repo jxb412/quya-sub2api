@@ -384,6 +384,11 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	firstEventType := ""
 	lastEventType := ""
 	upstreamTerminalEvent := ""
+	// 2026-12-06: a rejected turn may still report output or billable work.
+	// Neither may be replayed, including snapshots buffered for a sync caller.
+	encryptedReplayOutputSeen := false
+	encryptedReplayUsageSeen := false
+	var pendingEncryptedError []byte
 	clientDisconnected := false
 	clientDisconnectDrainStartedAt := time.Time{}
 	readTimeout := s.openAIWSReadTimeout()
@@ -435,6 +440,8 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			Duration:                      time.Since(startTime),
 			FirstTokenMs:                  firstTokenMs,
 			ClientDisconnect:              clientDisconnected,
+			ImageCount:                    imageCounter.Count(),
+			ImageOutputSizes:              imageCounter.Sizes(),
 		}
 	}
 
@@ -516,6 +523,35 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			)
 		}
 	}
+	finishEncryptedFailure := func(message []byte) (*OpenAIForwardResult, error) {
+		lease.MarkBroken()
+		eventType, _, responseField := parseOpenAIWSEventEnvelope(message)
+		upstreamTerminalEvent = eventType
+		messageText := extractOpenAISSEErrorMessage(message)
+		if messageText == "" {
+			messageText = "Encrypted content could not be verified"
+		}
+		failure := fmt.Errorf("upstream websocket rejected encrypted content: %s: %w", messageText, ErrOpenAIInvalidEncryptedContent)
+		s.recordOpenAIStreamUpstreamError(c, account, false, responseID, "encrypted_content_rejected", message, messageText)
+		if !wroteDownstream && !clientDisconnected && !clientRequestCanceled() &&
+			!encryptedReplayOutputSeen && !encryptedReplayUsageSeen &&
+			!openAIUsageHasTokens(usage) && imageCounter.Count() == 0 {
+			// Only the outer Forward loop owns the once-only recovery budget.
+			return nil, wrapOpenAIWSFallback(openAIWSFallbackReasonInvalidEncryptedContent, failure)
+		}
+		if !clientDisconnected {
+			if reqStream {
+				flushBufferedStreamEvents("encrypted_content_rejected")
+				emitStreamMessage(message, true)
+			} else if responseField.IsObject() {
+				// Preserve failed output as failed; never fabricate a completed turn.
+				c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient([]byte(responseField.Raw)))
+			} else {
+				c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "code": "invalid_encrypted_content", "message": messageText}})
+			}
+		}
+		return resultWithUsage(), failure
+	}
 
 	// Keep per-read timeouts unchanged for connected clients. Once a client
 	// disconnects, use the same timeout as a bounded total drain budget.
@@ -524,6 +560,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 readLoop:
 	for {
 		markClientRequestCanceled()
+		if pendingEncryptedError != nil && len(pendingJSONDocuments) == 0 {
+			return finishEncryptedFailure(pendingEncryptedError)
+		}
 		var message []byte
 		var readErr error
 		readUsedDetachedContext := upstreamReadDetached
@@ -668,6 +707,30 @@ readLoop:
 			parseOpenAIWSResponseUsageFromCompletedEvent(message, usage)
 		}
 		imageCounter.AddSSEData(message)
+		encryptedReplayUsageSeen = encryptedReplayUsageSeen || openAIEncryptedErrorHasReportedUsage(message)
+		encryptedReplayOutputSeen = encryptedReplayOutputSeen || openAIEncryptedErrorHasOutput(message) ||
+			(eventType != "error" && eventType != "response.failed" && openAIStreamDataStartsClientOutput(string(message), eventType))
+		if (eventType == "error" || eventType == "response.failed") && openAIStreamInvalidEncryptedContentEvent(message) {
+			// The common SSE image counter only reads successful terminals.
+			// A failed snapshot may nevertheless contain a completed image.
+			imageCounter.AddJSONResponse(message)
+			if !openAIUsageHasTokens(usage) {
+				if reported, ok := openAIUsageFromGJSON(gjson.GetBytes(message, "error.usage")); ok {
+					*usage = reported
+				}
+			}
+			// Compatible relays can concatenate error + response.failed in one
+			// WS message. Consume its already-read terminal before deciding to
+			// retry, otherwise its measured usage would be silently discarded.
+			if eventType == "error" && len(pendingJSONDocuments) > 0 {
+				pendingEncryptedError = append([]byte(nil), message...)
+				continue
+			}
+			return finishEncryptedFailure(message)
+		}
+		if isTerminalEvent {
+			pendingEncryptedError = nil
+		}
 
 		if eventType == "error" || eventType == "response.failed" {
 			markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage)
