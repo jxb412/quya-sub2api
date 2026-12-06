@@ -120,6 +120,7 @@ pnpm build
 
 ## 文档索引
 
+- [Quya自有修改台账、历史及官方合并规则](docs/quya/README.md)
 - [项目交接与运维](docs/PROJECT_HANDOFF_CN.md)
 - [开发指南](DEV_GUIDE.md)
 - [部署说明](deploy/README.md)

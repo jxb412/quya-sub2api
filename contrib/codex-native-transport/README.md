@@ -328,7 +328,7 @@ access_token。
 每次授权都按它现算一个代理：
 
 ```
-bps_auth_proxy_template = http://acct{account}:65423140@142.54.187.42:49000
+bps_auth_proxy_template = http://example-user-{account}:REPLACE_WITH_PROXY_PASSWORD@192.0.2.10:49000
 ```
 
 - `{account}` = 账号 id，`{rand}` = 8 位随机十六进制；

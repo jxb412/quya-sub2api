@@ -83,6 +83,11 @@ DATABASE_INITIALIZATION_ENABLED=false
 
 ## 上游同步流程
 
+先阅读 [自有修改档案](docs/quya/README.md)、[当前行为台账](docs/quya/REGISTER.md)
+及 [合并指南](docs/quya/MERGE-GUIDE.md)。官方价格、tool_calls和审核内容哈希优先，
+其他Quya行为按台账保留；已替代或撤销的方案不能从历史文档恢复。
+每次新增、替代或撤销自定义行为，都追加独立记录并更新台账与历史。
+
 个人改动必须先提交，工作区保持干净后再同步：
 
 ```powershell

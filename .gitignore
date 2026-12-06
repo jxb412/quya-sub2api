@@ -156,6 +156,18 @@ docs/*
 !docs/PROJECT_HANDOFF_CN.md
 !docs/codex-credits.md
 !docs/quya-zero-added-prompts.md
+# Reviewed Quya maintenance documents only; operational artifacts stay ignored.
+!/AGENTS.md
+!docs/quya/
+docs/quya/*
+!docs/quya/README.md
+!docs/quya/REGISTER.md
+!docs/quya/HISTORY.md
+!docs/quya/MERGE-GUIDE.md
+!docs/quya/UPSTREAM-DIFF-MANIFEST.md
+!docs/quya/changes/
+docs/quya/changes/*
+!docs/quya/changes/*.md
 !docs/QUYA-CUSTOMIZATIONS.md
 !docs/QUYA-UPSTREAM-0.2.26-20261130.md
 !docs/QUYA-UPSTREAM-0.2.27-20261202.md

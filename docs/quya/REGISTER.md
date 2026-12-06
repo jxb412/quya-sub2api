@@ -1,0 +1,62 @@
+# 当前自有修改台账
+
+核对日期：2026-12-06；源码快照：`fdc0348dd`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录；这些测试是复验入口，不表示每项都已完成真实上游或生产数据库验收。列出的官方身份、图像及插件框架等文件也可能是组合验证依赖，不能仅因列入本表就认定整份文件属于本地补丁；净差异另按文末清单核对。
+
+## 入口、传输与请求内容
+
+| 编号／状态 | 当前必须保留的行为 | 代码与回归入口 | 合并时的判定 |
+| --- | --- | --- | --- |
+| Q01 账号入口限制／保留 | `openai_responses_only` 与 `codex_cli_only` 独立生效，包含 API Key 账号；普通候选、粘性命中、续聊及最终转发都检查 | `backend/internal/service/openai_inbound_routing.go`；`backend/internal/service/openai_account_scheduler.go`；`backend/internal/repository/scheduler_cache.go`；`backend/internal/service/openai_inbound_routing_test.go` | 不只保留 UI；快照投影、批量显式 false 与最终复检不能漏 |
+| Q02 分组零新增提示词／保留 | `groups.openai_zero_prompt_injection` 缺省 false；保留客户提示词，停止网关新增模板、工具说明及补造文本；策略随请求固定 | `backend/internal/service/openai_prompt_policy.go`；`backend/internal/service/openai_codex_models_prompt_policy.go`；`backend/internal/pkg/apicompat/zero_prompt_injection_test.go`；`backend/internal/handler/admin/group_handler_zero_prompt_injection_test.go` | 与官方模型目录/隐藏模式、OAuth 结构转换、重试及 WS 续聊一起验证；不是逐字节透传，也不能消除供应商内部注入 |
+| Q03 禁用同步账号／保留 | `accounts.extra.openai_disable_sync` 缺省 false；按客户原始 stream 判断，后续改上游 SSE/WS 不改变账号资格 | `backend/internal/service/openai_disable_sync_test.go`；`backend/internal/handler/openai_disable_sync_test.go`；`backend/internal/service/openai_http_ws_policy.go` | 保留所有入口及快照；没有候选也不能绕过限制 |
+| Q04 API 同步改上游 SSE／保留 | `openai_sync_upstream_stream` 缺省 false，仅 API Key；上游 stream=true，客户仍收完整 JSON；同步禁用优先，此开关对适用请求优先于 ctx_pool | `backend/internal/service/openai_sync_upstream_stream.go`；`backend/internal/service/openai_sync_upstream_chat.go`；`backend/internal/service/openai_sync_upstream_stream_test.go`；`backend/internal/service/openai_sync_upstream_chat_test.go`；`frontend/src/components/account/CreateAccountModal.vue`；`frontend/src/components/account/EditAccountModal.vue`；`frontend/src/components/account/BulkEditAccountModal.vue` | compact、后台、原生 WS 按原分支；不把客户同步日志改成流式，不增加第二套账本 |
+| Q05 非流式正文恢复／保留 | clean EOF 缺终态但有正文时返回 incomplete JSON；优先实际 usage，缺用量按本地可观察内容估算；客户不加估算提示 | `backend/internal/service/openai_nonstream_recovery.go`；`backend/internal/service/openai_nonstream_recovery_output.go`；`backend/internal/service/openai_nonstream_usage_estimate.go`；`backend/internal/service/openai_nonstream_recovered_billing_test.go`；`backend/internal/service/openai_nonstream_missing_terminal_test.go` | 不把超时/reset 当 clean EOF，不伪造 completed 或完整工具参数；余额/订阅只结算一次 |
+| Q06 加密历史恢复／保留、待真实上游验收 | 先正常发送；明确拒绝后同渠道最多一次恢复。HTTP400、明确结构码502、SSE和同步共享预算。恢复已知文字封装，控制清理未知历史；已输出/已计量/ctx_pool已派发不重放 | `backend/internal/service/openai_encrypted_history_recovery.go`；`backend/internal/service/openai_encrypted_content_recovery.go`；`backend/internal/service/openai_nonstream_encrypted_recovery.go`；`backend/internal/service/openai_encrypted_http_review_test.go`；`backend/internal/service/openai_encrypted_ws_review_test.go` | 见[今天记录](changes/2026-12-06-encrypted-recovery.md)。保留普通文字/真实工具结果；失败图片仍正确计费，但不处罚账号；业务判断不受诊断64条限额影响。完全透传不改写请求 |
+| Q07 显式 ctx_pool／保留 | 客户 HTTP 请求按账号显式 ctx_pool 转上游 WS。连接首次加3次重试，每次5秒；只在未派发生成时允许 HTTP 兜底 | `backend/internal/service/openai_http_ws_transport.go`；`backend/internal/service/openai_http_ws_policy.go`；`backend/internal/service/openai_http_ws_transport_test.go`；`backend/internal/service/openai_http_ws_policy_test.go`；`backend/internal/service/openai_upstream_connection_reset_quya_test.go` | `response.create` 尝试写入后禁止 WS/HTTP/账号重放；保持身份、会话、API Key 隔离；同时核对 Q03/Q04/Q10 |
+| Q08 GPT-6.2 缓存前缀／保留、官方替代需对照 | Sol/Astra 的默认指令放稳定 developer 前缀；客户显式 instructions 保留，续聊不重复补；Q02 零新增优先 | `backend/internal/service/openai_codex_stable_instructions.go`；`backend/internal/service/openai_codex_transform.go`；`backend/internal/service/openai_codex_stable_instructions_test.go`；`backend/internal/service/openai_codex_stable_instructions_forward_test.go` | 不能因官方接管价格就删提示词适配；不影响旧模型/compact；缓存命中仍取决于上游 |
+| Q09 OAuth／插件身份／组合保留 | 在网关统一 UA/originator 前保存客户自报身份，供传输插件判定来源；私有转发头只交给插件，插件消费或回退时剥离；稳定会话按 API Key 隔离，不混入上游账号，换号时保留第一次捕获的会话锚点 | `backend/internal/server/middleware/client_identity.go`；`backend/internal/service/openai_codex_identity.go`；`backend/internal/service/openai_codex_account_identity.go`；`backend/internal/service/plugin_client_identity.go`；`backend/internal/service/openai_plugin_transport.go`；`backend/internal/service/plugin_client_identity_test.go`；`backend/internal/service/openai_codex_account_identity_test.go` | 官方指纹/身份改动可吸收，但插件接口、稳定身份及隔离必须重验；不把逐请求追踪 ID 固化为连接身份，不把改写后的上游身份当作客户原始身份 |
+
+## 调度、风控、协议与价格
+
+| 编号／状态 | 当前必须保留的行为 | 代码与回归入口 | 合并时的判定 |
+| --- | --- | --- | --- |
+| Q10 账号级 OAuth429／保留 | 缺省同号重试开启、额外3次、间隔500ms；可设1–10次或关闭。API Key 专用兜底缺省关闭，开启后最多两个不同同组合格 API Key 各派发一次；普通429不新增冷却，quota 保留真实限制 | `backend/internal/service/openai_oauth429_policy.go`；`backend/internal/service/openai_account_runtime_block_fastpath.go`；`backend/internal/handler/openai_oauth429_retry.go`；`backend/internal/service/openai_oauth429_policy_test.go`；`backend/internal/service/openai_account_runtime_block_fastpath_test.go`；`backend/internal/handler/openai_oauth429_retry_test.go`；`backend/internal/repository/scheduler_cache_quya_policy_unit_test.go` | 不恢复两分钟无限循环，也不恢复11/30立即换号或普通冷却。原账号最新资格、预算、同组、风控、传输和防重放一起保留。详见[账号策略](../QUYA-ACCOUNT-OAUTH429-POLICY-20261202.md) |
+| Q11 风控账号范围／保留 | 支持账号ID、凭据类型和套餐范围；PRO 覆盖已知 pro20/pro200/pro500 等规范化类型；官方排除账号优先，延后审核绑定本次实际所选账号 | `backend/internal/service/content_moderation.go`；`backend/internal/service/content_moderation_accounts.go`；`backend/internal/service/content_moderation_pro_plan_test.go`；`backend/internal/service/content_moderation_quya_exclusion_scope_test.go`；`backend/internal/handler/content_moderation_quya_exclusion_scope_test.go`；`frontend/src/views/admin/RiskControlView.vue` | 不是任意 pro* 匹配；范围外放行不能缓存成已审核；换号后重新按新账号检查 |
+| Q12 审核哈希／官方优先 | 已采用官方文本/图片内容哈希；Quya 只保留账号审核范围等组合逻辑 | `backend/internal/service/content_moderation.go`；`backend/internal/securityaudit/prompt_types.go` | 早期 API Key／会话隔离哈希已被替代，不应从旧提交恢复；与账号密钥健康哈希区分 |
+| Q13 tool_calls／官方优先、组合保留 | 官方缺省/null index 分槽、对象 arguments、assistant commentary 等协议处理优先；本地同步聚合对齐并继续尊重零新增、用量和不完整输出规则 | `backend/internal/pkg/apicompat/`；`backend/internal/service/openai_sync_upstream_chat.go`；`backend/internal/service/openai_sync_upstream_chat_test.go` | 不把旧重复实现覆盖官方修复；保留真实 call_id/工具结果及未完成调用不可执行的边界 |
+| Q14 Codex 明文上下文／组合保留 | browser_tabs 兼容、无 call_id 同名歧义保护，结合官方 terminal_info 与通用名称处理 | `backend/internal/handler/openai_page_context.go`；`backend/internal/handler/openai_standalone_context_test.go` | 不放宽普通工具校验；这类明文兼容不能当作解密能力 |
+| Q15 模型与价格／官方优先、补充保留 | GPT-6.2 与官方重叠 Gemini 正式价格使用官方完整结构；保留 Neon/Hydrogen 等尚未等效覆盖的模型、档位/别名及隐式缓存费用修正；管理员价格覆盖优先。Antigravity 仅在基础模型和档位均显式自映射时折叠 Codex 目录、公布可用 reasoning 档位 | `backend/internal/service/pricing_service.go`；`backend/internal/service/billing_service.go`；`backend/internal/service/model_pricing_resolver.go`；`backend/internal/service/gemini_neon_pricing_test.go`；`backend/internal/service/gpt62_pricing_regression_test.go`；`backend/internal/service/codex_antigravity_tiers.go`；`backend/internal/service/codex_antigravity_tiers_test.go`；`frontend/src/composables/useModelWhitelist.ts`；`backend/resources/model-pricing/model_prices_and_context_window.json` | 对比 Standard/Priority/上下文/缓存等完整字段，不回灌最初固定价格。Antigravity 固定别名、独立模型路由及仅档位目录不能被擅自折叠；能力元数据取保守交集，不能扩张实际能力。供应商成本不是客户费用 |
+| Q16 图像模型兼容／保留、重叠能力可由官方承接 | gpt-image-2.6-flare/sunburst 等别名、图片能力、GIF/MIME/参数与计费一致 | `backend/internal/service/openai_images.go`；`backend/internal/service/openai_images_test.go`；`backend/internal/service/openai_images26_test.go`；`backend/internal/pkg/openai/constants.go` | 模型识别、实际转发、尺寸/图片计费必须一起核对，不能只保留模型列表 |
+
+## 订阅、状态、查询与交付
+
+| 编号／状态 | 当前必须保留的行为 | 代码与回归入口 | 合并时的判定 |
+| --- | --- | --- | --- |
+| Q17 原生续购重置／保留 | `subscription_reset_enabled` 缺省关闭；剩余>31天仅是入口，还须验证已使用购买码/实际期限/所属用户组/回执；提前启用一份续购，其余排队；幂等与旧请求结算保留 | `backend/internal/service/subscription_native_reset.go`；`backend/internal/service/subscription_renewal_activation.go`；`backend/internal/service/subscription_store_legacy.go`；`backend/internal/service/subscription_native_reset_test.go`；`backend/internal/repository/subscription_native_reset_postgres_test.go` | 不仅按剩余天数发权益；服务层、回执/事务锁、缓存版本及前端一起保留；不恢复已撤销 replace-store 接口 |
+| Q18 自动额度周期重置开关／保留 | `subscription_maintenance.auto_reset_enabled`（`SubscriptionMaintenance.AutoResetEnabled`）默认 false；控制维护任务的自动窗口重置；关闭时不启动自动维护队列，保留累计用量并避免误示自动倒计时 | `backend/internal/config/config.go`；`backend/internal/service/subscription_service.go`；`backend/internal/service/subscription_auto_reset_disabled_test.go`；`backend/internal/service/subscription_daily_midnight_reset_test.go` | 与 Q17 用户提前启用续购、外部 PHP 循环是三种机制；官方窗口计算重构不能擅自重启已关闭的自动重置 |
+| Q19 共享 Redis 并发／保留 | 实例启动不清其他实例的有效并发状态；进程拥有的槽位支持安全重启/回滚 | `backend/internal/repository/concurrency_cache.go`；`backend/internal/repository/concurrency_cache_startup_test.go`；`backend/internal/service/concurrency_service.go` | 不恢复启动全局清空；代码合并不等于应当清 Redis |
+| Q20 多 Key 与时间用量查询／保留 | `api_key_ids` 接受 1–100 个去重 ID，逐项验证归属；统计/列表一致过滤；保留 reasoning 等条件与分钟/秒精度，结束边界按输入精度加一天/分钟/秒形成半开区间 | `backend/internal/repository/usage_log_repo.go`；`backend/internal/repository/usage_log_repo_multikey_test.go`；`backend/internal/handler/usage_handler.go`；`backend/internal/handler/admin/usage_query_cache.go`；`backend/internal/handler/usage_handler_datetime_test.go`；`backend/internal/pkg/timezone/datetime.go`；`backend/internal/pkg/timezone/datetime_test.go`；`frontend/src/components/common/DateRangePicker.vue`；`frontend/src/components/admin/usage/UsageKeyMultiSelect.vue`；`frontend/src/components/admin/usage/UsageBreakdownPanel.vue` | 聚合/趋势/分页/cache key 与权限必须使用一致条件；不得把精确时间截成整天，也不能改变原整天查询范围 |
+| Q21 初始化与 Quya 发行／保留 | `SETUP_ENABLED` 与 `DATABASE_INITIALIZATION_ENABLED` 分别控制安装和数据库初始化，缺省均 false；自动安装须同时显式允许。更新来源与版本元数据指向 Quya；Quya 标签镜像、测试镜像和传输插件发布各按原工作流 | `backend/cmd/server/main.go`；`backend/internal/setup/setup.go`；`backend/internal/setup/setup_test.go`；`backend/internal/repository/ent.go`；`backend/internal/service/update_service.go`；`.github/workflows/release.yml`；`.github/workflows/ctx-pool-test-image.yml`；`.github/workflows/codex-native-transport.yml`；`deploy/` | 普通升级不是首次安装；关闭数据库初始化时不会自动执行待处理 SQL 迁移。保留 Quya 标签默认 amd64 镜像构建、正式标签/VERSION、dry-run、回滚和 CI 门槛，不能随官方 README 覆盖成上游发布目标 |
+| Q22 Codex transport／BPS 扩展／独立保留 | 本地传输插件、BPS 鉴权侧车、客户端门控、会话隔离、reasoning 映射及可选 resistor 等自定义行为；BPS、bps-auth、智力巡检、跨机同步和 resistor 总开关默认关闭 | `contrib/codex-native-transport/`；`contrib/bps-auth/`；`backend/internal/service/openai_plugin_transport.go`；`backend/internal/service/plugin_manager.go`；`backend/internal/service/plugin_runtime.go`；`contrib/codex-native-transport/src/config.rs`；`contrib/codex-native-transport/src/resistor.rs` | 以当前源码与配置为准，历史版本号不是已安装状态；宿主协议、Rust插件、侧车和发布打包需组合验收；不要提交真实插件配置或凭据。插件使用量改写会影响计费输入，必须按下述独立边界复验 |
+
+### Q22 插件的独立合并边界
+
+- 默认身份模式和 Profile 为 `passthrough`，默认按账号隔离指纹和 Cookie；它与宿主网关的完整请求透传模式不是同一开关。传输插件的原始客户端私有头按 Q09 捕获和剥离，不能因宿主统一 UA 就把所有客户端误判成官方 Codex。
+- BPS 的媒体、动态工具、`previous_response_id` 和官方客户端闸门默认开启。遇到不能安全承接的附件或增量续聊，按既有策略回正常渠道，不能在合并时退回静默删除图片、文件或历史的行为。缺 `type` 的合法 role 消息仍须保留，工具桥接要保持调用与真实结果的对应关系。
+- `altman_resistor_enabled` 默认 false；打开后按 `altman_resistor_percent`（默认 90，范围 0–99）调整回给宿主的缓存读取用量。`altman_resistor_above_percent` 默认 0，表示不设触发门限；非零时只处理当前缓存占比高于门限的结果。它不改变上游请求、输出正文、总输入 token 或真实缓存命中情况，但会改变宿主收到的缓存/普通输入拆分，从而可能改变价格计算和账单，不能静默启用。
+- resistor 在 BPS 用量归一化之后处理，正常 Codex 通道仅在开关开启时挂过滤器；总输入缺失、数值溢出或输入明细矛盾时保留上游原值。不能把这项计量调整记作真实缓存命中优化，也不能让官方 usage 解析重构绕过原开关和校验。
+- 独立回归入口是 `contrib/codex-native-transport/src/config.rs`、`contrib/codex-native-transport/src/resistor.rs` 及其内嵌 Rust 测试；插件工作流执行格式检查、`cargo test`、Linux 构建和包校验。签名种子通过 CI Secret 注入；宿主 SDK 文档/schema 当前只有换行差异，不能把它们整份当作自有协议实现。
+
+## 共享冲突热点
+
+`backend/internal/service/openai_gateway_forward.go`、`backend/internal/service/openai_gateway_response_handling.go`、`backend/internal/service/openai_gateway_passthrough.go`、`backend/internal/handler/openai_gateway_handler.go`、`backend/internal/service/account.go`、`backend/internal/repository/scheduler_cache.go`、`backend/internal/service/billing_service.go` 及账号/分组前端组件同时承担多个编号的行为。解决一个函数的冲突后，要核对所有涉及编号，不能“保住429，却丢掉零新增或防重放”。
+
+模型价格、tool_calls、审核哈希按上表采用官方优先；其他业务规则默认保留 Quya 语义。官方完整覆盖某一项时，应把编号标为“由官方承接”，记录等效性测试和替代提交，而不是无记录地删除。
+
+## 数据库与文档边界
+
+- Q17：`backend/migrations/253_quya_subscription_renewal_activations.sql`，续购激活回执表。
+- Q02：`backend/migrations/254_group_openai_zero_prompt_injection.sql`，`groups.openai_zero_prompt_injection`。
+- 近期账号开关保存在既有 `accounts.extra`；今天 Q06 的两次补丁没有数据库迁移。
+- 以上是代码所需结构，不是任何服务器已执行迁移的证明。后续官方 SQL 编号、Ent schema 与已执行校验和需单独核对，不能改写已执行迁移来消除冲突。
+- 完整净差异路径、Ent 生成文件、发布模板及辅助文档另见 [差异清单](UPSTREAM-DIFF-MANIFEST.md)。路径存在不等于功能归属；已上游化的文件不重复列为自有实现。

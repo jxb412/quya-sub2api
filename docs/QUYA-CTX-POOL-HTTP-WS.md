@@ -11,6 +11,23 @@ The policy applies to the account's
 `openai_apikey_responses_websockets_v2_mode`. Legacy enable flags, default modes,
 and the other explicit modes do not opt HTTP clients into this policy.
 
+### Transport precedence (updated 2026-12-06)
+
+The original client request type is checked before transport conversion.
+An account that disables synchronous requests cannot receive a synchronous
+client request by converting it to WS or SSE later.
+
+Since 2026-11-28, an OpenAI API Key account with
+`accounts.extra.openai_sync_upstream_stream=true` uses upstream HTTP SSE for
+eligible synchronous HTTP requests, even when its WS mode is `ctx_pool`.
+The client still receives the aggregated JSON response. This separate switch
+defaults to false and does not apply to OAuth/SetupToken accounts, streaming
+clients, native WS ingress, compact requests or background generation.
+See [the current customization record](QUYA-CUSTOMIZATIONS.md) for aggregation
+and billing requirements. The precedence is implemented in
+`backend/internal/service/openai_http_ws_policy.go` and
+`backend/internal/service/openai_sync_upstream_stream.go`.
+
 ## Connection failure policy
 
 1. Acquire or connect an upstream WS with a five-second deadline.
@@ -27,6 +44,21 @@ streaming keep the configured read timeouts.
 Explicit `/responses/compact` requests keep their existing HTTP protocol.
 Background generation is unsupported by this WS adapter and is rejected before
 sending. Payload validation errors do not trigger connection retries.
+
+An OAuth/SetupToken WS handshake rejected with HTTP 429 is handled by the
+account retry policy, not by the four connection-acquisition attempts above.
+The handler owns the configured same-account retry and account-switch budgets;
+the adapter must not multiply them or use HTTP to bypass that 429. Ordinary
+429 does not create a new account cooldown. Explicit quota/reset signals retain
+their quota handling. When the optional OAuth-to-API-Key fallback is active,
+each selected API Key account has one handler dispatch and one WS acquisition
+attempt; a rejected handshake goes back to the handler's two-account budget.
+Only a connection failure before generation dispatch may use HTTP fallback.
+These rules do not authorize replay after `response.create` was attempted.
+
+The 429 policy superseded the 2026-11-30 immediate-switch behavior in commits
+`46baff9b9`, `869d4f5cd` and `f2eac6211`. Current account defaults and retention
+rules are recorded in [the customization register](quya/REGISTER.md).
 
 ## Configuration
 
@@ -56,6 +88,12 @@ continuation, malformed/error/terminal frames, cancellation and broken-connectio
 cleanup. `openai_http_ws_policy_test.go` exercises the real HTTP forwarding
 entrypoints, both streaming modes, the retry/fallback boundary and replay guard.
 The existing native WS pool regression tests run alongside them.
+
+`TestHTTPWSPolicyOAuthHandshake429UsesHandlerBudget` guards the handshake 429
+boundary. Keep it together with
+`TestHTTPWSPolicyConnectionRetriesThenHTTPFallback` and
+`TestHTTPWSPolicyDoesNotReplayDispatchedGeneration` when merging official
+transport changes.
 
 The `Ctx pool test image` workflow builds the pushed feature commit for
 `linux/amd64` as `ghcr.io/jxb412/sub2api:ctx-pool-<full-commit>`.

@@ -117,6 +117,7 @@ Use Go 1.26.6 and pnpm. If a tool is unavailable, report that check as not run.
 
 ## Documentation Index
 
+- [Quya customization register, history and upstream merge rules](docs/quya/README.md)
 - [Chinese project guide](README_CN.md)
 - [Project handoff and operations](docs/PROJECT_HANDOFF_CN.md)
 - [Development guide](DEV_GUIDE.md)
