@@ -261,6 +261,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	invalidEncryptedFailure := false
 	encryptedFailureRecorded := false
 	encryptedReplayUnsafeUsage := false
+	encryptedReplayOutputSeen := false
 	terminalFailureError := func() error {
 		if invalidEncryptedFailure {
 			return fmt.Errorf("upstream response failed: %s: %w", failedMessage, ErrOpenAIInvalidEncryptedContent)
@@ -400,8 +401,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			allowRecovery := len(encryptedRecoveryAllowed) == 0 || encryptedRecoveryAllowed[0]
 			if cleanEOF && allowRecovery && openAIEncryptedRecoveryTransportAllowed(ctx) && !clientDisconnected &&
 				!openAIStreamClientOutputStarted(c, clientOutputStarted) && !responsesSemanticOutputSeen &&
-				!encryptedReplayUnsafeUsage && !openAIStreamResetHasBillableResult(resultWithUsage()) &&
-				len(gjson.GetBytes(bareErrorPayload, "response.output").Array()) == 0 {
+				!encryptedReplayUnsafeUsage && !encryptedReplayOutputSeen && !openAIStreamResetHasBillableResult(resultWithUsage()) {
 				if retryBody, strategy, recoveryErr := prepareOpenAIEncryptedContentRecovery(ctx, requestBody); recoveryErr == nil && len(retryBody) > 0 {
 					return resultWithUsage(), &openAIStreamInvalidEncryptedContentError{message: failedMessage, retryBody: retryBody, strategy: strategy}
 				}
@@ -574,6 +574,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				codexFailureTerminal = true
 			}
 			encryptedReplayUnsafeUsage = encryptedReplayUnsafeUsage || openAIEncryptedErrorHasReportedUsage(dataBytes)
+			encryptedReplayOutputSeen = encryptedReplayOutputSeen || openAIEncryptedErrorHasOutput(dataBytes)
 			if codexFailureTerminal && sawBareError && !sawResponseFailed &&
 				(eventType == "response.completed" || eventType == "response.done") {
 				// A later successful terminal is authoritative over a pending bare
@@ -662,7 +663,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						allowRecovery := len(encryptedRecoveryAllowed) == 0 || encryptedRecoveryAllowed[0]
 						if allowRecovery && !outputStarted && !responsesSemanticOutputSeen && !clientDisconnected &&
 							openAIEncryptedRecoveryTransportAllowed(ctx) && !encryptedReplayUnsafeUsage &&
-							len(gjson.GetBytes(dataBytes, "response.output").Array()) == 0 &&
+							!encryptedReplayOutputSeen &&
 							!openAIStreamResetHasBillableResult(resultWithUsage()) {
 							if retryBody, strategy, recoveryErr := prepareOpenAIEncryptedContentRecovery(ctx, requestBody); recoveryErr == nil && len(retryBody) > 0 {
 								streamEarlyErr = &openAIStreamInvalidEncryptedContentError{message: failedMessage, retryBody: retryBody, strategy: strategy}

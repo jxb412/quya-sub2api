@@ -45,6 +45,43 @@ func TestPrepareOpenAIEncryptedRecoveryPreservesOfficialReasoningScope(t *testin
 	}
 }
 
+func TestPrepareOpenAIEncryptedRecoveryReasoningScopeIgnoresDiagnosticLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		reasoningItems int
+		plainItems     int
+	}{
+		{"over_ciphertext_sample_limit", 65, 1},
+		{"over_diagnostic_node_limit", 1, 1300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := make([]string, 0, tc.reasoningItems+tc.plainItems+1)
+			for i := 0; i < tc.plainItems; i++ {
+				items = append(items, `{"type":"message","role":"user","content":"continue"}`)
+			}
+			for i := 0; i < tc.reasoningItems; i++ {
+				items = append(items, fmt.Sprintf(`{"type":"reasoning","id":"rs-%d","encrypted_content":"opaque-%d","summary":[]}`, i, i))
+			}
+			body := []byte(`{"previous_response_id":"resp_previous","input":[` + strings.Join(items, ",") + `]}`)
+			require.True(t, summarizeOpenAIEncryptedRequest(body).Truncated)
+			require.True(t, openAIEncryptedRecoveryIsReasoningOnly(body))
+			plan, err := planOpenAIEncryptedHistoryRecovery(body)
+			require.NoError(t, err)
+			require.Equal(t, "reasoning", plan.Strategy)
+			require.Equal(t, tc.reasoningItems, plan.Stats.ReasoningFields)
+
+			// An Agent beyond the diagnostic sampling boundary must still block
+			// reasoning-only side effects; do not classify based on a prefix.
+			items = append(items, `{"type":"agent_message","content":[{"type":"encrypted_content","data":"opaque-agent"}]}`)
+			mixed := []byte(`{"input":[` + strings.Join(items, ",") + `]}`)
+			require.False(t, openAIEncryptedRecoveryIsReasoningOnly(mixed))
+			plan, err = planOpenAIEncryptedHistoryRecovery(mixed)
+			require.NoError(t, err)
+			require.Equal(t, "encrypted_history_degraded", plan.Strategy)
+		})
+	}
+}
+
 // Synthetic reproduction: 23 reasoning fields, five Agent parts (two reversible,
 // three opaque), followed by exec and three text results. No private text used.
 func TestPrepareOpenAIEncryptedRecoveryMixedExecFixtureShape(t *testing.T) {
@@ -201,6 +238,35 @@ func TestPrepareOpenAIEncryptedRecoveryNeverDropsOuterPlaintext(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "reasoning", plan.Strategy)
 		require.Equal(t, 1, plan.Stats.RemovedCompactionItems)
+		require.Equal(t, int64(1), gjson.GetBytes(plan.Body, "input.#").Int())
+	}
+}
+
+func TestPrepareOpenAIEncryptedRecoveryNeverDropsNestedAuthorPayload(t *testing.T) {
+	for _, author := range []string{
+		`{"role":"assistant","content":"original Agent detail"}`,
+		`{"name":"worker","metadata":{"note":"original Agent detail"}}`,
+		`{"role":{"text":"original Agent detail"}}`,
+		`{"name":["original Agent detail"]}`,
+	} {
+		body := []byte(`{"input":[{"type":"message","role":"user","content":"continue"},{"type":"agent_message","author":` + author + `,"content":[{"type":"encrypted_content","data":"opaque"}]}]}`)
+		plan, err := planOpenAIEncryptedHistoryRecovery(body)
+		require.NoError(t, err)
+		require.Nil(t, plan.Body, "unknown author payload must not disappear with an empty Agent item")
+
+		// Unknown metadata is preserved unchanged when the Agent retains text;
+		// restrict only whole-item deletion, not otherwise lossless forwarding.
+		retained := []byte(strings.Replace(string(body), `"content":[{"type":"encrypted_content"`, `"content":[{"type":"input_text","text":"keep me"},{"type":"encrypted_content"`, 1))
+		plan, err = planOpenAIEncryptedHistoryRecovery(retained)
+		require.NoError(t, err)
+		require.NotNil(t, plan.Body)
+		require.Equal(t, author, gjson.GetBytes(plan.Body, "input.1.author").Raw)
+	}
+	for _, author := range []string{`"worker"`, `{"role":"assistant","name":"worker"}`, `{"name":"worker"}`} {
+		body := []byte(`{"input":[{"type":"message","role":"user","content":"continue"},{"type":"agent_message","author":` + author + `,"content":[{"type":"encrypted_content","data":"opaque"}]}]}`)
+		plan, err := planOpenAIEncryptedHistoryRecovery(body)
+		require.NoError(t, err)
+		require.Equal(t, 1, plan.Stats.RemovedAgentItems)
 		require.Equal(t, int64(1), gjson.GetBytes(plan.Body, "input.#").Int())
 	}
 }

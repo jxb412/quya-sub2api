@@ -369,6 +369,10 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	var firstTokenMs *int
 	responseID := ""
 	var finalResponse []byte
+	var encryptedSyncOutput *openAIWSEncryptedSyncOutput
+	if !reqStream {
+		encryptedSyncOutput = &openAIWSEncryptedSyncOutput{limit: resolveUpstreamResponseReadLimit(s.cfg)}
+	}
 	wroteDownstream := false
 	needModelReplace := originalModel != mappedModel
 	var mappedModelBytes []byte
@@ -533,6 +537,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		}
 		failure := fmt.Errorf("upstream websocket rejected encrypted content: %s: %w", messageText, ErrOpenAIInvalidEncryptedContent)
 		s.recordOpenAIStreamUpstreamError(c, account, false, responseID, "encrypted_content_rejected", message, messageText)
+		if encryptedSyncOutput != nil && encryptedSyncOutput.truncated {
+			logOpenAIWSModeInfo("encrypted_sync_output_buffer_truncated account_id=%d limit_bytes=%d", account.ID, encryptedSyncOutput.limit)
+		}
 		if !wroteDownstream && !clientDisconnected && !clientRequestCanceled() &&
 			!encryptedReplayOutputSeen && !encryptedReplayUsageSeen &&
 			!openAIUsageHasTokens(usage) && imageCounter.Count() == 0 {
@@ -543,6 +550,8 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			if reqStream {
 				flushBufferedStreamEvents("encrypted_content_rejected")
 				emitStreamMessage(message, true)
+			} else if recovered, ok := encryptedSyncOutput.recover(message, originalModel, usage); ok {
+				c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient(recovered))
 			} else if responseField.IsObject() {
 				// Preserve failed output as failed; never fabricate a completed turn.
 				c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient([]byte(responseField.Raw)))
@@ -703,6 +712,7 @@ readLoop:
 			}
 			message = restoreCodexToolNamesFromContext(c, message)
 		}
+		encryptedSyncOutput.add(eventType, message)
 		if openAIWSMessageShouldParseUsage(eventType, message) {
 			parseOpenAIWSResponseUsageFromCompletedEvent(message, usage)
 		}

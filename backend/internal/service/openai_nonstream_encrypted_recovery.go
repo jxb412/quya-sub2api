@@ -30,6 +30,11 @@ func openAINonStreamEncryptedFailureSSE(body []byte) ([]byte, bool) {
 	case gjson.GetBytes(body, "status").String() == "failed" && gjson.GetBytes(body, "error").IsObject():
 		body = append(append([]byte(`{"type":"response.failed","response":`), body...), '}')
 		eventType = "response.failed"
+	case eventType == "" && gjson.GetBytes(body, "error").IsObject() && !gjson.GetBytes(body, "status").Exists():
+		// 2026-12-06 review: compatible relays sometimes keep HTTP 200 while
+		// returning a plain error envelope. Its explicit encrypted error still
+		// belongs to the request; do not record it as a successful JSON turn.
+		eventType = "error"
 	default:
 		return nil, false
 	}
@@ -40,33 +45,95 @@ func openAINonStreamEncryptedFailureSSE(body []byte) ([]byte, bool) {
 // Feed it into Quya's existing partial-output recovery, retaining raw item data.
 func openAIEncryptedFailureRecoveryFrames(body string, terminal []byte) string {
 	var frames strings.Builder
-	frames.WriteString(body)
-	for index, item := range gjson.GetBytes(terminal, "response.output").Array() {
-		if !item.IsObject() {
-			continue
+	sawSnapshot := false
+	seenMessageIDs := make(map[string]bool)
+	seenMessageIndexes := make(map[int64]bool)
+	markMessage := func(id string, index gjson.Result) {
+		if id != "" {
+			seenMessageIDs[id] = true
 		}
-		if itemType := item.Get("type").String(); (itemType == "function_call" || itemType == "custom_tool_call") && item.Get("status").String() != "completed" {
-			// A failed snapshot is not evidence that a tool call completed.
-			// Only real done events or explicit completed items are executable.
-			continue
+		if index.Type == gjson.Number && index.Int() >= 0 && index.Float() == float64(index.Int()) {
+			seenMessageIndexes[index.Int()] = true
 		}
-		event, err := json.Marshal(gin.H{"type": "response.output_item.done", "output_index": index, "item": json.RawMessage(item.Raw)})
-		if err == nil {
-			frames.WriteString("\nevent: response.output_item.done\ndata: ")
-			frames.Write(event)
-			frames.WriteString("\n\n")
+	}
+	appendSnapshot := func(payload []byte, eventType string) {
+		items := openAIEncryptedErrorOutput(payload).Array()
+		sawSnapshot = sawSnapshot || len(items) > 0
+		for index, item := range items {
+			if !item.IsObject() {
+				continue
+			}
+			if itemType := item.Get("type").String(); (itemType == "function_call" || itemType == "custom_tool_call") && item.Get("status").String() != "completed" {
+				// A failed snapshot is not evidence that a tool call completed.
+				// Only real done events or explicit completed items are executable.
+				continue
+			}
+			if item.Get("type").String() == "message" {
+				id := item.Get("id").String()
+				if item.Get("status").String() != "completed" && (seenMessageIndexes[int64(index)] || (id != "" && seenMessageIDs[id])) {
+					// A later unfinished snapshot may repeat an initial prefix or
+					// include deltas already seen. It cannot replace actual output
+					// or redefine the prefix and cause those deltas to be duplicated.
+					continue
+				}
+				seenMessageIndexes[int64(index)] = true
+				if id != "" {
+					seenMessageIDs[id] = true
+				}
+			}
+			snapshotEvent := "response.output_item.done"
+			if item.Get("status").String() != "completed" && (item.Get("type").String() == "message" || (eventType != "error" && eventType != "response.failed")) {
+				// A progressive text snapshot is an initial prefix, not a final
+				// item that may override subsequent deltas or a real done event.
+				snapshotEvent = "response.output_item.added"
+			}
+			event, err := json.Marshal(gin.H{"type": snapshotEvent, "output_index": index, "item": json.RawMessage(item.Raw)})
+			if err == nil {
+				frames.WriteString("\nevent: " + snapshotEvent + "\ndata: ")
+				frames.Write(event)
+				frames.WriteString("\n\n")
+			}
 		}
+	}
+	// Compatible relays may report usable snapshots before a later bare error.
+	// Preserve those observations as well as the failed terminal, in their
+	// original order; reconstruction still marks the overall turn incomplete.
+	forEachOpenAISSEFrame(body, func(eventType string, payload []byte) {
+		// This stream is internal to the JSON recovery parser. Preserve data
+		// and event ordering, including multiline JSON, while inserting a
+		// snapshot immediately after its source instead of after later output.
+		frames.WriteString("event: " + eventType + "\n")
+		for _, line := range strings.Split(string(payload), "\n") {
+			frames.WriteString("data: " + line + "\n")
+		}
+		frames.WriteString("\n")
+		switch eventType {
+		case "response.output_item.added", "response.output_item.done":
+			if item := gjson.GetBytes(payload, "item"); item.Get("type").String() == "message" {
+				markMessage(item.Get("id").String(), gjson.GetBytes(payload, "output_index"))
+			}
+		case "response.output_text.delta", "response.output_text.done", "response.refusal.delta", "response.refusal.done", "response.content_part.added", "response.content_part.done":
+			markMessage(gjson.GetBytes(payload, "item_id").String(), gjson.GetBytes(payload, "output_index"))
+		}
+		appendSnapshot(payload, eventType)
+	})
+	if !sawSnapshot {
+		appendSnapshot(terminal, gjson.GetBytes(terminal, "type").String())
 	}
 	return frames.String()
 }
 
 func openAIEncryptedErrorHasOutput(body []byte) bool {
+	return openAIEncryptedErrorOutput(body).Exists()
+}
+
+func openAIEncryptedErrorOutput(body []byte) gjson.Result {
 	for _, path := range []string{"output", "response.output", "data.output", "data.response.output"} {
-		if len(gjson.GetBytes(body, path).Array()) > 0 {
-			return true
+		if value := gjson.GetBytes(body, path); len(value.Array()) > 0 {
+			return value
 		}
 	}
-	return false
+	return gjson.Result{}
 }
 
 // Preserve only actual upstream counters on an HTTP rejection. Never estimate
@@ -78,13 +145,19 @@ func openAIEncryptedHTTPFailureResult(c *gin.Context, resp *http.Response, paylo
 			usage = errorUsage
 		}
 	}
-	if !openAIUsageHasTokens(&usage) {
+	images := newOpenAIImageOutputCounter()
+	images.AddJSONResponse(payload)
+	if wrapped := gjson.GetBytes(payload, "data"); wrapped.IsObject() {
+		images.AddJSONResponse([]byte(wrapped.Raw))
+	}
+	if !openAIUsageHasTokens(&usage) && images.Count() == 0 {
 		return nil
 	}
 	result := &OpenAIForwardResult{
 		RequestID: resp.Header.Get("x-request-id"), UpstreamHeaders: resp.Header,
 		Usage: usage, Model: model, UpstreamModel: upstreamModel, Stream: stream,
-		Duration: time.Since(started),
+		Duration:   time.Since(started),
+		ImageCount: images.Count(), ImageOutputSizes: images.Sizes(),
 	}
 	stampOpenAIResponsesUpstreamEndpoint(c, result)
 	return result
@@ -103,7 +176,7 @@ func prepareOpenAINonStreamEncryptedRetry(ctx context.Context, c *gin.Context, b
 		}
 		// Neither error nor response.failed is model output. Inspect the
 		// response snapshot separately; any produced item prohibits replay.
-		if len(gjson.GetBytes(data, "response.output").Array()) > 0 ||
+		if openAIEncryptedErrorHasOutput(data) ||
 			(eventType != "error" && eventType != "response.failed" && openAIStreamDataStartsClientOutput(string(data), eventType)) {
 			unsafe = true
 		}

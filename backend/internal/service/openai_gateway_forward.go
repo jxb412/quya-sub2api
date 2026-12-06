@@ -1055,6 +1055,20 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			}
 			break
 		}
+		// 2026-12-06: failed turns can still contain completed image output.
+		// Preserve the same pricing model and size metadata on both exits so
+		// partial work is not billed using the surrounding text model.
+		if wsResult != nil {
+			wsResult.UpstreamModel = upstreamModel
+			if wsResult.BillingModel == "" {
+				wsResult.BillingModel = billingModel
+			}
+			if wsResult.ImageCount > 0 {
+				wsResult.ImageSize = imageSizeTier
+				wsResult.ImageInputSize = imageInputSize
+				wsResult.BillingModel = imageBillingModel
+			}
+		}
 		if wsErr == nil {
 			firstTokenMs := int64(0)
 			hasFirstTokenMs := wsResult != nil && wsResult.FirstTokenMs != nil
@@ -1074,15 +1088,6 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 				firstTokenMs,
 				wsAttempts,
 			)
-			wsResult.UpstreamModel = upstreamModel
-			if wsResult.BillingModel == "" {
-				wsResult.BillingModel = billingModel
-			}
-			if wsResult.ImageCount > 0 {
-				wsResult.ImageSize = imageSizeTier
-				wsResult.ImageInputSize = imageInputSize
-				wsResult.BillingModel = imageBillingModel
-			}
 			return wsResult, nil
 		}
 		if reason, _ := classifyOpenAIWSReconnectReason(wsErr); strings.TrimPrefix(reason, "prewarm_") == openAIWSFallbackReasonInvalidEncryptedContent {
@@ -1092,12 +1097,6 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 		// 2026-12-06: a rejected generation can still carry measured usage.
 		// Return it with the request-scoped error so handlers neither replay nor
 		// silently discard the provider's billable result.
-		if wsResult != nil {
-			wsResult.UpstreamModel = upstreamModel
-			if wsResult.BillingModel == "" {
-				wsResult.BillingModel = billingModel
-			}
-		}
 		return wsResult, wsErr
 	}
 
@@ -1217,10 +1216,10 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			respBody = s.redactAgentIdentitySensitiveBody(ctx, account, respBody)
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			invalidEncryptedContentError := isOpenAIInvalidEncryptedContentError(resp.StatusCode, upstreamMsg, respBody)
-			if resp.StatusCode == http.StatusBadRequest && invalidEncryptedContentError {
+			if invalidEncryptedContentError {
 				logOpenAIEncryptedRequestFailure(ctx, account, canonicalImageIntentBody, body, resp.Header.Get("x-request-id"), resp.StatusCode, "http")
 			}
-			if !httpInvalidEncryptedContentRetryTried && resp.StatusCode == http.StatusBadRequest && invalidEncryptedContentError && openAIEncryptedRecoveryTransportAllowed(ctx) && !openAIEncryptedErrorHasReportedUsage(respBody) && !openAIEncryptedErrorHasOutput(respBody) {
+			if !httpInvalidEncryptedContentRetryTried && invalidEncryptedContentError && openAIEncryptedRecoveryTransportAllowed(ctx) && !openAIEncryptedErrorHasReportedUsage(respBody) && !openAIEncryptedErrorHasOutput(respBody) {
 				retryBody, strategy, recoveryErr := prepareOpenAIEncryptedContentRecovery(ctx, body)
 				if recoveryErr != nil {
 					return nil, fmt.Errorf("prepare encrypted-content recovery: %w", recoveryErr)
@@ -1245,7 +1244,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 					continue
 				}
 			}
-			if resp.StatusCode == http.StatusBadRequest && invalidEncryptedContentError {
+			if invalidEncryptedContentError {
 				// A rejected history is a request error. Once recovery is unsafe or
 				// exhausted, unrelated model/field retries must not replay it.
 				_, responseError := s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
@@ -1254,6 +1253,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 					result.BillingModel = billingModel
 					result.ServiceTier = extractOpenAIServiceTierFromBody(body)
 					result.ReasoningEffort = reasoningEffort
+					if result.ImageCount > 0 {
+						result.ImageSize, result.ImageInputSize, result.BillingModel = imageSizeTier, imageInputSize, imageBillingModel
+					}
 				}
 				return result, errors.Join(responseError, ErrOpenAIInvalidEncryptedContent)
 			}
@@ -1319,7 +1321,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 				)
 			}
 			result, responseError := s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
-			if resp.StatusCode == http.StatusBadRequest && invalidEncryptedContentError && responseError != nil {
+			if invalidEncryptedContentError && responseError != nil {
 				responseError = errors.Join(responseError, ErrOpenAIInvalidEncryptedContent)
 			}
 			return result, responseError

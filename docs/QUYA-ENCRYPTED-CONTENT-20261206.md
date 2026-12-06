@@ -45,6 +45,10 @@ response ID.
    confirmed encrypted-content rejection, not an arbitrary timeout or HTTP error.
 2. Use at most one recovery attempt on the same account. HTTP errors, SSE and
    synchronous aggregation share this budget; a repeated failure never loops.
+   In addition to HTTP 400, recognize HTTP 502 carrying the explicit structured
+   `invalid_encrypted_content` code: another Sub2API may wrap a synchronous
+   failure this way. Do not treat arbitrary 502 messages or authentication/rate
+   limit failures as recoverable encrypted history.
 3. Restore recognized text envelopes before cleaning unusable encrypted history.
    A recognized `c2a-msg-v1:` envelope contains canonical Base64 UTF-8 text and
    must satisfy strict structure, size and text checks. This is decoding a known
@@ -128,3 +132,33 @@ Future upstream merges must preserve the shared retry budget, reported-usage and
 dispatch guards, tool-result integrity, private diagnostics and request-scoped
 account handling. Do not replace these boundaries with unconditional deletion
 of every encrypted field.
+
+## Comprehensive review follow-up
+
+The follow-up review adds a regression with two local Sub2API-equivalent hops:
+the first emits its actual synchronous 502 error envelope and the second applies
+the shared once-only recovery. Bare JSON error envelopes, nested output snapshots
+and earlier snapshots before a terminal error require the same output/usage
+guards as ordinary SSE; a payload location must not decide whether generation is
+replayed or whether already-produced content survives.
+
+Failure results containing completed images retain image count, billing model,
+size and input-size metadata across native HTTP, passthrough and native WS.
+Handler paths that bill a partial image result still skip account-health changes
+for a typed encrypted-history error. Usage submission remains separate and runs
+once. Whole-Agent removal refuses unknown data nested inside an author object;
+only the known identity shell may be discarded with an empty encrypted item.
+
+Synchronous native WS also retains bounded output events until the response is
+complete. If an encrypted error follows real text or completed image/tool output,
+return usable output as failed/incomplete JSON with reported usage, without
+replaying generation. Merge snapshots by identity in linear time; an unfinished
+or shorter failed snapshot must not overwrite a completed item. This buffer uses
+the existing response-size limit. After that limit, only the already-buffered
+parts and any usable terminal snapshot can be preserved; truncation is logged.
+
+Reasoning-only attribution uses full bounded carrier inspection independently
+of diagnostic sampling. Having more than 64 ciphertexts or 4096 logged nodes
+must not disable official pure-reasoning recovery or change its continuation
+anchor handling. Mixed Agent/tool ciphertext still prevents reasoning lineage
+attribution even when it appears beyond the diagnostic sample.

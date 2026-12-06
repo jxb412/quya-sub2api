@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/tidwall/gjson"
@@ -65,30 +66,51 @@ func prepareOpenAIEncryptedContentRecovery(ctx context.Context, body []byte) ([]
 // Shared by recovery and invalid-lineage recording: an unattributed failure
 // containing Agent/tool ciphertext must not poison unrelated reasoning.
 func openAIEncryptedRecoveryIsReasoningOnly(body []byte) bool {
-	summary := summarizeOpenAIEncryptedRequest(body)
-	if !summary.CountComplete || summary.Truncated || summary.CiphertextCount == 0 {
+	// 2026-12-06 review: logging deliberately samples only 64 entries/4096
+	// nodes. Business classification must scan the complete bounded input, or
+	// long pure reasoning histories lose official lineage/continuation recovery.
+	// Reuse the planner's validation bounds without recursively invoking it.
+	if len(body) > 32<<20 || !json.Valid(body) {
 		return false
 	}
-	for _, item := range summary.Entries {
-		if !openAIEncryptedLineageItemType(item.ItemType) || !openAIEncryptedRecoveryTopLevelCipherPath(item.Path) {
-			return false
-		}
-	}
-	return true
-}
-
-func openAIEncryptedRecoveryTopLevelCipherPath(path string) bool {
-	if path == "input.encrypted_content" {
-		return true
-	}
-	const prefix, suffix = "input[", "].encrypted_content"
-	if len(path) <= len(prefix)+len(suffix) || path[:len(prefix)] != prefix || path[len(path)-len(suffix):] != suffix {
+	root := gjson.Parse(openAIWSPayloadStringView(body))
+	nodes := 0
+	if !root.IsObject() || !openAIEncryptedRecoveryUniqueTree(root, 0, &nodes) {
 		return false
 	}
-	for _, ch := range path[len(prefix) : len(path)-len(suffix)] {
-		if ch < '0' || ch > '9' {
+	input := root.Get("input")
+	if !input.IsArray() && !input.IsObject() {
+		return false
+	}
+	found := false
+	checkItem := func(item gjson.Result) bool {
+		if !openAIEncryptedRecoveryHasCipher(item) {
+			return true
+		}
+		if !item.IsObject() || !openAIEncryptedLineageItemType(item.Get("type").Str) {
 			return false
 		}
+		cipher := item.Get("encrypted_content")
+		if cipher.Type != gjson.String || cipher.Str == "" {
+			return false
+		}
+		onlyTopLevel := true
+		item.ForEach(func(key, value gjson.Result) bool {
+			if key.Str != "encrypted_content" && (key.Str == "encrypted_function_args" || openAIEncryptedRecoveryHasCipher(value)) {
+				onlyTopLevel = false
+			}
+			return onlyTopLevel
+		})
+		found = found || onlyTopLevel
+		return onlyTopLevel
 	}
-	return true
+	if input.IsObject() {
+		return checkItem(input) && found
+	}
+	onlyReasoning := true
+	input.ForEach(func(_, item gjson.Result) bool {
+		onlyReasoning = checkItem(item)
+		return onlyReasoning
+	})
+	return onlyReasoning && found
 }

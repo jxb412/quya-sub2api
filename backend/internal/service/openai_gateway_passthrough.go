@@ -407,6 +407,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				if result != nil {
 					result.ServiceTier = extractOpenAIServiceTierFromBody(body)
 					result.ReasoningEffort = reasoningEffort
+					if result.ImageCount > 0 {
+						result.ImageSize, result.ImageInputSize, result.BillingModel = imageSizeTier, imageInputSize, imageBillingModel
+					}
 				}
 				return result, err
 			}
@@ -893,6 +896,12 @@ func writeOpenAIPassthroughErrorEnvelope(c *gin.Context, downstreamStatus int, u
 // reasoning/compaction 密文校验失败（invalid_encrypted_content）。
 // 该错误属于确定性请求失败，客户端需据此识别密文失效或验签失败。
 func isOpenAIInvalidEncryptedContentError(statusCode int, upstreamMsg string, body []byte) bool {
+	if statusCode == http.StatusBadGateway {
+		// A sub2api synchronous relay wraps a terminal encrypted rejection in
+		// HTTP 502 JSON. Preserve its explicit request-level code across layers;
+		// message-only 502s remain transport/provider failures.
+		return strings.EqualFold(strings.TrimSpace(extractUpstreamErrorCode(body)), "invalid_encrypted_content")
+	}
 	if statusCode != http.StatusBadRequest {
 		return false
 	}

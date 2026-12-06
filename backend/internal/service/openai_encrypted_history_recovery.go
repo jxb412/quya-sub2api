@@ -226,7 +226,7 @@ func openAIEncryptedRecoveryDroppableContainer(item gjson.Result, carrier string
 		case "type", "id", "status", "recipient":
 			allowed = value.Type == gjson.String
 		case "author":
-			allowed = carrier == "content" && (value.Type == gjson.String || value.IsObject())
+			allowed = carrier == "content" && openAIEncryptedRecoveryIdentityOnlyAuthor(value)
 		case "summary", "content":
 			allowed = carrier == "encrypted_content" && ((value.IsArray() && len(value.Array()) == 0) || value.Type == gjson.Null)
 		default:
@@ -235,6 +235,29 @@ func openAIEncryptedRecoveryDroppableContainer(item gjson.Result, carrier string
 		return allowed
 	})
 	return allowed
+}
+
+// 2026-12-06: author objects may carry vendor extensions with original content.
+// Only the supported identity shape is disposable with an otherwise empty
+// Agent message. If text remains, the enclosing item and author stay untouched.
+func openAIEncryptedRecoveryIdentityOnlyAuthor(author gjson.Result) bool {
+	if author.Type == gjson.String {
+		return true
+	}
+	if !author.IsObject() {
+		return false
+	}
+	identityOnly := true
+	author.ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "role", "name":
+			identityOnly = value.Type == gjson.String
+		default:
+			identityOnly = false
+		}
+		return identityOnly
+	})
+	return identityOnly
 }
 
 // A droppable opaque part has no plaintext or unknown metadata to discard.
