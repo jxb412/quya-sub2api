@@ -23,8 +23,10 @@ func eligibleForOpenAIConcurrencyPolicy(a *Account) bool {
 
 // An upstream can say both "overloaded" and "too many". Only one retry budget owns a rejection.
 func openAIPolicyUsesCapacityShed(account *Account, effectiveStatus int, msg string, body []byte) bool {
-	return isOpenAIRequestScopedCapacityShed(msg, body) &&
-		!(effectiveStatus == http.StatusTooManyRequests && eligibleForOpenAIConcurrencyPolicy(account) && isOpenAIConcurrencyRejection(effectiveStatus, body))
+	if effectiveStatus == http.StatusTooManyRequests && eligibleForOpenAIConcurrencyPolicy(account) && isOpenAIConcurrencyRejection(effectiveStatus, body) {
+		return false
+	}
+	return isOpenAIRequestScopedCapacityShed(msg, body)
 }
 
 // Providers sometimes mark concurrency rejections as authentication_error and
@@ -95,6 +97,6 @@ func isOpenAIConcurrencyRejection(status int, body []byte) bool {
 	default:
 		// A plain-text HTTP error is itself the message. Do not scan an SSE
 		// transcript, HTML page, malformed JSON envelope, or echoed request.
-		return status >= 400 && bytes.IndexAny(body, "\r\n{}[]<>") == -1 && match(string(body))
+		return status >= 400 && !bytes.ContainsAny(body, "\r\n{}[]<>") && match(string(body))
 	}
 }
