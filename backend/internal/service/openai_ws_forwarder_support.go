@@ -337,7 +337,7 @@ func (s *OpenAIGatewayService) handleOpenAIWSErrorEventTransientFailure(ctx cont
 // applying the same transition twice for an error/response.failed pair.
 func (s *OpenAIGatewayService) handleOpenAIWSFailureAccountSideEffects(ctx context.Context, account *Account, canonicalModel string, headers http.Header, payload []byte) bool {
 	message := extractOpenAISSEErrorMessage(payload)
-	status := openAIStreamFailureStatus(payload, message)
+	status := openAIStreamAccountFailureStatus(account, payload, message)
 	switch status {
 	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
 		s.handleOpenAIStreamTerminalAccountSideEffects(nil, account, payload, message, headers, canonicalModel)
@@ -360,7 +360,7 @@ func (s *OpenAIGatewayService) handleOpenAIWSFailureAccountSideEffects(ctx conte
 
 func (s *OpenAIGatewayService) handleOpenAIWSDialTransientFailure(ctx context.Context, account *Account, canonicalModel string, err error) {
 	var dialErr *openAIWSDialError
-	if !errors.As(err, &dialErr) || dialErr == nil || !shouldCooldownOpenAITransientUpstreamError(dialErr.StatusCode, dialErr.ResponseBody) {
+	if !errors.As(err, &dialErr) || dialErr == nil || !shouldCooldownOpenAITransientUpstreamError(openAIConcurrencyPolicyStatus(account, dialErr.StatusCode, dialErr.ResponseBody), dialErr.ResponseBody) {
 		return
 	}
 	s.handleOpenAIAccountUpstreamError(ctx, account, dialErr.StatusCode, dialErr.ResponseHeaders, dialErr.ResponseBody, canonicalModel)
@@ -687,11 +687,33 @@ func isOpenAIWSRateLimitError(codeRaw, errTypeRaw, msgRaw string) bool {
 	return false
 }
 
+// A WS error frame can carry a rate limit under an unrelated code/type. Never
+// classify client input, deltas or other successful events as a rejection.
+func isOpenAIWSAccountRateLimit(account *Account, body []byte, code, errType, message string) bool {
+	return isOpenAIWSRateLimitError(code, errType, message) || openAIConcurrencyPolicyStatus(account, http.StatusOK, body) == http.StatusTooManyRequests
+}
+
+// Only an opening-handshake rejection from the *first* connection attempt
+// carries this marker; a response.create may already have been sent otherwise.
+type openAIWSPreDispatch429 struct{ *UpstreamFailoverError }
+
+// The same bytes on a failed handshake are not a post-handshake error frame:
+// quota headers and quota fields in the failed HTTP response are authoritative.
+func (s *OpenAIGatewayService) openAIWSHandshakeRateLimit(ctx context.Context, account *Account, err error, model string) *UpstreamFailoverError {
+	var dialErr *openAIWSDialError
+	if !errors.As(err, &dialErr) || dialErr == nil || openAIConcurrencyPolicyStatus(account, dialErr.StatusCode, dialErr.ResponseBody) != http.StatusTooManyRequests {
+		return nil
+	}
+	headers, body := dialErr.ResponseHeaders, dialErr.ResponseBody
+	blocked := s.handleOpenAIAccountUpstreamError(ctx, account, http.StatusTooManyRequests, headers, body, model)
+	return s.newOpenAIAccountFailoverError(account, http.StatusTooManyRequests, headers, body, extractUpstreamErrorMessage(body), blocked, false, model)
+}
+
 func (s *OpenAIGatewayService) persistOpenAIWSRateLimitSignal(ctx context.Context, account *Account, headers http.Header, responseBody []byte, codeRaw, errTypeRaw, msgRaw string, canonicalModel ...string) {
 	if s == nil || s.rateLimitService == nil || account == nil || account.Platform != PlatformOpenAI {
 		return
 	}
-	if !isOpenAIWSRateLimitError(codeRaw, errTypeRaw, msgRaw) {
+	if !isOpenAIWSAccountRateLimit(account, responseBody, codeRaw, errTypeRaw, msgRaw) {
 		return
 	}
 	model := firstNonEmpty(canonicalModel...)

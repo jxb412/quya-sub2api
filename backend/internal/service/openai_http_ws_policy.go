@@ -21,13 +21,14 @@ type openAIHTTPWSAttemptContextKey struct{}
 // sent is latched BEFORE response.create is written: an ambiguous write must
 // never authorize replay through HTTP or another account.
 type openAIHTTPWSAttempt struct {
-	scope         string
-	groupID       int64
-	sent          atomic.Bool
-	used          atomic.Bool
-	fallback      atomic.Bool
-	responseID    atomic.Value
-	terminalEvent atomic.Value
+	scope                string
+	groupID              int64
+	sent                 atomic.Bool
+	used                 atomic.Bool
+	fallback             atomic.Bool
+	handshakeRateLimited atomic.Bool // classified handshake; the HTTP response keeps its original status for Ops
+	responseID           atomic.Value
+	terminalEvent        atomic.Value
 }
 
 func openAIHTTPWSAttemptFromContext(ctx context.Context) *openAIHTTPWSAttempt {
@@ -193,7 +194,7 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 		if apiKeyFallback && resp != nil && resp.StatusCode >= 400 && !attempt.sent.Load() {
 			return resp, true, err
 		}
-		if resp != nil && resp.StatusCode == http.StatusTooManyRequests && isOpenAIOAuthAccount(account) && !attempt.sent.Load() {
+		if resp != nil && attempt.handshakeRateLimited.Load() && isOpenAIOAuthAccount(account) && !attempt.sent.Load() {
 			// A rate-limit response is not a connection failure: do not multiply
 			// the handler's three retries or fall back to HTTP on the same account.
 			return resp, true, err

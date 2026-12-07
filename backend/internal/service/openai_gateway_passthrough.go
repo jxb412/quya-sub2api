@@ -797,6 +797,7 @@ func shouldFailoverOpenAIPassthroughResponse(account *Account, statusCode int, r
 	if isOpenAIRequestBodyTooLargeError(statusCode, "", responseBody) {
 		return true
 	}
+	statusCode = openAIConcurrencyPolicyStatus(account, statusCode, responseBody)
 	if account != nil && account.IsPoolMode() && account.IsPoolModeRetryableStatus(statusCode) {
 		return true
 	}
@@ -1711,6 +1712,12 @@ func openAIStreamFailureStatus(payload []byte, message string) int {
 	return http.StatusBadGateway
 }
 
+// Keep the provider's status in ops records and passthrough rule matching.
+// Only account scheduling treats a concurrency rejection as a rate limit.
+func openAIStreamAccountFailureStatus(account *Account, payload []byte, message string) int {
+	return openAIConcurrencyPolicyStatus(account, openAIStreamFailureStatus(payload, message), payload)
+}
+
 // openAIStreamCredentialAuthFailure distinguishes credential failures from
 // request/content permission denials carried inside an HTTP 200 stream. Do not
 // infer credential health from free-form 403 messages: providers also use
@@ -1874,7 +1881,7 @@ func ApplyOpenAIStreamFailedFrameRule(c *gin.Context, failoverErr *UpstreamFailo
 	return status, errType, errMsg, true
 }
 
-func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool {
+func openAIStreamFailedEventShouldFailover(payload []byte, message string, accounts ...*Account) bool {
 	if openAIStreamInvalidEncryptedContentEvent(payload) {
 		return false
 	}
@@ -1888,6 +1895,9 @@ func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 		return true
 	}
 	semanticStatus := openAIStreamFailureStatus(payload, message)
+	if len(accounts) != 0 {
+		semanticStatus = openAIConcurrencyPolicyStatus(accounts[0], semanticStatus, payload)
+	}
 	if semanticStatus == http.StatusForbidden {
 		return openAIStream403AccountFailure(payload, message)
 	}
@@ -1929,7 +1939,7 @@ func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 	return true
 }
 
-func openAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
+func openAIStreamErrorEventShouldFailover(payload []byte, message string, accounts ...*Account) bool {
 	if openAIStreamInvalidEncryptedContentEvent(payload) {
 		return false
 	}
@@ -1942,7 +1952,11 @@ func openAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
 	if isOpenAIUpstreamAccessStateError(message, payload) {
 		return true
 	}
-	switch openAIStreamFailedEventSemanticStatus(payload, message) {
+	status := openAIStreamFailedEventSemanticStatus(payload, message)
+	if len(accounts) != 0 {
+		status = openAIConcurrencyPolicyStatus(accounts[0], status, payload)
+	}
+	switch status {
 	case http.StatusForbidden:
 		return openAIStream403AccountFailure(payload, message)
 	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
@@ -1967,7 +1981,7 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 	headers http.Header,
 	canonicalModel ...string,
 ) (int, bool) {
-	statusCode := openAIStreamFailureStatus(payload, message)
+	statusCode := openAIStreamAccountFailureStatus(account, payload, message)
 	if statusCode == http.StatusServiceUnavailable && (account == nil || account.Platform != PlatformOpenAI) {
 		return statusCode, false
 	}
@@ -2012,7 +2026,7 @@ func openAIStreamFailedEventRetryableOnSameAccount(account *Account, payload []b
 	if !account.IsPoolMode() {
 		return false
 	}
-	semanticStatus := openAIStreamFailedEventSemanticStatus(payload, message)
+	semanticStatus := openAIConcurrencyPolicyStatus(account, openAIStreamFailedEventSemanticStatus(payload, message), payload)
 	return account.IsPoolModeRetryableStatus(semanticStatus) ||
 		isOpenAITransientProcessingError(http.StatusBadRequest, message, payload)
 }
@@ -2170,9 +2184,9 @@ func (s *OpenAIGatewayService) nonStreamingTerminalFailureFailover(
 	if account == nil || IsResponseCommitted(c) {
 		return nil
 	}
-	shouldFailover := openAIStreamFailedEventShouldFailover(payload, message)
+	shouldFailover := openAIStreamFailedEventShouldFailover(payload, message, account)
 	if terminalType == "error" {
-		shouldFailover = openAIStreamErrorEventShouldFailover(payload, message)
+		shouldFailover = openAIStreamErrorEventShouldFailover(payload, message, account)
 	}
 	if !shouldFailover {
 		return nil
@@ -2477,9 +2491,9 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 					shouldFailover := false
 					if !cyberHit {
 						if eventType == "error" {
-							shouldFailover = openAIStreamErrorEventShouldFailover(dataBytes, failedMessage)
+							shouldFailover = openAIStreamErrorEventShouldFailover(dataBytes, failedMessage, account)
 						} else {
-							shouldFailover = openAIStreamFailedEventShouldFailover(dataBytes, failedMessage)
+							shouldFailover = openAIStreamFailedEventShouldFailover(dataBytes, failedMessage, account)
 						}
 					}
 					if shouldFailover {

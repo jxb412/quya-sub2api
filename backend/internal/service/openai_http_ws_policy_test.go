@@ -399,3 +399,43 @@ func TestHTTPWSPolicyOAuthDispatched429RemainsNonReplayable(t *testing.T) {
 	require.Len(t, dialer.conns[0].writes, 1)
 	require.Empty(t, upstream.requests)
 }
+
+func TestHTTPWSWrappedConcurrencyUsesHandlerBudgetOnlyBeforeDispatch(t *testing.T) {
+	const problem = `{"type":"authentication_error","message":"Authentication failed: status 503: TOO MANY pending operations"}`
+	for _, dispatched := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dispatched_%t", dispatched), func(t *testing.T) {
+			svc, account, upstream := newHTTPWSPolicyTestService(t, "https://unused.example")
+			account.Type = AccountTypeOAuth
+			account.Credentials = map[string]any{"access_token": "oauth-test-token"}
+			account.Extra = map[string]any{
+				"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeCtxPool,
+				OpenAIOAuth429RetryCountExtraKey:            2,
+			}
+			dialer := &httpWSTestDialer{status: http.StatusUnauthorized, errorBody: `{"error":` + problem + `}`}
+			if dispatched {
+				dialer = &httpWSTestDialer{events: []string{`{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":` + problem + `}}`}}
+			}
+			svc.getOpenAIWSConnPool().setClientDialerForTest(dialer)
+			c, rec := newHTTPWSPolicyTestContext("/v1/responses")
+			_, err := svc.Forward(context.Background(), c, account, []byte(`{"model":"gpt-6.1-sol","stream":true,"instructions":"Answer briefly","input":"hello"}`))
+			require.Error(t, err)
+			var failover *UpstreamFailoverError
+			if dispatched {
+				if errors.As(err, &failover) {
+					require.False(t, failover.ShouldRetryNextAccount())
+					require.False(t, failover.RetryableOnSameAccount)
+				}
+				require.Len(t, dialer.conns, 1)
+				require.Len(t, dialer.conns[0].writes, 1)
+			} else {
+				require.ErrorAs(t, err, &failover)
+				require.Equal(t, http.StatusTooManyRequests, failover.StatusCode)
+				require.True(t, failover.IsOpenAIOAuth429Retry())
+				require.Equal(t, 2, failover.SameAccountRetryMax)
+				require.Empty(t, rec.Body.String())
+			}
+			require.Equal(t, 1, dialer.count)
+			require.Empty(t, upstream.requests)
+		})
+	}
+}

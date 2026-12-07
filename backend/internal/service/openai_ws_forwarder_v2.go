@@ -250,9 +250,11 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			wsPath,
 			account.ProxyID != nil && account.Proxy != nil,
 		)
-		var dialErr *openAIWSDialError
-		if errors.As(err, &dialErr) && dialErr != nil && dialErr.StatusCode == http.StatusTooManyRequests {
-			s.persistOpenAIWSRateLimitSignal(ctx, account, dialErr.ResponseHeaders, nil, "rate_limit_exceeded", "rate_limit_error", strings.TrimSpace(err.Error()), mappedModel)
+		if failover := s.openAIWSHandshakeRateLimit(ctx, account, err, mappedModel); failover != nil {
+			if attempt == 1 && (isOpenAIOAuthAccount(account) || openAIOAuth429APIKeyFallbackFromContext(ctx)) {
+				return nil, &openAIWSPreDispatch429{failover}
+			}
+			return nil, wrapOpenAIWSFallback("upstream_rate_limited", err)
 		}
 		return nil, wrapOpenAIWSFallback(classifyOpenAIWSAcquireError(err), err)
 	}
@@ -755,6 +757,10 @@ readLoop:
 				errMsg = "Upstream websocket error"
 			}
 			fallbackReason, canFallback := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMsgRaw)
+			policyStatus := openAIConcurrencyPolicyStatus(account, openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw), message)
+			if policyStatus == http.StatusTooManyRequests {
+				fallbackReason, canFallback = "upstream_rate_limited", false
+			}
 			errCode, errType, errMessage := summarizeOpenAIWSErrorEventFieldsFromRaw(errCodeRaw, errTypeRaw, errMsgRaw)
 			logOpenAIWSModeInfo(
 				"error_event account_id=%d conn_id=%s idx=%d fallback_reason=%s can_fallback=%v err_code=%s err_type=%s err_message=%s",
@@ -798,14 +804,13 @@ readLoop:
 			if !wroteDownstream && canFallback {
 				return nil, wrapOpenAIWSFallback(fallbackReason, errors.New(errMsg))
 			}
-			statusCode := openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw)
-			setOpsUpstreamError(c, statusCode, errMsg, "")
+			setOpsUpstreamError(c, openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw), errMsg, "")
 			if reqStream && !clientDisconnected {
 				flushBufferedStreamEvents("error_event")
 				emitStreamMessage(message, true)
 			}
 			if !reqStream {
-				c.JSON(statusCode, gin.H{
+				c.JSON(policyStatus, gin.H{
 					"error": gin.H{
 						"type":    "upstream_error",
 						"message": errMsg,

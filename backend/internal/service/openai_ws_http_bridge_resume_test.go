@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -103,6 +104,34 @@ func TestProxyOpenAIWSHTTPBridgeTurnLaterTurnDoesNotFailOverAfterDownstreamOutpu
 	// the official Responses terminal so Codex clients do not see a bare error
 	// followed by a closed stream.
 	require.Equal(t, "response.failed", gjson.GetBytes(writes[1], "type").String())
+}
+
+func TestOpenAIWSHTTPBridgeLaterTurnWrappedConcurrencyUses429(t *testing.T) {
+	const problem = `{"type":"authentication_error","message":"Authentication failed: 503: too many concurrent requests"}`
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream_%t", stream), func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+			body := `{"error":` + problem + `}`
+			status := http.StatusUnauthorized
+			if stream {
+				status = http.StatusOK
+				body = "data: " + `{"type":"response.failed","response":{"error":` + problem + `}}` + "\n\n"
+			}
+			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+			account := &Account{ID: 129, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1, Extra: map[string]any{OpenAIOAuth429RetryCountExtraKey: 2}}
+			payload := []byte(`{"type":"response.create","model":"gpt-5.6-sol","input":"hello"}`)
+			writes := 0
+			_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "access-token", payload, len(payload), "gpt-5.6-sol", "", "", "", "", 3, nil, func([]byte) error { writes++; return nil })
+			var f *UpstreamFailoverError
+			require.ErrorAs(t, err, &f)
+			require.Equal(t, http.StatusTooManyRequests, f.StatusCode)
+			require.Equal(t, 2, f.SameAccountRetryMax)
+			require.True(t, f.IsOpenAIOAuth429Retry())
+			require.Zero(t, writes)
+		})
+	}
 }
 
 func TestOpenAIWSHTTPBridgeLaterTurn429RetriesCurrentTurnOnReplacementAccount(t *testing.T) {

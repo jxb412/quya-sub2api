@@ -975,6 +975,10 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			if c != nil && c.Writer != nil && c.Writer.Written() {
 				break
 			}
+			var preDispatch429 *openAIWSPreDispatch429
+			if errors.As(wsErr, &preDispatch429) {
+				return nil, preDispatch429.UpstreamFailoverError
+			}
 			var taskRecoveredErr *agentIdentityTaskRecoveredError
 			if errors.As(wsErr, &taskRecoveredErr) {
 				continue

@@ -580,3 +580,23 @@ func TestOpenAIWSRateLimitFailoverError_OAuthRetriesSameAccountWithBoundedBudget
 	require.True(t, apiKeyErr.SameAccountRetryDeadline.IsZero())
 	require.Zero(t, apiKeyErr.SameAccountRetryDelay)
 }
+
+func TestOpenAIOAuthLegacyWSWrapped429HandshakeReturnsBeforeOutput(t *testing.T) {
+	cfg := newOpenAIWSV2TestConfig()
+	svc := &OpenAIGatewayService{cfg: cfg, openaiWSResolver: NewOpenAIWSProtocolResolver(cfg), toolCorrector: NewCodexToolCorrector(), cache: &stubGatewayCache{}}
+	t.Cleanup(func() { svc.getOpenAIWSConnPool().Close() })
+	dialer := &httpWSTestDialer{status: http.StatusUnauthorized, errorBody: `{"error":{"type":"authentication_error","message":"upstream 503: too many active jobs"}}`}
+	svc.getOpenAIWSConnPool().setClientDialerForTest(dialer)
+	account := &Account{ID: 25, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Concurrency: 1,
+		Credentials: map[string]any{"access_token": "oauth-test-token"}, Extra: map[string]any{"responses_websockets_v2_enabled": true, OpenAIOAuth429RetryCountExtraKey: 2}}
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	_, err := svc.Forward(context.Background(), c, account, []byte(`{"model":"gpt-6.1-sol","stream":false,"instructions":"Answer briefly","input":"hello"}`))
+	var failover *UpstreamFailoverError
+	require.ErrorAs(t, err, &failover)
+	require.Equal(t, http.StatusTooManyRequests, failover.StatusCode)
+	require.Equal(t, 2, failover.SameAccountRetryMax)
+	require.Equal(t, 1, dialer.count)
+	require.Empty(t, rec.Body.String())
+}

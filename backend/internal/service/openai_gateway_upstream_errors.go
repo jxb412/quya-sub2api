@@ -342,7 +342,7 @@ func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Acc
 		isOpenAICompatibleModelNotFound400(upstreamBody) {
 		return true
 	}
-	if s.shouldFailoverUpstreamError(statusCode) {
+	if s.shouldFailoverUpstreamError(openAIConcurrencyPolicyStatus(account, statusCode, upstreamBody)) {
 		return true
 	}
 	return isOpenAITransientProcessingError(statusCode, upstreamMsg, upstreamBody)
@@ -391,7 +391,13 @@ func newOpenAIUpstreamFailoverError(
 	upstreamMsg string,
 	retryableOnSameAccount bool,
 ) *UpstreamFailoverError {
-	requestScopedCapacity := isOpenAIRequestScopedCapacityShed(upstreamMsg, responseBody)
+	return openAIFailoverWithCapacity(statusCode, responseHeaders, responseBody, upstreamMsg, retryableOnSameAccount,
+		isOpenAIRequestScopedCapacityShed(upstreamMsg, responseBody))
+}
+
+func openAIFailoverWithCapacity(statusCode int, responseHeaders http.Header, responseBody []byte, upstreamMsg string,
+	retryableOnSameAccount, requestScopedCapacity bool,
+) *UpstreamFailoverError {
 	failoverErr := &UpstreamFailoverError{
 		StatusCode:             statusCode,
 		ResponseBody:           responseBody,
@@ -447,13 +453,9 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 	responseBody []byte, upstreamMsg string, shouldDisable, retryableOnSameAccount bool,
 	canonicalModel ...string,
 ) *UpstreamFailoverError {
-	failoverErr := newOpenAIUpstreamFailoverError(
-		statusCode,
-		responseHeaders,
-		responseBody,
-		upstreamMsg,
-		retryableOnSameAccount,
-	)
+	statusCode = openAIConcurrencyPolicyStatus(account, statusCode, responseBody)
+	failoverErr := openAIFailoverWithCapacity(statusCode, responseHeaders, responseBody, upstreamMsg, retryableOnSameAccount,
+		openAIPolicyUsesCapacityShed(account, statusCode, upstreamMsg, responseBody))
 	if shouldDisable && account != nil && account.Platform == PlatformOpenAI && failoverErr.RequestScopedTransient {
 		// A configured model cooldown takes precedence over capacity-shed replay.
 		failoverErr.RetryableOnSameAccount = false
