@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"strings"
 
@@ -18,18 +19,39 @@ func openAIConcurrencyPolicyStatus(account *Account, status int, body []byte) in
 }
 
 func eligibleForOpenAIConcurrencyPolicy(a *Account) bool {
-	return a != nil && !a.imageRejectionPolicy && a.Platform == PlatformOpenAI && (a.IsOpenAIOAuthLike() || a.Type == AccountTypeAPIKey)
+	return a != nil && a.imagePolicySource == nil && a.Platform == PlatformOpenAI && (a.IsOpenAIOAuthLike() || a.Type == AccountTypeAPIKey)
 }
 
 // Image generation retains its existing HTTP, streaming, and account policies.
 // Never mark the scheduler's account: a chat using the same ID may be in flight.
 func accountForOpenAIImageRejectionPolicy(a *Account) *Account {
-	if a == nil || a.imageRejectionPolicy {
+	if a == nil || a.imagePolicySource != nil {
 		return a
 	}
 	scoped := *a
-	scoped.imageRejectionPolicy = true
+	scoped.imagePolicySource = a
 	return &scoped
+}
+
+// Account state, including the live scheduling snapshot, belongs to the source.
+func accountForOpenAIState(a *Account) *Account {
+	if a != nil && a.imagePolicySource != nil {
+		return a.imagePolicySource
+	}
+	return a
+}
+
+type openAIImageRejectionContextKey struct{}
+
+func withOpenAIImageRejectionPolicy(ctx context.Context) context.Context {
+	return context.WithValue(ctx, openAIImageRejectionContextKey{}, true)
+}
+
+func openAIRejectionPolicyAccount(ctx context.Context, a *Account) *Account {
+	if ctx != nil && ctx.Value(openAIImageRejectionContextKey{}) == true {
+		return accountForOpenAIImageRejectionPolicy(a)
+	}
+	return a
 }
 
 // An upstream can say both "overloaded" and "too many". Only one retry budget owns a rejection.

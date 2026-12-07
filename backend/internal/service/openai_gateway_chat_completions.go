@@ -831,7 +831,7 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponseWithRequest(
 			return nil, fmt.Errorf("openai cyber_policy: %s", msg)
 		}
 		message := openAICompatFailedResponseMessage(finalResponse)
-		if openAIStreamFailedEventShouldFailover(payload, message, account) {
+		if openAIStreamFailedEventShouldFailover(payload, message, openAIStreamPolicyAccount(c, account)) {
 			return nil, s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payload, message, upstreamModel, resp.Header)
 		}
 		message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "http_error", payload, message)
@@ -1107,9 +1107,9 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 				}
 				return true
 			}
-			shouldFailover := openAIStreamFailedEventShouldFailover(payloadBytes, message, account)
+			shouldFailover := openAIStreamFailedEventShouldFailover(payloadBytes, message, openAIStreamPolicyAccount(c, account))
 			if strings.TrimSpace(event.Type) == "error" {
-				shouldFailover = openAIStreamErrorEventShouldFailover(payloadBytes, message, account)
+				shouldFailover = openAIStreamErrorEventShouldFailover(payloadBytes, message, openAIStreamPolicyAccount(c, account))
 			}
 			if !clientOutputStarted && shouldFailover {
 				streamFailoverErr = s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payloadBytes, message, upstreamModel, resp.Header)

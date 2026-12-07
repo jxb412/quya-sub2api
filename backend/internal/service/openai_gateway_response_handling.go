@@ -693,9 +693,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 					shouldFailover := false
 					if !cyberHit {
 						if eventType == "error" {
-							shouldFailover = openAIStreamErrorEventShouldFailover(dataBytes, failedMessage, account)
+							shouldFailover = openAIStreamErrorEventShouldFailover(dataBytes, failedMessage, openAIStreamPolicyAccount(c, account))
 						} else {
-							shouldFailover = openAIStreamFailedEventShouldFailover(dataBytes, failedMessage, account)
+							shouldFailover = openAIStreamFailedEventShouldFailover(dataBytes, failedMessage, openAIStreamPolicyAccount(c, account))
 						}
 					}
 					if shouldFailover {

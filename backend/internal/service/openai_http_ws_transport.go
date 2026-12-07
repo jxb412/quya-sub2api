@@ -110,7 +110,7 @@ func (s *OpenAIGatewayService) doOpenAIHTTPWSPool(req *http.Request, proxyURL st
 	if err != nil {
 		var dialErr *openAIWSDialError
 		if errors.As(err, &dialErr) && dialErr.StatusCode >= 400 && dialErr.StatusCode <= 599 {
-			attempt.handshakeRateLimited.Store(openAIConcurrencyPolicyStatus(account, dialErr.StatusCode, dialErr.ResponseBody) == http.StatusTooManyRequests)
+			attempt.handshakeRateLimited.Store(openAIConcurrencyPolicyStatus(openAIRejectionPolicyAccount(req.Context(), account), dialErr.StatusCode, dialErr.ResponseBody) == http.StatusTooManyRequests)
 			return &http.Response{StatusCode: dialErr.StatusCode, Status: fmt.Sprintf("%d %s", dialErr.StatusCode, http.StatusText(dialErr.StatusCode)), Header: cloneHeader(dialErr.ResponseHeaders), Body: io.NopCloser(bytes.NewReader(dialErr.ResponseBody)), ContentLength: int64(len(dialErr.ResponseBody)), Request: req}, nil
 		}
 		return nil, &openAIHTTPWSConnectError{err: err}

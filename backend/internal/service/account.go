@@ -86,8 +86,8 @@ type Account struct {
 	headerOverrideCacheRawPtr         uintptr
 	headerOverrideCacheRawLen         int
 	headerOverrideCacheRawSig         uint64
-	// Set only on a request-local view for an image generation attempt.
-	imageRejectionPolicy bool
+	// Non-nil only on a read-only view passed to an image error classifier.
+	imagePolicySource *Account
 }
 
 type OpenAIEndpointCapability string

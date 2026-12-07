@@ -700,8 +700,14 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	}
 	// The client reader accepts one response.create at a time; the upstream
 	// reader must see the policy for that turn, including on a mixed-use socket.
-	var turnPolicyAccount atomic.Pointer[Account]
-	turnPolicyAccount.Store(accountForOpenAIResponsesRejectionPolicy(account, firstClientMessage, ""))
+	var imageTurn atomic.Bool
+	imageTurn.Store(explicitOpenAIImageRejectionScope(account, firstClientMessage, ""))
+	turnPolicyCtx := func() context.Context {
+		if imageTurn.Load() {
+			return withOpenAIImageRejectionPolicy(ctx)
+		}
+		return ctx
+	}
 	if isOpenAIResponsesLiteWebSocketPayload(firstClientMessage) {
 		liteFirstMessage, _, liteErr := normalizeOpenAIResponsesLitePayloadForAccount(firstClientMessage, account)
 		if liteErr != nil {
@@ -914,8 +920,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			statusCode,
 			truncateOpenAIWSLogValue(err.Error(), openAIWSLogValueMaxLen),
 		)
-		s.handleOpenAIWSDialTransientFailure(ctx, turnPolicyAccount.Load(), capturedSessionModel, dialErr)
-		if failover := s.openAIWSHandshakeRateLimit(ctx, turnPolicyAccount.Load(), dialErr, capturedSessionModel); failover != nil {
+		s.handleOpenAIWSDialTransientFailure(turnPolicyCtx(), account, capturedSessionModel, dialErr)
+		if failover := s.openAIWSHandshakeRateLimit(turnPolicyCtx(), account, dialErr, capturedSessionModel); failover != nil {
 			return failover
 		}
 		return s.mapOpenAIWSPassthroughDialError(err, statusCode, handshakeHeaders)
@@ -1134,7 +1140,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			//     覆盖（Store(nil)），因为 OpenAI 上游对该帧实际不传
 			//     service_tier 时按 default 处理，billing 应如实反映。
 			if policyErr == nil && blocked == nil && isResponseCreate {
-				turnPolicyAccount.Store(accountForOpenAIResponsesRejectionPolicy(account, clientTurn, requestModelForThisFrame))
+				imageTurn.Store(explicitOpenAIImageRejectionScope(account, clientTurn, requestModelForThisFrame))
 				usageMeta.updateFromResponseCreate(out, model, requestModelForThisFrame)
 				_, actualModel := usageMeta.turnModels(requestModelForThisFrame)
 				SetOpsUpstreamModel(c, actualModel)
@@ -1311,12 +1317,13 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				if (eventType == "error" || eventType == "response.failed") && markOpenAIWSV2PassthroughCyberPolicy(c, payload) {
 					return nil
 				}
-				policyAccount := turnPolicyAccount.Load()
+				policyCtx := turnPolicyCtx()
+				policyAccount := openAIRejectionPolicyAccount(policyCtx, account)
 				errCodeRaw, errTypeRaw, errMsgRaw := parseOpenAIWSErrorEventFields(payload)
 				isRateLimit := eventType == "error" && isOpenAIWSAccountRateLimit(policyAccount, payload, errCodeRaw, errTypeRaw, errMsgRaw)
 				isPreOutputRateLimit := isRateLimit && !wroteDownstream
 				if (eventType == "error" || eventType == "response.failed") && !failureAccountSideEffectsApplied && !isPreOutputRateLimit {
-					failureAccountSideEffectsApplied = s.handleOpenAIWSFailureAccountSideEffects(ctx, policyAccount, capturedSessionModel, handshakeHeaders, payload)
+					failureAccountSideEffectsApplied = s.handleOpenAIWSFailureAccountSideEffects(policyCtx, account, capturedSessionModel, handshakeHeaders, payload)
 				}
 				if eventType != "error" {
 					return nil
@@ -1324,7 +1331,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				if !isPreOutputRateLimit {
 					return nil
 				}
-				s.persistOpenAIWSRateLimitSignal(ctx, policyAccount, handshakeHeaders, payload, errCodeRaw, errTypeRaw, errMsgRaw, capturedSessionModel)
+				s.persistOpenAIWSRateLimitSignal(policyCtx, account, handshakeHeaders, payload, errCodeRaw, errTypeRaw, errMsgRaw, capturedSessionModel)
 				logOpenAIWSV2Passthrough(
 					"relay_rate_limit_failover account_id=%d err_code=%s err_type=%s err_message=%s",
 					account.ID,

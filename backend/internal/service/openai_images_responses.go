@@ -1021,7 +1021,7 @@ func (s *OpenAIGatewayService) handleOpenAIImagesErrorResponse(
 	}
 	shouldDisable := s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, modelForCooldown)
 	failoverErr := s.newOpenAIAccountFailoverError(
-		account,
+		accountForOpenAIImageRejectionPolicy(account),
 		resp.StatusCode,
 		resp.Header,
 		body,
@@ -1961,7 +1961,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 		}
 		upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
 		upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
-		if s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMsg, respBody) {
+		if s.shouldFailoverOpenAIUpstreamResponse(accountForOpenAIImageRejectionPolicy(account), resp.StatusCode, upstreamMsg, respBody) {
 			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 				ProxyID:            opsUpstreamProxyID(account),
 				ProxyName:          opsUpstreamProxyName(account),
@@ -1976,7 +1976,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 			})
 			shouldDisable := s.handleFailoverSideEffects(upstreamCtx, resp, account, respBody, upstreamModel)
 			return nil, s.newOpenAIAccountFailoverError(
-				account,
+				accountForOpenAIImageRejectionPolicy(account),
 				resp.StatusCode,
 				resp.Header,
 				respBody,
@@ -2166,7 +2166,7 @@ func (s *OpenAIGatewayService) handleOpenAIImagesOAuthResponseError(
 		responseBody := []byte(fmt.Sprintf(`{"error":{"type":"upstream_error","code":%q,"message":%q}}`, code, message))
 		shouldDisable := s.handleOpenAIAccountUpstreamError(ctx, account, statusCode, headers, responseBody, requestedModel)
 		return s.newOpenAIAccountFailoverError(
-			account,
+			accountForOpenAIImageRejectionPolicy(account),
 			statusCode,
 			headers,
 			responseBody,
@@ -2226,7 +2226,7 @@ func (s *OpenAIGatewayService) handleOpenAIImagesOAuthResponseError(
 			return err
 		}
 		return s.newOpenAIAccountFailoverError(
-			account,
+			accountForOpenAIImageRejectionPolicy(account),
 			upstreamErr.StatusCode,
 			headers,
 			responseBody,
@@ -2240,7 +2240,7 @@ func (s *OpenAIGatewayService) handleOpenAIImagesOAuthResponseError(
 	}
 	shouldDisable := s.handleOpenAIAccountUpstreamError(ctx, account, upstreamErr.StatusCode, headers, responseBody, requestedModel)
 	return s.newOpenAIAccountFailoverError(
-		account,
+		accountForOpenAIImageRejectionPolicy(account),
 		upstreamErr.StatusCode,
 		headers,
 		responseBody,

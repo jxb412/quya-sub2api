@@ -337,16 +337,16 @@ func (s *OpenAIGatewayService) handleOpenAIWSErrorEventTransientFailure(ctx cont
 // applying the same transition twice for an error/response.failed pair.
 func (s *OpenAIGatewayService) handleOpenAIWSFailureAccountSideEffects(ctx context.Context, account *Account, canonicalModel string, headers http.Header, payload []byte) bool {
 	message := extractOpenAISSEErrorMessage(payload)
-	status := openAIStreamAccountFailureStatus(account, payload, message)
+	status := openAIStreamAccountFailureStatus(openAIRejectionPolicyAccount(ctx, account), payload, message)
 	switch status {
 	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
-		s.handleOpenAIStreamTerminalAccountSideEffects(nil, account, payload, message, headers, canonicalModel)
+		s.handleOpenAIStreamTerminalAccountSideEffects(nil, openAIRejectionPolicyAccount(ctx, account), payload, message, headers, canonicalModel)
 		return true
 	case http.StatusForbidden:
 		if !openAIStream403AccountFailure(payload, message) {
 			return false
 		}
-		s.handleOpenAIStreamTerminalAccountSideEffects(nil, account, payload, message, headers, canonicalModel)
+		s.handleOpenAIStreamTerminalAccountSideEffects(nil, openAIRejectionPolicyAccount(ctx, account), payload, message, headers, canonicalModel)
 		return true
 	}
 
@@ -360,7 +360,7 @@ func (s *OpenAIGatewayService) handleOpenAIWSFailureAccountSideEffects(ctx conte
 
 func (s *OpenAIGatewayService) handleOpenAIWSDialTransientFailure(ctx context.Context, account *Account, canonicalModel string, err error) {
 	var dialErr *openAIWSDialError
-	if !errors.As(err, &dialErr) || dialErr == nil || !shouldCooldownOpenAITransientUpstreamError(openAIConcurrencyPolicyStatus(account, dialErr.StatusCode, dialErr.ResponseBody), dialErr.ResponseBody) {
+	if !errors.As(err, &dialErr) || dialErr == nil || !shouldCooldownOpenAITransientUpstreamError(openAIConcurrencyPolicyStatus(openAIRejectionPolicyAccount(ctx, account), dialErr.StatusCode, dialErr.ResponseBody), dialErr.ResponseBody) {
 		return
 	}
 	s.handleOpenAIAccountUpstreamError(ctx, account, dialErr.StatusCode, dialErr.ResponseHeaders, dialErr.ResponseBody, canonicalModel)
@@ -701,19 +701,19 @@ type openAIWSPreDispatch429 struct{ *UpstreamFailoverError }
 // quota headers and quota fields in the failed HTTP response are authoritative.
 func (s *OpenAIGatewayService) openAIWSHandshakeRateLimit(ctx context.Context, account *Account, err error, model string) *UpstreamFailoverError {
 	var dialErr *openAIWSDialError
-	if !errors.As(err, &dialErr) || dialErr == nil || openAIConcurrencyPolicyStatus(account, dialErr.StatusCode, dialErr.ResponseBody) != http.StatusTooManyRequests {
+	if !errors.As(err, &dialErr) || dialErr == nil || openAIConcurrencyPolicyStatus(openAIRejectionPolicyAccount(ctx, account), dialErr.StatusCode, dialErr.ResponseBody) != http.StatusTooManyRequests {
 		return nil
 	}
 	headers, body := dialErr.ResponseHeaders, dialErr.ResponseBody
 	blocked := s.handleOpenAIAccountUpstreamError(ctx, account, http.StatusTooManyRequests, headers, body, model)
-	return s.newOpenAIAccountFailoverError(account, http.StatusTooManyRequests, headers, body, extractUpstreamErrorMessage(body), blocked, false, model)
+	return s.newOpenAIAccountFailoverError(openAIRejectionPolicyAccount(ctx, account), http.StatusTooManyRequests, headers, body, extractUpstreamErrorMessage(body), blocked, false, model)
 }
 
 func (s *OpenAIGatewayService) persistOpenAIWSRateLimitSignal(ctx context.Context, account *Account, headers http.Header, responseBody []byte, codeRaw, errTypeRaw, msgRaw string, canonicalModel ...string) {
 	if s == nil || s.rateLimitService == nil || account == nil || account.Platform != PlatformOpenAI {
 		return
 	}
-	if !isOpenAIWSAccountRateLimit(account, responseBody, codeRaw, errTypeRaw, msgRaw) {
+	if !isOpenAIWSAccountRateLimit(openAIRejectionPolicyAccount(ctx, account), responseBody, codeRaw, errTypeRaw, msgRaw) {
 		return
 	}
 	model := firstNonEmpty(canonicalModel...)

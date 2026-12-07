@@ -757,7 +757,7 @@ readLoop:
 				errMsg = "Upstream websocket error"
 			}
 			fallbackReason, canFallback := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMsgRaw)
-			policyStatus := openAIConcurrencyPolicyStatus(account, openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw), message)
+			policyStatus := openAIConcurrencyPolicyStatus(openAIRejectionPolicyAccount(ctx, account), openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw), message)
 			if policyStatus == http.StatusTooManyRequests {
 				fallbackReason, canFallback = "upstream_rate_limited", false
 			}

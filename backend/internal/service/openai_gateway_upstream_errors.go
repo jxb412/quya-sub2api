@@ -456,6 +456,7 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 	statusCode = openAIConcurrencyPolicyStatus(account, statusCode, responseBody)
 	failoverErr := openAIFailoverWithCapacity(statusCode, responseHeaders, responseBody, upstreamMsg, retryableOnSameAccount,
 		openAIPolicyUsesCapacityShed(account, statusCode, upstreamMsg, responseBody))
+	account = accountForOpenAIState(account)
 	if shouldDisable && account != nil && account.Platform == PlatformOpenAI && failoverErr.RequestScopedTransient {
 		// A configured model cooldown takes precedence over capacity-shed replay.
 		failoverErr.RetryableOnSameAccount = false

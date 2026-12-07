@@ -155,7 +155,16 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 }
 
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
-	account = accountForOpenAIResponsesRejectionPolicy(account, body, "")
+	if explicitOpenAIImageRejectionScope(account, body, "") {
+		ctx = withOpenAIImageRejectionPolicy(ctx)
+		// Buffered SSE has only the Gin context. Limit this hint to this forward
+		// so a retry after a model remap makes its own decision.
+		if c != nil {
+			previous, _ := c.Get(openAIImageRejectionGinKey)
+			c.Set(openAIImageRejectionGinKey, true)
+			defer c.Set(openAIImageRejectionGinKey, previous)
+		}
+	}
 	return s.withOpenAIHTTPWSPolicy(ctx, c, account, body, APIProtocolResponses, "", func(ctx context.Context) (*OpenAIForwardResult, error) {
 		return s.forwardOpenAIPrepared(ctx, c, account, body)
 	})
@@ -163,8 +172,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 
 // Decide from the client's original turn, before a transport adds image tools.
 // A passive Codex tool catalog or an input image is still an ordinary text turn.
-func accountForOpenAIResponsesRejectionPolicy(account *Account, body []byte, model string) *Account {
-	if account != nil && account.Platform == PlatformOpenAI && IsExplicitImageGenerationIntent(openAIResponsesEndpoint, model, body) {
+func explicitOpenAIImageRejectionScope(account *Account, body []byte, model string) bool {
+	return account != nil && account.Platform == PlatformOpenAI && IsExplicitImageGenerationIntent(openAIResponsesEndpoint, model, body)
+}
+
+const openAIImageRejectionGinKey = "openai_image_rejection_policy"
+
+func openAIStreamPolicyAccount(c *gin.Context, account *Account) *Account {
+	if c != nil && c.GetBool(openAIImageRejectionGinKey) {
 		return accountForOpenAIImageRejectionPolicy(account)
 	}
 	return account
