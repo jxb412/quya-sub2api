@@ -1473,7 +1473,8 @@ func TestOpenAIGatewayServiceForwardImages_APIKeyRequestTimeoutReturnsFailoverBe
 			var failoverErr *UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.Equal(t, http.StatusRequestTimeout, failoverErr.StatusCode)
-			events := c.MustGet(OpsUpstreamErrorsKey).([]*OpsUpstreamErrorEvent)
+			events, ok := c.MustGet(OpsUpstreamErrorsKey).([]*OpsUpstreamErrorEvent)
+			require.True(t, ok)
 			require.NotEmpty(t, events)
 			require.Equal(t, http.StatusRequestTimeout, events[0].UpstreamStatusCode)
 			require.Equal(t, upstreamBody, string(failoverErr.ResponseBody))
