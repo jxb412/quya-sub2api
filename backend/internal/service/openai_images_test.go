@@ -1441,11 +1441,15 @@ func TestOpenAIGatewayServiceForwardImages_APIKeyAccessStateUsesTypedFailover(t 
 
 func TestOpenAIGatewayServiceForwardImages_APIKeyRequestTimeoutReturnsFailoverBeforeWrite(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	for _, upstreamBody := range []string{
-		`{"error":{"code":"upstream_unavailable","message":"Upstream request failed","type":"adobe_upstream"}}`,
-		`{"error":{"message":"Model is overloaded, please retry later","type":"rate_limit_error"}}`,
-		`{"error":{"message":"adobe throttled: status 429 retry-after=21.48s envoy=false {\"error_code\":\"rate_limited\",\"message\":\"Too many requests. Please try again later.\"}","type":"rate_limit_error"}}`,
+	for _, tc := range []struct {
+		upstreamBody string
+		policyStatus int
+	}{
+		{`{"error":{"code":"upstream_unavailable","message":"Upstream request failed","type":"adobe_upstream"}}`, http.StatusRequestTimeout},
+		{`{"error":{"message":"Model is overloaded, please retry later","type":"rate_limit_error"}}`, http.StatusRequestTimeout},
+		{`{"error":{"message":"adobe throttled: status 429 retry-after=21.48s envoy=false {\"error_code\":\"rate_limited\",\"message\":\"Too many requests. Please try again later.\"}","type":"rate_limit_error"}}`, http.StatusTooManyRequests},
 	} {
+		upstreamBody := tc.upstreamBody
 		t.Run(extractUpstreamErrorMessage([]byte(upstreamBody)), func(t *testing.T) {
 			body := []byte(`{"model":"gpt-image-1","prompt":"draw a cat"}`)
 			rec := httptest.NewRecorder()
@@ -1472,7 +1476,10 @@ func TestOpenAIGatewayServiceForwardImages_APIKeyRequestTimeoutReturnsFailoverBe
 			require.Nil(t, result)
 			var failoverErr *UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
-			require.Equal(t, http.StatusRequestTimeout, failoverErr.StatusCode)
+			require.Equal(t, tc.policyStatus, failoverErr.StatusCode)
+			events := c.MustGet(OpsUpstreamErrorsKey).([]*OpsUpstreamErrorEvent)
+			require.NotEmpty(t, events)
+			require.Equal(t, http.StatusRequestTimeout, events[0].UpstreamStatusCode)
 			require.Equal(t, upstreamBody, string(failoverErr.ResponseBody))
 			require.False(t, failoverErr.RetryableOnSameAccount)
 			require.False(t, IsResponseCommitted(c))
