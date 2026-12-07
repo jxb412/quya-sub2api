@@ -21,11 +21,12 @@ func TestOpenAIConcurrencyEndpointsUseExisting429Policy(t *testing.T) {
 	const rejection = `{"error":{"type":"authentication_error","message":"Authentication failed: status 503: too many concurrent requests"}}`
 	for _, tc := range []struct {
 		name, path, request, accountType string
+		wantStatus                       int
 	}{
-		{"alpha OAuth", "/v1/alpha/search", `{"id":"search-session","model":"gpt-5.6-sol","commands":{}}`, AccountTypeSetupToken},
-		{"images OAuth", "/v1/images/generations", `{"model":"gpt-image-1","prompt":"cat","response_format":"b64_json"}`, AccountTypeOAuth},
-		{"images API key", "/v1/images/generations", `{"model":"gpt-image-1","prompt":"cat","response_format":"b64_json"}`, AccountTypeAPIKey},
-		{"embeddings API key", "/v1/embeddings", `{"model":"text-embedding-3-small","input":"hello"}`, AccountTypeAPIKey},
+		{"alpha OAuth", "/v1/alpha/search", `{"id":"search-session","model":"gpt-5.6-sol","commands":{}}`, AccountTypeSetupToken, http.StatusTooManyRequests},
+		{"images OAuth", "/v1/images/generations", `{"model":"gpt-image-1","prompt":"cat","response_format":"b64_json"}`, AccountTypeOAuth, http.StatusUnauthorized},
+		{"images API key", "/v1/images/generations", `{"model":"gpt-image-1","prompt":"cat","response_format":"b64_json"}`, AccountTypeAPIKey, http.StatusUnauthorized},
+		{"embeddings API key", "/v1/embeddings", `{"model":"text-embedding-3-small","input":"hello"}`, AccountTypeAPIKey, http.StatusTooManyRequests},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(tc.request)
@@ -54,9 +55,9 @@ func TestOpenAIConcurrencyEndpointsUseExisting429Policy(t *testing.T) {
 			}
 			var failover *UpstreamFailoverError
 			require.ErrorAs(t, err, &failover)
-			require.Equal(t, http.StatusTooManyRequests, failover.StatusCode)
+			require.Equal(t, tc.wantStatus, failover.StatusCode)
 			require.False(t, c.Writer.Written())
-			if tc.accountType == AccountTypeAPIKey {
+			if tc.accountType == AccountTypeAPIKey || tc.wantStatus != http.StatusTooManyRequests {
 				require.False(t, failover.IsOpenAIOAuth429Retry())
 				require.False(t, failover.RetryableOnSameAccount)
 			} else {

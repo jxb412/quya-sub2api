@@ -18,7 +18,18 @@ func openAIConcurrencyPolicyStatus(account *Account, status int, body []byte) in
 }
 
 func eligibleForOpenAIConcurrencyPolicy(a *Account) bool {
-	return a != nil && a.Platform == PlatformOpenAI && (a.IsOpenAIOAuthLike() || a.Type == AccountTypeAPIKey)
+	return a != nil && !a.imageRejectionPolicy && a.Platform == PlatformOpenAI && (a.IsOpenAIOAuthLike() || a.Type == AccountTypeAPIKey)
+}
+
+// Image generation retains its existing HTTP, streaming, and account policies.
+// Never mark the scheduler's account: a chat using the same ID may be in flight.
+func accountForOpenAIImageRejectionPolicy(a *Account) *Account {
+	if a == nil || a.imageRejectionPolicy {
+		return a
+	}
+	scoped := *a
+	scoped.imageRejectionPolicy = true
+	return &scoped
 }
 
 // An upstream can say both "overloaded" and "too many". Only one retry budget owns a rejection.

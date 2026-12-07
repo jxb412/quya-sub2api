@@ -155,9 +155,19 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 }
 
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
+	account = accountForOpenAIResponsesRejectionPolicy(account, body, "")
 	return s.withOpenAIHTTPWSPolicy(ctx, c, account, body, APIProtocolResponses, "", func(ctx context.Context) (*OpenAIForwardResult, error) {
 		return s.forwardOpenAIPrepared(ctx, c, account, body)
 	})
+}
+
+// Decide from the client's original turn, before a transport adds image tools.
+// A passive Codex tool catalog or an input image is still an ordinary text turn.
+func accountForOpenAIResponsesRejectionPolicy(account *Account, body []byte, model string) *Account {
+	if account != nil && account.Platform == PlatformOpenAI && IsExplicitImageGenerationIntent(openAIResponsesEndpoint, model, body) {
+		return accountForOpenAIImageRejectionPolicy(account)
+	}
+	return account
 }
 
 func (s *OpenAIGatewayService) forwardAsChatCompletions(ctx context.Context, c *gin.Context, account *Account, body []byte, promptCacheKey, defaultMappedModel string, tenantIsolated bool) (*OpenAIForwardResult, error) {
