@@ -180,7 +180,7 @@ func finishOpenAIMeteredRateLimit(c *gin.Context, result *OpenAIForwardResult, b
 		MarkResponseCommitted(c)
 		write(c, http.StatusTooManyRequests, "rate_limit_error", message)
 	}
-	return result, errors.New(message)
+	return result, errors.New("upstream rate-limited request after generation began")
 }
 
 // Preserve only actual upstream counters on an HTTP rejection. Never estimate

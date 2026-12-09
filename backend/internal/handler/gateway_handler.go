@@ -1320,7 +1320,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					return
 				}
 				var failoverErr *service.UpstreamFailoverError
-				if errors.As(err, &failoverErr) && !(delegated && openAIAttemptPreventsReplay(c, delegatedResult)) {
+				if errors.As(err, &failoverErr) && (!delegated || !openAIAttemptPreventsReplay(c, delegatedResult)) {
 					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
 					if c.Writer.Size() != writerSizeBeforeForward {
 						h.handleFailoverExhausted(c, failoverErr, account.Platform, true)

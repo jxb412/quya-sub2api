@@ -957,7 +957,7 @@ func TestQuyaWSPassthroughReportsOnlyCurrentTurnOnMeasuredFailure(t *testing.T) 
 			})
 			defer server.Close()
 			client := dialPassthroughLifecycleClient(t, server)
-			defer client.CloseNow()
+			defer func() { _ = client.CloseNow() }()
 			requirePassthroughUpstreamWrite(t, upstream, time.Second)
 			if tc.firstTurn {
 				upstream.Send(`{"type":"response.completed","response":{"id":"resp_already_billed","usage":{"input_tokens":77,"output_tokens":9}}}`)

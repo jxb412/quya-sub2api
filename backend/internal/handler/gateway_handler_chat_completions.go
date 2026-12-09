@@ -570,7 +570,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 
 		if err != nil {
 			var failoverErr *service.UpstreamFailoverError
-			if errors.As(err, &failoverErr) && !(delegated && openAIAttemptPreventsReplay(c, delegatedResult)) {
+			if errors.As(err, &failoverErr) && (!delegated || !openAIAttemptPreventsReplay(c, delegatedResult)) {
 				if c.Writer.Size() != writerSizeBeforeForward {
 					h.handleCCFailoverExhausted(c, failoverErr, true)
 					return

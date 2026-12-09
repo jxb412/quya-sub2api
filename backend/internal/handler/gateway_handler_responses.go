@@ -622,7 +622,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 		if err != nil {
 			var failoverErr *service.UpstreamFailoverError
-			if errors.As(err, &failoverErr) && !(delegated && openAIAttemptPreventsReplay(c, delegatedResult)) {
+			if errors.As(err, &failoverErr) && (!delegated || !openAIAttemptPreventsReplay(c, delegatedResult)) {
 				// Can't failover if streaming content already sent
 				if c.Writer.Size() != writerSizeBeforeForward {
 					h.handleResponsesFailoverExhausted(c, failoverErr, true)

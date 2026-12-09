@@ -770,7 +770,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				if needsBridgeReplay {
 					return NewResponsesWSBridgeHistoryCloseError()
 				}
-				turnReplayInput, turnReplayInputExists = nil, false
 				history.resize(0)
 				// 本轮不进入历史，但独立请求仍须能跨账号重试：failover 输入仅在本轮
 				// 生命周期内引用（回合结束即随 historyLost 丢弃），不占用历史预算。
