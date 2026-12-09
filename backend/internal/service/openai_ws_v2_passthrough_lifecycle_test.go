@@ -902,3 +902,95 @@ func TestPassthroughLifecycle_SecondTurnTimeoutIsNotFailoverSafe(t *testing.T) {
 		t.Fatal("second turn first semantic output was left unbounded")
 	}
 }
+
+func TestPassthroughLifecycle_CapacityShedSanitizesErrorCodeAndStripsRetryAfter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	controlCtx, cancelControl := context.WithCancelCause(context.Background())
+	defer cancelControl(context.Canceled)
+	upstream := newStagedPassthroughConn()
+	upstream.Send(`{"type":"response.created","response":{"id":"resp_overload","model":"gpt-5.1"}}`)
+	upstream.Send(`{"type":"error","error":{"code":"server_is_overloaded","headers":{"retry-after":"326","retry-after-ms":"326000"},"message":"Our servers are currently overloaded. Please try again later.","type":"service_unavailable_error"},"sequence_number":3}`)
+	upstream.Send(`{"type":"response.failed","response":{"id":"resp_overload","model":"gpt-5.1","status":"failed","error":{"code":"server_is_overloaded","headers":{"retry-after":"326","retry-after-ms":"326000"},"message":"Our servers are currently overloaded. Please try again later."}},"sequence_number":4}`)
+	server, _ := startPassthroughLifecycleServer(t, controlCtx, newPassthroughLifecycleService(passthroughLifecycleConfig(), upstream), passthroughLifecycleAccount())
+	defer server.Close()
+	clientConn := dialPassthroughLifecycleClient(t, server)
+	defer func() { _ = clientConn.CloseNow() }()
+
+	created, err := readPassthroughLifecycleFrame(t, clientConn, 3*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, "response.created", gjson.GetBytes(created, "type").String())
+
+	errFrame, err := readPassthroughLifecycleFrame(t, clientConn, 3*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, "error", gjson.GetBytes(errFrame, "type").String())
+	require.Equal(t, "server_error", gjson.GetBytes(errFrame, "error.code").String())
+	require.False(t, gjson.GetBytes(errFrame, "error.headers").Exists())
+	require.NotContains(t, string(errFrame), "retry-after")
+
+	failedFrame, err := readPassthroughLifecycleFrame(t, clientConn, 3*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, "response.failed", gjson.GetBytes(failedFrame, "type").String())
+	require.Equal(t, "server_error", gjson.GetBytes(failedFrame, "response.error.code").String())
+	require.False(t, gjson.GetBytes(failedFrame, "response.error.headers").Exists())
+	require.NotContains(t, string(failedFrame), "retry-after")
+}
+
+func TestQuyaWSPassthroughReportsOnlyCurrentTurnOnMeasuredFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		firstTurn   bool
+		failedFrame string
+	}{
+		{"bare 429 with usage", false, `{"type":"error","error":{"code":"rate_limit_exceeded","message":"too many requests","usage":{"input_tokens":13,"output_tokens":2}}}`},
+		{"partial next turn", true, `{"type":"response.output_text.delta","response_id":"resp_interrupted","delta":"partial","usage":{"input_tokens":13,"output_tokens":2}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := newStagedPassthroughConn()
+			svc := newPassthroughLifecycleService(passthroughLifecycleConfig(), upstream)
+			results := make(chan *OpenAIForwardResult, 4)
+			server, serverErr := startPassthroughLifecycleServerWithHooks(t, t.Context(), svc, passthroughLifecycleAccount(), func(*gin.Context) *OpenAIWSIngressHooks {
+				return &OpenAIWSIngressHooks{AfterTurn: func(_ int, result *OpenAIForwardResult, _ error) {
+					if result != nil {
+						results <- result
+					}
+				}}
+			})
+			defer server.Close()
+			client := dialPassthroughLifecycleClient(t, server)
+			defer client.CloseNow()
+			requirePassthroughUpstreamWrite(t, upstream, time.Second)
+			if tc.firstTurn {
+				upstream.Send(`{"type":"response.completed","response":{"id":"resp_already_billed","usage":{"input_tokens":77,"output_tokens":9}}}`)
+				_, err := readPassthroughLifecycleFrame(t, client, time.Second)
+				require.NoError(t, err)
+				require.Equal(t, 77, (<-results).Usage.InputTokens)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				require.NoError(t, client.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.1","input":"next"}`)))
+				cancel()
+				requirePassthroughUpstreamWrite(t, upstream, time.Second)
+			}
+			upstream.Send(tc.failedFrame)
+			got, err := readPassthroughLifecycleFrame(t, client, time.Second)
+			require.NoError(t, err)
+			require.Equal(t, gjson.Get(tc.failedFrame, "type").String(), gjson.GetBytes(got, "type").String())
+			upstream.Fail(errors.New("fixture upstream disconnect"))
+			// Read the close frame so the server close handshake can complete.
+			_, _ = readPassthroughLifecycleFrame(t, client, 2*time.Second)
+			select {
+			case proxyErr := <-serverErr:
+				var failover *UpstreamFailoverError
+				require.NotErrorAs(t, proxyErr, &failover)
+			case <-time.After(3 * time.Second):
+				t.Fatal("relay did not finish")
+			}
+			require.Len(t, results, 1)
+			result := <-results
+			require.Equal(t, 13, result.Usage.InputTokens)
+			require.Equal(t, 2, result.Usage.OutputTokens)
+			if tc.firstTurn {
+				require.Equal(t, "resp_interrupted", result.RequestID)
+			}
+			require.Empty(t, upstream.writes)
+		})
+	}
+}

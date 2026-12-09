@@ -34,6 +34,10 @@ type Usage struct {
 }
 
 type RelayResult struct {
+	// Settled turns are already sent to OnTurnComplete. Only these separate
+	// counters belong to the unfinished turn when the transport closes.
+	UnfinishedUsage       Usage
+	UnfinishedResponseID  string
 	RequestModel          string
 	ResponseModel         string
 	ResponseModelConflict bool
@@ -104,6 +108,7 @@ type RelayTraceEvent struct {
 }
 
 type relayState struct {
+	unfinishedResponseID    string
 	usage                   Usage
 	turnUsage               Usage
 	turnWroteDownstream     atomic.Bool
@@ -766,6 +771,9 @@ func observeUpstreamMessage(
 	if responseID == "" {
 		responseID = strings.TrimSpace(values[2].String())
 	}
+	if responseID != "" {
+		state.unfinishedResponseID = responseID
+	}
 	// 仅 terminal 事件兜底读取顶层 id，避免把 event_id 当成 response_id 关联到 turn。
 	if responseID == "" && isTerminalEvent(eventType) {
 		responseID = strings.TrimSpace(values[3].String())
@@ -854,6 +862,7 @@ func finalizeObservedRelayTerminal(state *relayState, observed observedUpstreamE
 		return observedUpstreamEvent{}
 	}
 	observed.usage = finalizeRelayTurnUsage(state)
+	state.unfinishedResponseID = ""
 	observed.terminal = true
 	responseID := strings.TrimSpace(observed.responseID)
 	if responseID != "" {
@@ -1083,12 +1092,15 @@ func parseUsageAndAccumulate(
 	eventType string,
 	onParseFailure func(eventType string, usageRaw string),
 ) Usage {
-	if state == nil || len(message) == 0 || !shouldParseUsage(eventType) || !bytes.Contains(message, []byte(`"usage"`)) {
+	if state == nil || len(message) == 0 || !bytes.Contains(message, []byte(`"usage"`)) || (!shouldParseUsage(eventType) && !strings.HasSuffix(eventType, ".delta")) {
 		return Usage{}
 	}
 	usageResult := gjson.GetBytes(message, "response.usage")
 	if !usageResult.Exists() {
 		usageResult = gjson.GetBytes(message, "usage")
+	}
+	if !usageResult.Exists() {
+		usageResult = gjson.GetBytes(message, "error.usage")
 	}
 	if !usageResult.Exists() {
 		return Usage{}
@@ -1268,6 +1280,7 @@ func enrichResult(result *RelayResult, state *relayState, duration time.Duration
 	result.ResponseModelConflict = state.responseConflict
 	result.ResponseServiceTier = state.lastResponseServiceTier
 	result.Usage = state.usage
+	result.UnfinishedUsage, result.UnfinishedResponseID = state.turnUsage, state.unfinishedResponseID
 	result.RequestID = state.lastResponseID
 	result.TerminalEventType = state.terminalEventType
 	result.FirstTokenMs = state.firstTokenMs

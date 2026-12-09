@@ -377,6 +377,12 @@ func (s *OpenAIGatewayService) forwardAsAnthropicPrepared(
 		}
 	}
 
+	// Ollama Cloud 原生 Responses 出站 clamp：与 /v1/responses 入站路径（Forward）同一
+	// 判据（实际 Responses 上游为 ollama.com + 映射后的出站模型为 DeepSeek 系），在此
+	// 转换路径（Anthropic Messages 入站 → Responses 出站）独立补齐，模型映射与服务层
+	// 改写全部完成后、构建上游请求前最后一次改写 body。
+	responsesBody = ollamaCloudClampResponsesMaxOutputTokensBody(account, upstreamModel, responsesBody)
+
 	// 5. Get access token
 	token, _, err := s.getRequestCredential(ctx, c, account)
 	if err != nil {
@@ -435,6 +441,9 @@ func (s *OpenAIGatewayService) forwardAsAnthropicPrepared(
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
+	// Codex transform 等可能在初始映射后再归一模型；发送前记录最终 slug
+	// （端点已在步骤 6 前按实际分流记录），失败路径的错误日志保留真实模型。
+	SetOpsUpstreamModel(c, upstreamModel)
 	// Grok may reject encrypted reasoning replayed under a different OAuth
 	// account/cache identity. Match forwardGrokResponses: one strip+retry before
 	// treating the 400 as a hard failure / failover trigger.
@@ -462,12 +471,9 @@ func (s *OpenAIGatewayService) forwardAsAnthropicPrepared(
 		if resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		// Prefer explicit decrypt errors; also strip once on any 400 when the
-		// outbound body still carries reasoning.encrypted_content (account
-		// switch often returns opaque "Upstream error: 400").
-		shouldStrip := isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) ||
-			requestHasGrokEncryptedReasoning(responsesBody)
-		if !shouldStrip {
+		if !isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) ||
+			openAIEncryptedRecoveryUsed(c) || !openAIEncryptedRecoveryTransportAllowed(ctx) ||
+			openAIEncryptedErrorHasReportedUsage(respBody) || openAIEncryptedErrorHasOutput(respBody) {
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
 		}
@@ -479,6 +485,7 @@ func (s *OpenAIGatewayService) forwardAsAnthropicPrepared(
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
 		}
+		markOpenAIEncryptedRecoveryUsed(c)
 		responsesBody = retryBody
 		logger.L().Info("openai messages: retrying after stripping invalid Grok encrypted_content",
 			zap.Int64("account_id", account.ID),
@@ -491,6 +498,24 @@ func (s *OpenAIGatewayService) forwardAsAnthropicPrepared(
 	// 8. Handle error response with failover
 	if resp.StatusCode >= 400 {
 		respBody, upstreamMsg := s.readOpenAIUpstreamError(resp)
+		if result, stop := openAIMeteredRateLimitResult(ctx, c, resp, account, respBody, originalModel, upstreamModel, clientStream, startTime); stop {
+			return finishOpenAIMeteredRateLimit(c, result, billingModel, writeAnthropicError)
+		}
+		if account.Platform == PlatformGrok && isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) {
+			if !openAIEncryptedRecoveryUsed(c) && openAIEncryptedRecoveryTransportAllowed(ctx) &&
+				!openAIEncryptedErrorHasReportedUsage(respBody) && !openAIEncryptedErrorHasOutput(respBody) {
+				if stripped, changed := stripAnthropicThinkingSignatures(body); changed {
+					markOpenAIEncryptedRecoveryUsed(c)
+					return s.ForwardAsAnthropic(ctx, c, account, stripped, promptCacheKey, defaultMappedModel)
+				}
+			}
+			result := openAIEncryptedHTTPFailureResult(c, resp, respBody, originalModel, upstreamModel, clientStream, startTime)
+			if result != nil {
+				result.BillingModel = billingModel
+			}
+			_, responseErr := s.handleAnthropicErrorResponse(resp, c, account, billingModel)
+			return result, errors.Join(responseErr, ErrOpenAIInvalidEncryptedContent)
+		}
 		if !agentIdentityTaskRecoveryWasTried(ctx) && s.isAgentIdentityAccount(ctx, account) && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, respBody) {
 			expectedTaskID := account.GetCredential("task_id")
 			if err := s.recoverAgentIdentityTask(ctx, account, expectedTaskID); err != nil {
@@ -510,19 +535,6 @@ func (s *OpenAIGatewayService) forwardAsAnthropicPrepared(
 				zap.String("upstream_model", upstreamModel),
 			)
 			return s.ForwardAsAnthropic(ctx, c, account, body, promptCacheKey, defaultMappedModel)
-		}
-		// Grok account-switched history often fails decrypt; strip encrypted
-		// reasoning once at the client-body level so failover accounts can accept
-		// the multi-turn tool continuation instead of cascading 400s.
-		if account.Platform == PlatformGrok &&
-			isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) &&
-			!grokEncryptedContentStripRetried(ctx) {
-			if strippedBody, ok := stripAnthropicThinkingSignatures(body); ok {
-				logger.L().Info("openai messages: stripping thinking signatures for Grok failover retry",
-					zap.Int64("account_id", account.ID),
-				)
-				return s.ForwardAsAnthropic(markGrokEncryptedContentStripRetried(ctx), c, account, strippedBody, promptCacheKey, defaultMappedModel)
-			}
 		}
 		if foErr := s.failoverOpenAIUpstreamHTTPError(ctx, c, account, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
 			return nil, foErr
@@ -1501,6 +1513,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 // body would be unreadable to the client's SSE parser, so the error is written
 // as an SSE error event instead.
 func writeAnthropicError(c *gin.Context, statusCode int, errType, message string) {
+	MarkResponseCommitted(c)
 	if c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
 		if _, err := fmt.Fprint(c.Writer, buildAnthropicStreamErrorSSE(errType, message)); err == nil {
 			c.Writer.Flush()

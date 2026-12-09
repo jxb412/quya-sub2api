@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -287,6 +289,41 @@ func TestQuyaEncryptedFailedImageSnapshotPreservesBilling(t *testing.T) {
 				require.Equal(t, 1, result.ImageCount)
 				require.Equal(t, []string{"1024x1024"}, result.ImageOutputSizes)
 				require.Len(t, upstream.requests, 1)
+			})
+		}
+	}
+}
+
+func TestMeteredRateLimitStopsBeforeReplayAndPreservesUsage(t *testing.T) {
+	for _, passthrough := range []bool{false, true} {
+		for _, tc := range []struct {
+			name          string
+			status        int
+			body          string
+			input, output int
+		}{
+			{"native429", 429, `{"error":{"message":"rate limited"},"usage":{"input_tokens":14,"output_tokens":3}}`, 14, 3},
+			{"mapped401", 401, `{"error":{"message":"too many concurrent requests"},"usage":{},"data":{"response":{"usage":{"input_tokens":12,"output_tokens":4}}}}`, 12, 4},
+			{"output_without_usage", 429, `{"error":{"message":"limited"},"response":{"output":[{"type":"message","content":[{"type":"output_text","text":"partial"}]}]}}`, 0, 0},
+		} {
+			t.Run(fmt.Sprintf("%s/passthrough=%t", tc.name, passthrough), func(t *testing.T) {
+				upstream := &httpUpstreamRecorder{responses: []*http.Response{newOpenAIRejectedFieldTestResponse(tc.status, tc.body)}}
+				svc := newOpenAIImageGenerationControlTestService(upstream)
+				c, rec := newOpenAIImageGenerationControlTestContext(true, "codex_cli_rs/0.144.1")
+				account := newOpenAIImageGenerationControlTestAccount()
+				account.Extra = map[string]any{"openai_passthrough": passthrough}
+				result, err := svc.Forward(context.Background(), c, account, []byte(`{"model":"gpt-5","input":"hi","stream":false}`))
+				require.Error(t, err)
+				var replay *UpstreamFailoverError
+				require.False(t, errors.As(err, &replay))
+				require.Equal(t, 429, rec.Code)
+				require.Len(t, upstream.requests, 1)
+				require.Equal(t, passthrough, c.GetBool("openai_passthrough"))
+				if tc.input > 0 {
+					require.NotNil(t, result)
+					require.Equal(t, tc.input, result.Usage.InputTokens)
+					require.Equal(t, tc.output, result.Usage.OutputTokens)
+				}
 			})
 		}
 	}

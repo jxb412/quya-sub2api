@@ -63,13 +63,13 @@ func oauth429SuccessResponse() (int, string, string) {
 	return http.StatusOK, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_retry_success\",\"object\":\"response\",\"model\":\"gpt-5.2\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_success\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n", "text/event-stream"
 }
 
-func newOAuth429HandlerFixture(t *testing.T) (*grokCredentialHandlerRepo, *oauth429HandlerUpstream, *gin.Engine) {
+func newOAuth429HandlerFixture(t *testing.T, configure ...func(*config.Config)) (*grokCredentialHandlerRepo, *oauth429HandlerUpstream, *gin.Engine) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	repo := &grokCredentialHandlerRepo{missingOnGet: map[int64]bool{}}
 	for i := 1; i <= 5; i++ {
 		repo.accounts = append(repo.accounts, service.Account{
-			ID: int64(i), Name: fmt.Sprintf("oauth-%d", i), Platform: service.PlatformOpenAI,
+			ID: int64(i), GroupIDs: []int64{901}, Name: fmt.Sprintf("oauth-%d", i), Platform: service.PlatformOpenAI,
 			Type: service.AccountTypeOAuth, Status: service.StatusActive, Schedulable: true,
 			Concurrency: 1, Priority: i,
 			Credentials: map[string]any{"access_token": "test-only-placeholder", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339)},
@@ -80,6 +80,9 @@ func newOAuth429HandlerFixture(t *testing.T) (*grokCredentialHandlerRepo, *oauth
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	cfg.Gateway.MaxAccountSwitches = 10
 	cfg.Default.RateMultiplier = 1
+	for _, fn := range configure {
+		fn(cfg)
+	}
 	billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	t.Cleanup(billingCache.Stop)
 	rateLimit := service.NewRateLimitService(repo, nil, cfg, nil, nil)
@@ -107,6 +110,7 @@ func newOAuth429HandlerFixture(t *testing.T) (*grokCredentialHandlerRepo, *oauth
 		c.Next()
 	})
 	router.POST("/openai/v1/responses", h.Responses)
+	router.GET("/openai/v1/responses", h.ResponsesWebSocket)
 	router.POST("/openai/v1/chat/completions", h.ChatCompletions)
 	router.POST("/openai/v1/messages", h.Messages)
 	router.POST("/openai/v1/images/generations", h.Images)

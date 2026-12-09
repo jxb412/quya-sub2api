@@ -2290,6 +2290,25 @@ func TestForwardGrokResponsesRetriesInvalidEncryptedContentOnce(t *testing.T) {
 	require.False(t, hasTerminalStatus)
 }
 
+func TestForwardGrokResponsesEncryptedFailureWithUsageStops(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	body := []byte(`{"model":"grok","stream":false,"input":[{"type":"reasoning","encrypted_content":"opaque","summary":[{"type":"summary_text","text":"history"}]}]}`)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+	account := &Account{ID: 4535, Platform: PlatformGrok, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test", "base_url": "https://api.x.ai/v1"}}
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		newOpenAIRejectedFieldTestResponse(http.StatusBadRequest, `{"code":"invalid-argument","error":"Could not decrypt the provided encrypted_content.","usage":{"input_tokens":7,"output_tokens":3}}`),
+	}}
+	svc := &OpenAIGatewayService{httpUpstream: upstream}
+	result, err := svc.forwardGrokResponses(context.Background(), c, account, body, "grok", false, time.Now())
+	require.ErrorIs(t, err, ErrOpenAIInvalidEncryptedContent)
+	require.NotNil(t, result)
+	require.Equal(t, 7, result.Usage.InputTokens)
+	require.Equal(t, 3, result.Usage.OutputTokens)
+	require.Len(t, upstream.requests, 1)
+}
+
 func TestForwardGrokResponsesInvalidEncryptedContentRecoveryDoesNotOvermatch(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -2908,6 +2927,35 @@ func TestForwardAsChatCompletionsForGrokComposerBridgesImageInput(t *testing.T) 
 	require.Equal(t, 12, result.Usage.OutputTokens)
 	require.Equal(t, "It shows ABC.", gjson.Get(recorder.Body.String(), "choices.0.message.content").String())
 	require.NotNil(t, repo.updates[55][grokQuotaSnapshotExtraKey])
+}
+
+func TestGrokMessagesRecoveryNeedsExplicitRejectionAndUnusedBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name, failure   string
+		attempts, input int
+	}{
+		{"opaque", `{"error":{"message":"upstream error: 400"}}`, 1, 0},
+		{"explicit", `{"code":"invalid-argument","error":"Could not decrypt encrypted_content."}`, 2, 0},
+		{"billed", `{"code":"invalid-argument","error":"Could not decrypt encrypted_content.","usage":{"input_tokens":7}}`, 1, 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			body := []byte(`{"model":"grok","max_tokens":32,"messages":[{"role":"user","content":"first"},{"role":"assistant","content":[{"type":"thinking","thinking":"keep my summary","signature":"opaque-cipher"},{"type":"text","text":"ok"}]},{"role":"user","content":"continue"}]}`)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+			account := &Account{ID: 719, Platform: PlatformGrok, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test", "base_url": "https://api.x.ai/v1"}}
+			upstream := &httpUpstreamRecorder{responses: []*http.Response{newOpenAIRejectedFieldTestResponse(http.StatusBadRequest, tc.failure), newOpenAIRejectedFieldTestResponse(http.StatusBadRequest, tc.failure)}}
+			svc := &OpenAIGatewayService{httpUpstream: upstream}
+			result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "grok")
+			require.Error(t, err)
+			require.Len(t, upstream.requests, tc.attempts)
+			if tc.input > 0 {
+				require.ErrorIs(t, err, ErrOpenAIInvalidEncryptedContent)
+				require.NotNil(t, result)
+				require.Equal(t, tc.input, result.Usage.InputTokens)
+			}
+		})
+	}
 }
 
 func TestForwardAsAnthropicForGrokUsesXAIResponses(t *testing.T) {

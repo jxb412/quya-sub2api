@@ -167,7 +167,7 @@ func TestAdaptiveProtocolRoutesMessagesToNativeAnthropic(t *testing.T) {
 
 func TestAdaptiveProtocolRoutesKimiResponsesToNativeResponses(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	body := []byte(`{"model":"k3-256k","input":"hello","store":true,"previous_response_id":"resp_old","stream":false}`)
+	body := []byte(`{"model":"k3-256k","input":"hello","store":true,"previous_response_id":null,"stream":false}`)
 	upstream := &httpUpstreamRecorder{err: errors.New("stop after capture")}
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
 	account := adaptiveProtocolTestAccount(PlatformKimi, map[string]any{
@@ -178,11 +178,18 @@ func TestAdaptiveProtocolRoutesKimiResponsesToNativeResponses(t *testing.T) {
 
 	_, err := svc.Forward(context.Background(), adaptiveProtocolTestContext("/v1/responses", body), account, body)
 	require.Error(t, err)
+	require.NotNil(t, upstream.lastReq)
 	require.Equal(t, "http://responses.example/v1/responses", upstream.lastReq.URL.String())
 	require.True(t, gjson.GetBytes(upstream.lastBody, "input").Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "messages").Exists())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "store").Bool())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
+	continued := []byte(`{"model":"test","previous_response_id":"resp_old","input":"continue"}`)
+	attempts := len(upstream.requests)
+	_, err = svc.Forward(context.Background(), adaptiveProtocolTestContext("/v1/responses", continued), account, continued)
+	require.ErrorContains(t, err, "previous_response_id")
+	require.Len(t, upstream.requests, attempts)
+
 }
 
 func TestAdaptiveProtocolRoutesKimiCodingResponsesToNativeResponses(t *testing.T) {
@@ -205,7 +212,7 @@ func TestAdaptiveProtocolRoutesKimiCodingResponsesToNativeResponses(t *testing.T
 
 func TestAdaptiveProtocolRoutesDeepSeekResponsesToNativeResponses(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	body := []byte(`{"model":"deepseek-v4","input":"hello","max_output_tokens":32,"store":true,"previous_response_id":"resp_old","stream":false}`)
+	body := []byte(`{"model":"deepseek-v4","input":"hello","max_output_tokens":32,"store":true,"previous_response_id":null,"stream":false}`)
 	upstream := &httpUpstreamRecorder{err: errors.New("stop after capture")}
 	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
 	account := adaptiveProtocolTestAccount(PlatformDeepseek, map[string]any{
@@ -216,11 +223,18 @@ func TestAdaptiveProtocolRoutesDeepSeekResponsesToNativeResponses(t *testing.T) 
 
 	_, err := svc.Forward(context.Background(), adaptiveProtocolTestContext("/v1/responses", body), account, body)
 	require.Error(t, err)
+	require.NotNil(t, upstream.lastReq)
 	require.Equal(t, "http://responses.example/responses", upstream.lastReq.URL.String())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "store").Bool())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
 	require.Equal(t, int64(32), gjson.GetBytes(upstream.lastBody, "max_output_tokens").Int())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "instructions").Exists())
+	continued := []byte(`{"model":"test","previous_response_id":"resp_old","input":"continue"}`)
+	attempts := len(upstream.requests)
+	_, err = svc.Forward(context.Background(), adaptiveProtocolTestContext("/v1/responses", continued), account, continued)
+	require.ErrorContains(t, err, "previous_response_id")
+	require.Len(t, upstream.requests, attempts)
+
 }
 
 func TestFixedCNChatProtocolOverridesStaleResponsesMode(t *testing.T) {
@@ -263,4 +277,32 @@ func TestFixedCNResponsesProtocolOverridesStaleChatMode(t *testing.T) {
 			require.Equal(t, "http://responses.example/responses", upstream.lastReq.URL.String())
 		})
 	}
+}
+
+// TestAdaptiveProtocolRoutesOllamaCloudResponsesToNativeResponses 验证 C31 的连锁
+// 语义：SupportsNativeCNResponses 纳入 ollama_cloud 后，/v1/responses 入站不再被
+// C32 判定降级为 raw CC（https://ollama.com/v1/chat/completions），而是走平台原生
+// /v1/responses 端点；且 normalizeDeepSeekResponsesRequestBody 对 ollama 生效——
+// store 强制 false、有 previous_response_id 时拒绝出站（Ollama /v1/responses 为
+// non-stateful，透传状态字段会被上游 400）。
+func TestAdaptiveProtocolRoutesOllamaCloudResponsesToNativeResponses(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"model":"gpt-oss:120b-cloud","input":"hello","store":true,"stream":false}`)
+	upstream := &httpUpstreamRecorder{err: errors.New("stop after capture")}
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	// api_base_urls 为空 → adaptive 解析到平台默认端点 https://ollama.com/v1。
+	account := adaptiveProtocolTestAccount(PlatformOllamaCloud, nil)
+
+	_, err := svc.Forward(context.Background(), adaptiveProtocolTestContext("/v1/responses", body), account, body)
+	require.Error(t, err)
+	require.Equal(t, "https://ollama.com/v1/responses", upstream.lastReq.URL.String())
+	require.False(t, gjson.GetBytes(upstream.lastBody, "store").Bool())
+	require.False(t, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
+	require.True(t, gjson.GetBytes(upstream.lastBody, "input").Exists())
+	continued := []byte(`{"model":"gpt-oss:120b-cloud","previous_response_id":"resp_old","input":"continue"}`)
+	before := len(upstream.requests)
+	_, err = svc.Forward(context.Background(), adaptiveProtocolTestContext("/v1/responses", continued), account, continued)
+	require.ErrorContains(t, err, "previous_response_id")
+	require.Len(t, upstream.requests, before)
+
 }

@@ -115,6 +115,7 @@ func preserveOpenAIOAuth429PolicyExtra(current, incoming map[string]any) {
 }
 
 type openAIOAuth429APIKeyFallbackContextKey struct{}
+type openAIOAuth429FallbackGroupKey struct{}
 
 // WithOpenAIOAuth429APIKeyFallback restricts subsequent selection to OpenAI API
 // Key accounts, after the handler exhausts the originating OAuth retry budget.
@@ -123,11 +124,46 @@ func WithOpenAIOAuth429APIKeyFallback(ctx context.Context, enabled bool) context
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if openAIOAuth429APIKeyFallbackFromContext(ctx) == enabled {
+		return ctx
+	}
 	return context.WithValue(ctx, openAIOAuth429APIKeyFallbackContextKey{}, enabled)
 }
 
+// WithOpenAIOAuth429FallbackGroup pins a key fallback to its request group,
+// even if an installation normally shares the whole pool in simple mode.
+func WithOpenAIOAuth429FallbackGroup(ctx context.Context, groupID *int64) context.Context {
+	ctx = WithOpenAIOAuth429APIKeyFallback(ctx, true)
+	var group int64
+	if groupID != nil {
+		group = *groupID
+	}
+	if existing, ok := ctx.Value(openAIOAuth429FallbackGroupKey{}).(int64); ok && existing == group {
+		return ctx
+	}
+	return context.WithValue(ctx, openAIOAuth429FallbackGroupKey{}, group)
+}
+
+// OpenAIOAuth429FallbackMatchesGroup is also checked on the final refreshed
+// account, after any scheduler snapshot or profit-control refresh.
+func (a *Account) OpenAIOAuth429FallbackMatchesGroup(groupID *int64) bool {
+	return a != nil && a.IsOpenAIApiKey() && a.matchesSchedulingGroup(groupID)
+}
+
 func openAIOAuth429APIKeyFallbackAllowsAccount(ctx context.Context, account *Account) bool {
-	return !openAIOAuth429APIKeyFallbackFromContext(ctx) || (account != nil && account.Platform == PlatformOpenAI && account.Type == AccountTypeAPIKey)
+	if !openAIOAuth429APIKeyFallbackFromContext(ctx) {
+		return true
+	}
+	if account == nil || !account.IsOpenAIApiKey() {
+		return false
+	}
+	if group, ok := ctx.Value(openAIOAuth429FallbackGroupKey{}).(int64); ok {
+		if group == 0 {
+			return account.OpenAIOAuth429FallbackMatchesGroup(nil)
+		}
+		return account.OpenAIOAuth429FallbackMatchesGroup(&group)
+	}
+	return true
 }
 
 func openAIOAuth429APIKeyFallbackFromContext(ctx context.Context) bool {

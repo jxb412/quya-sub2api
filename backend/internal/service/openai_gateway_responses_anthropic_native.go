@@ -134,6 +134,9 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 
 	if resp.StatusCode >= 400 {
 		respBody, upstreamMsg := s.readOpenAIUpstreamError(resp)
+		if result, stop := openAIMeteredRateLimitResult(ctx, c, resp, account, respBody, originalModel, upstreamModel, clientStream, startTime); stop {
+			return finishOpenAIMeteredRateLimit(c, result, billingModel, writeResponsesError)
+		}
 		if foErr := s.failoverOpenAIUpstreamHTTPError(ctx, c, account, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
 			return nil, foErr
 		}

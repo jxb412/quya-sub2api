@@ -2,6 +2,7 @@ package service
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -96,13 +97,6 @@ func (s *OpenAIGatewayService) openAIWSHTTPBridgeEnabled() bool {
 	return s != nil && s.cfg != nil && s.cfg.Gateway.OpenAIWS.HTTPBridgeEnabled
 }
 
-func (s *OpenAIGatewayService) openAIWSHTTPBridgeThresholdBytes() int64 {
-	if s == nil || s.cfg == nil || s.cfg.Gateway.OpenAIWS.HTTPBridgeThresholdBytes <= 0 {
-		return openAIWSHTTPBridgeThresholdBytesDefault
-	}
-	return s.cfg.Gateway.OpenAIWS.HTTPBridgeThresholdBytes
-}
-
 func (s *OpenAIGatewayService) shouldBridgeOpenAIWSHTTP(account *Account, payloadBytes int, previousResponseID string) bool {
 	if account != nil && account.Platform == PlatformGrok {
 		return true
@@ -113,7 +107,7 @@ func (s *OpenAIGatewayService) shouldBridgeOpenAIWSHTTP(account *Account, payloa
 	if strings.TrimSpace(previousResponseID) != "" {
 		return false
 	}
-	threshold := s.openAIWSHTTPBridgeThresholdBytes()
+	threshold, _ := s.openAIWSHTTPBridgeThreshold(account)
 	return threshold > 0 && int64(payloadBytes) >= threshold
 }
 
@@ -121,7 +115,10 @@ func (s *OpenAIGatewayService) shouldBridgeOpenAIWSPassthroughFirstMessage(accou
 	if account != nil && account.Platform == PlatformGrok {
 		return true
 	}
-	if !s.openAIWSHTTPBridgeEnabled() || int64(len(payload)) < s.openAIWSHTTPBridgeThresholdBytes() {
+	if !s.openAIWSHTTPBridgeEnabled() {
+		return false
+	}
+	if threshold, _ := s.openAIWSHTTPBridgeThreshold(account); int64(len(payload)) < threshold {
 		return false
 	}
 	if !json.Valid(payload) {
@@ -252,24 +249,70 @@ func prepareOpenAIWSHTTPBridgeBody(account *Account, payload []byte) ([]byte, er
 	}
 	delete(body, "type")
 	delete(body, "generate")
-	delete(body, "previous_response_id")
+	// The caller removes a parent only after reconstructing the complete input.
 	deleteOpenAIResponsesNoneReasoningEffortFromObject(account, body)
 	body["stream"] = true
 	return json.Marshal(body)
 }
 
+// A single upstream frame may both reject a request and report generation.
+// Inspect that frame before deciding whether to retry, even if it is still staged.
+func openAIWSObservedGeneration(eventType string, message []byte) bool {
+	if bytes.Contains(message, []byte(`"usage"`)) && openAIEncryptedErrorHasReportedUsage(message) {
+		return true
+	}
+	if eventType == "error" || eventType == "response.failed" {
+		return openAIEncryptedErrorHasOutput(message)
+	}
+	return openAIStreamDataStartsClientOutput(openAIWSPayloadStringView(message), eventType)
+}
+
 type openAIWSToolCallReplayCollector struct {
-	items    []json.RawMessage
-	seen     map[string]struct{}
-	all      openAIWSReplayOutput
-	reserve  func(int) bool
-	disabled bool
-	overflow bool
+	// A different completed item must not stand in for an unfinished delta.
+	pendingOutputIndices map[int64]struct{}
+	items                []json.RawMessage
+	seen                 map[string]struct{}
+	all                  openAIWSReplayOutput
+	reserve              func(int) bool
+	disabled             bool
+	overflow             bool
 }
 
 func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []byte) {
 	if c.disabled || c.overflow {
 		return
+	}
+	if isOpenAIWSTokenEvent(eventType) || eventType == "response.output_item.added" {
+		index := gjson.GetBytes(message, "output_index").Int()
+		if _, exists := c.pendingOutputIndices[index]; !exists {
+			// Keep adversarial streams from growing the transient index without bound.
+			if len(c.pendingOutputIndices) >= 4096 || (c.reserve != nil && !c.reserve(responsesWSBridgeHistoryItemOverhead)) {
+				c.overflow = true
+				return
+			}
+			if c.pendingOutputIndices == nil {
+				c.pendingOutputIndices = make(map[int64]struct{})
+			}
+			c.pendingOutputIndices[index] = struct{}{}
+		}
+	}
+	if len(c.pendingOutputIndices) > 0 {
+		switch eventType {
+		case "response.output_item.done":
+			if gjson.GetBytes(message, "item.type").String() != "" {
+				delete(c.pendingOutputIndices, gjson.GetBytes(message, "output_index").Int())
+			}
+		case "response.completed", "response.done":
+			output := gjson.GetBytes(message, "response.output")
+			if output.IsArray() {
+				output.ForEach(func(index, item gjson.Result) bool {
+					if item.Get("type").String() != "" {
+						delete(c.pendingOutputIndices, index.Int())
+					}
+					return len(c.pendingOutputIndices) > 0
+				})
+			}
+		}
 	}
 	forEachOpenAIWSReplayOutputItem(eventType, message, func(item gjson.Result) bool {
 		c.all.addItem(item)
@@ -283,6 +326,10 @@ func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []b
 		}
 		return !c.overflow
 	})
+}
+
+func (c *openAIWSToolCallReplayCollector) hasCompleteOutput() bool {
+	return !c.overflow && len(c.pendingOutputIndices) == 0
 }
 
 func forEachOpenAIWSReplayOutputItem(eventType string, message []byte, add func(gjson.Result) bool) {
@@ -670,11 +717,13 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
 			)
 		}
+		measuredResult, measuredRateLimit := openAIMeteredRateLimitResult(ctx, c, resp, account, respBody, originalModel, actualModel, openAIWSPayloadBoolFromRaw(body, "stream", true), turnStart)
+		measuredFailure := measuredRateLimit || openAIEncryptedErrorHasReportedUsage(respBody) || openAIEncryptedErrorHasOutput(respBody)
 		retryBody, retryReason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, respBody)
 		if retryErr != nil {
 			return nil, fmt.Errorf("normalize websocket http bridge rejected field retry: %w", retryErr)
 		}
-		if changed && !invalidEncryptedFailure && rejectedFieldRetryState.Allow(retryBody) {
+		if changed && !invalidEncryptedFailure && !measuredFailure && rejectedFieldRetryState.Allow(retryBody) {
 			logOpenAIWSModeInfo(
 				"ingress_ws_http_bridge_rejected_field_retry account_id=%d turn=%d reason=%s",
 				account.ID,
@@ -694,24 +743,27 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if account.Platform == PlatformGrok {
 			shouldFailover = s.shouldFailoverGrokUpstreamError(resp.StatusCode, respBody)
 			s.handleGrokAccountUpstreamError(withGrokTeamRateLimitModel(ctx, resolveGrokWSUpstreamModel(account, body, originalModel)), account, resp.StatusCode, resp.Header, respBody)
-			if shouldFailover && (turn == 1 || resp.StatusCode == http.StatusTooManyRequests) {
+			if !measuredFailure && shouldFailover && (turn == 1 || resp.StatusCode == http.StatusTooManyRequests) {
 				return nil, newOpenAIUpstreamFailoverError(resp.StatusCode, resp.Header, respBody, upstreamMsg, false)
 			}
-		} else if shouldFailover && (turn == 1 || openAIConcurrencyPolicyStatus(openAIRejectionPolicyAccount(ctx, account), resp.StatusCode, respBody) == http.StatusTooManyRequests) {
+		} else if !measuredFailure && shouldFailover && (turn == 1 || openAIConcurrencyPolicyStatus(openAIRejectionPolicyAccount(ctx, account), resp.StatusCode, respBody) == http.StatusTooManyRequests) {
 			return nil, s.handleFailoverErrorResponsePassthrough(ctx, resp, c, account, body, respBody)
 		}
-		if account.Platform != PlatformGrok && !invalidEncryptedFailure && (shouldFailover || shouldCooldownOpenAITransientUpstreamError(resp.StatusCode, respBody)) {
+		if account.Platform != PlatformGrok && !invalidEncryptedFailure && !measuredRateLimit && (shouldFailover || shouldCooldownOpenAITransientUpstreamError(resp.StatusCode, respBody)) {
 			s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, actualModel)
 		}
 		clientError := buildOpenAIWSHTTPBridgeErrorEvent(resp.StatusCode, upstreamMsg)
 		if writeErr := writeClientMessage(clientError); writeErr == nil {
 			markOpenAIWSClientVisibleFailure(c, "error", clientError)
 		}
-		if invalidEncryptedFailure {
-			result := openAIEncryptedHTTPFailureResult(c, resp, respBody, originalModel, actualModel, openAIWSPayloadBoolFromRaw(body, "stream", true), turnStart)
+		if invalidEncryptedFailure || measuredFailure {
+			result := measuredResult
+			if !measuredRateLimit {
+				result = openAIEncryptedHTTPFailureResult(c, resp, respBody, originalModel, actualModel, openAIWSPayloadBoolFromRaw(body, "stream", true), turnStart)
+			}
 			failureImages := newOpenAIImageOutputCounter()
 			failureImages.AddJSONResponse(respBody)
-			if result == nil && failureImages.Count() > 0 {
+			if result == nil && (measuredFailure || failureImages.Count() > 0) {
 				result = &OpenAIForwardResult{RequestID: resp.Header.Get("x-request-id"), Model: originalModel, UpstreamModel: actualModel, Stream: openAIWSPayloadBoolFromRaw(body, "stream", true), Duration: time.Since(turnStart)}
 			}
 			if result != nil {
@@ -751,6 +803,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	upstreamTerminalEvent := ""
 	sawDone := false
 	wroteDownstream := false
+	replayUnsafe := false
 	pendingClientMessages := make([][]byte, 0, 4)
 	pendingClientMessageBytes := int64(0)
 	capacityFailoverSuppressedLogged := false
@@ -896,6 +949,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				firstTokenMs = &ms
 			}
 		}
+		replayUnsafe = replayUnsafe || openAIWSObservedGeneration(eventType, upstreamMessage)
 		if openAIWSMessageShouldParseUsage(eventType, upstreamMessage) {
 			parseOpenAIWSResponseUsageFromCompletedEvent(upstreamMessage, &usage)
 		}
@@ -971,7 +1025,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			}
 			// A disconnected client needs this attempt drained for usage, not replayed,
 			// even when only non-semantic heartbeats were delivered.
-			if !clientDisconnected && !wroteDownstream && shouldFailover && (turn == 1 || statusCode == http.StatusTooManyRequests) {
+			if !clientDisconnected && !wroteDownstream && !replayUnsafe && !invalidEncryptedFailure && shouldFailover && (turn == 1 || statusCode == http.StatusTooManyRequests) {
 				if account.Platform == PlatformGrok {
 					return nil, newOpenAIUpstreamFailoverError(statusCode, resp.Header, upstreamMessage, errMessage, false)
 				}
@@ -1019,6 +1073,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				isOpenAIWSTerminalEvent(eventType)
 			if stageBeforeSemanticOutput && !commitStagedMessages && !isKeepalive {
 				if pendingClientMessageBytes+int64(len(clientMessage)) > openAIFirstOutputStageMaxBytes {
+					if replayUnsafe {
+						return resultWithUsage(), errors.New("WebSocket HTTP bridge first-output staging limit exceeded after upstream generation")
+					}
 					return nil, s.newOpenAIStreamFailoverError(
 						c,
 						account,
@@ -1055,7 +1112,11 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 							)
 							break
 						}
-						return nil, wrapOpenAIWSIngressTurnError(
+						var partial *OpenAIForwardResult
+						if replayUnsafe || wroteDownstream {
+							partial = resultWithUsage()
+						}
+						return partial, wrapOpenAIWSIngressTurnError(
 							"write_client",
 							fmt.Errorf("write client websocket event: %w", err),
 							wroteDownstream,
@@ -1117,7 +1178,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	}
 	if err := scanner.Err(); err != nil {
 		streamErr := fmt.Errorf("read upstream http bridge stream: %w", err)
-		if turn == 1 && !clientDisconnected && !wroteDownstream {
+		if turn == 1 && !clientDisconnected && !wroteDownstream && !replayUnsafe {
 			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, streamErr, true)
 		}
 		return resultWithUsage(), streamErr
@@ -1126,7 +1187,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if sawDone {
 		terminalErr = errors.New("upstream http bridge stream sent [DONE] before terminal event")
 	}
-	if turn == 1 && !clientDisconnected && !wroteDownstream {
+	if turn == 1 && !clientDisconnected && !wroteDownstream && !replayUnsafe {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, terminalErr, true)
 	}
 	return resultWithUsage(), terminalErr

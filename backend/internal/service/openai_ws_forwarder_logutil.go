@@ -172,7 +172,10 @@ func openAIWSEventShouldParseUsage(eventType string) bool {
 }
 
 func openAIWSMessageShouldParseUsage(eventType string, message []byte) bool {
-	return openAIWSEventShouldParseUsage(eventType) && bytes.Contains(message, []byte(`"usage"`))
+	if !bytes.Contains(message, []byte(`"usage"`)) {
+		return false
+	}
+	return openAIWSEventShouldParseUsage(eventType) || openAIEncryptedErrorHasReportedUsage(message)
 }
 
 func parseOpenAIWSEventEnvelope(message []byte) (eventType string, responseID string, response gjson.Result) {

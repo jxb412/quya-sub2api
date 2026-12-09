@@ -189,26 +189,31 @@ func TestProxyResponsesWebSocketFromClient_MarksCyberPolicyBeforeEarlyReturn(t *
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
-		name          string
-		upstreamEvent []byte
-		wantFailover  bool
-		wantClientMsg bool
-		wantInput     int
-		wantOutput    int
+		name            string
+		upstreamEvent   []byte
+		wantFailover    bool
+		wantClientEvent string
+		wantInput       int
+		wantOutput      int
 	}{
 		{
-			name:          "error_before_rate_limit_failover",
-			upstreamEvent: []byte(`{"type":"error","error":{"type":"rate_limit_error","code":"cyber_policy","message":"rate limit exceeded by cyber policy"},"usage":{"input_tokens":5,"output_tokens":1}}`),
+			name:          "unmetered_error_before_rate_limit_failover",
+			upstreamEvent: []byte(`{"type":"error","error":{"type":"rate_limit_error","code":"cyber_policy","message":"rate limit exceeded by cyber policy"}}`),
 			wantFailover:  true,
-			wantInput:     5,
-			wantOutput:    1,
 		},
 		{
-			name:          "response_failed_terminal",
-			upstreamEvent: []byte(`{"type":"response.failed","response":{"id":"resp_cyber","status":"failed","error":{"code":"cyber_policy","message":"blocked by cyber policy"},"usage":{"input_tokens":9,"output_tokens":2}}}`),
-			wantClientMsg: true,
-			wantInput:     9,
-			wantOutput:    2,
+			name:            "metered_error_preserves_mark_and_usage_without_failover",
+			upstreamEvent:   []byte(`{"type":"error","error":{"type":"rate_limit_error","code":"cyber_policy","message":"rate limit exceeded by cyber policy"},"usage":{"input_tokens":5,"output_tokens":1}}`),
+			wantClientEvent: "error",
+			wantInput:       5,
+			wantOutput:      1,
+		},
+		{
+			name:            "response_failed_terminal",
+			upstreamEvent:   []byte(`{"type":"response.failed","response":{"id":"resp_cyber","status":"failed","error":{"code":"cyber_policy","message":"blocked by cyber policy"},"usage":{"input_tokens":9,"output_tokens":2}}}`),
+			wantClientEvent: "response.failed",
+			wantInput:       9,
+			wantOutput:      2,
 		},
 	}
 
@@ -241,7 +246,8 @@ func TestProxyResponsesWebSocketFromClient_MarksCyberPolicyBeforeEarlyReturn(t *
 				},
 			}
 
-			markCh := make(chan *CyberPolicyMark, 1)
+			markCh := make(chan *CyberPolicyMark, 2)
+			resultCh := make(chan *OpenAIForwardResult, 2)
 			serverErrCh := make(chan error, 1)
 			wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := coderws.Accept(w, r, &coderws.AcceptOptions{CompressionMode: coderws.CompressionContextTakeover})
@@ -262,7 +268,8 @@ func TestProxyResponsesWebSocketFromClient_MarksCyberPolicyBeforeEarlyReturn(t *
 				recorder := httptest.NewRecorder()
 				ginCtx, _ := gin.CreateTestContext(recorder)
 				ginCtx.Request = r.Clone(r.Context())
-				hooks := &OpenAIWSIngressHooks{AfterTurn: func(_ int, _ *OpenAIForwardResult, _ error) {
+				hooks := &OpenAIWSIngressHooks{AfterTurn: func(_ int, result *OpenAIForwardResult, _ error) {
+					resultCh <- result
 					markCh <- GetOpsCyberPolicy(ginCtx)
 				}}
 				serverErrCh <- svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, account, "sk-test", firstMessage, hooks)
@@ -280,12 +287,12 @@ func TestProxyResponsesWebSocketFromClient_MarksCyberPolicyBeforeEarlyReturn(t *
 			cancelWrite()
 			require.NoError(t, err)
 
-			if tt.wantClientMsg {
+			if tt.wantClientEvent != "" {
 				readCtx, cancelRead := context.WithTimeout(context.Background(), 3*time.Second)
 				_, message, readErr := clientConn.Read(readCtx)
 				cancelRead()
 				require.NoError(t, readErr)
-				require.Equal(t, "response.failed", gjson.GetBytes(message, "type").String())
+				require.Equal(t, tt.wantClientEvent, gjson.GetBytes(message, "type").String())
 			}
 
 			select {
@@ -303,6 +310,13 @@ func TestProxyResponsesWebSocketFromClient_MarksCyberPolicyBeforeEarlyReturn(t *
 			case serverErr := <-serverErrCh:
 				var failoverErr *UpstreamFailoverError
 				require.Equal(t, tt.wantFailover, errors.As(serverErr, &failoverErr))
+				require.Len(t, captureConn.writes, 1)
+				require.Len(t, resultCh, 1)
+				if result := <-resultCh; tt.wantInput != 0 {
+					require.NotNil(t, result)
+					require.Equal(t, tt.wantInput, result.Usage.InputTokens)
+					require.Equal(t, tt.wantOutput, result.Usage.OutputTokens)
+				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("waiting for ingress websocket shutdown timed out")
 			}

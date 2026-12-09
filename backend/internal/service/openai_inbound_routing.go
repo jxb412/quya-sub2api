@@ -31,22 +31,34 @@ type OpenAIInboundRequestFilter func(*Account) bool
 type openAIInboundRequestContextKey struct{}
 
 type openAIInboundRequestPolicy struct {
-	Protocol          OpenAIInboundProtocol
-	Filter            OpenAIInboundRequestFilter
-	ClientRequestType RequestType
+	OpenAIAccountsOnly bool
+	Protocol           OpenAIInboundProtocol
+	Filter             OpenAIInboundRequestFilter
+	ClientRequestType  RequestType
 }
 
 // WithOpenAIInboundRequestPolicy carries the public protocol and any
 // account-level client policy into all scheduler paths, including sticky,
 // legacy, and advanced load-aware selection.
 func WithOpenAIInboundRequestPolicy(ctx context.Context, protocol OpenAIInboundProtocol, filter OpenAIInboundRequestFilter, clientRequestType RequestType) context.Context {
+	return withOpenAIInboundRequestPolicy(ctx, protocol, filter, clientRequestType, false)
+}
+
+// WithDelegatedOpenAIInboundRequestPolicy preserves the public client policy
+// in mixed-provider routing; only actual OpenAI accounts are subject to it.
+func WithDelegatedOpenAIInboundRequestPolicy(ctx context.Context, protocol OpenAIInboundProtocol, filter OpenAIInboundRequestFilter, clientRequestType RequestType) context.Context {
+	return withOpenAIInboundRequestPolicy(ctx, protocol, filter, clientRequestType, true)
+}
+
+func withOpenAIInboundRequestPolicy(ctx context.Context, protocol OpenAIInboundProtocol, filter OpenAIInboundRequestFilter, clientRequestType RequestType, onlyOpenAI bool) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, openAIInboundRequestContextKey{}, openAIInboundRequestPolicy{
-		Protocol:          protocol,
-		Filter:            filter,
-		ClientRequestType: clientRequestType,
+		OpenAIAccountsOnly: onlyOpenAI,
+		Protocol:           protocol,
+		Filter:             filter,
+		ClientRequestType:  clientRequestType,
 	})
 }
 
@@ -64,7 +76,7 @@ func openAIInboundAccountAllowed(ctx context.Context, account *Account) bool {
 
 func openAIInboundAccountRestrictionReason(ctx context.Context, account *Account) GatewayFailureReason {
 	policy, ok := openAIInboundRequestPolicyFromContext(ctx)
-	if !ok || account == nil {
+	if !ok || account == nil || (policy.OpenAIAccountsOnly && !account.IsOpenAI()) {
 		return ""
 	}
 	if !account.SupportsOpenAIInboundProtocol(policy.Protocol) {

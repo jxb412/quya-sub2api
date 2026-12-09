@@ -310,9 +310,9 @@ func TestOpenAIOAuth429APIKeyFallbackNativeWSCompatibilityRecovery(t *testing.T)
 		wantAttempts int32
 		wantSuccess  bool
 	}{
-		{name: "previous_response recovers", code: "previous_response_not_found", wantAttempts: 2, wantSuccess: true},
+		{name: "missing previous response fails explicitly", code: "previous_response_not_found", wantAttempts: 1},
 		{name: "encrypted content recovers", code: "invalid_encrypted_content", wantAttempts: 2, wantSuccess: true},
-		{name: "previous_response recovery stays bounded", code: "previous_response_not_found", repeated: true, wantAttempts: 2},
+		{name: "missing previous response is never replayed without history", code: "previous_response_not_found", repeated: true, wantAttempts: 1},
 		{name: "encrypted recovery stays bounded", code: "invalid_encrypted_content", repeated: true, wantAttempts: 2},
 		{name: "ordinary WS overload never reconnects", code: "websocket_connection_limit_reached", repeated: true, wantAttempts: 1},
 	} {
@@ -361,7 +361,7 @@ func TestOpenAIOAuth429APIKeyFallbackNativeWSCompatibilityRecovery(t *testing.T)
 			require.True(t, gjson.GetBytes(first, "previous_response_id").Exists())
 			if tc.wantAttempts == 2 {
 				second := <-requests
-				require.False(t, gjson.GetBytes(second, "previous_response_id").Exists())
+				require.Equal(t, gjson.GetBytes(first, "previous_response_id").String(), gjson.GetBytes(second, "previous_response_id").String())
 				if tc.code == "invalid_encrypted_content" {
 					require.NotContains(t, string(second), "fixture-ciphertext")
 				}

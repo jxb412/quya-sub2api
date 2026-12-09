@@ -36,7 +36,7 @@ func TestPrepareOpenAIWSHTTPBridgeBodyStripsWSFields(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(body, "type").Exists())
 	require.False(t, gjson.GetBytes(body, "generate").Exists())
-	require.False(t, gjson.GetBytes(body, "previous_response_id").Exists())
+	require.Equal(t, "resp_prev", gjson.GetBytes(body, "previous_response_id").String())
 	require.Equal(t, "gpt-5", gjson.GetBytes(body, "model").String())
 	require.True(t, gjson.GetBytes(body, "stream").Bool())
 	require.Equal(t, "hi", gjson.GetBytes(body, "input").String())
@@ -1921,6 +1921,13 @@ func TestProxyResponsesWebSocketFromClientForGrokUsesXAIHTTPBridgeAndPreservesMa
 	require.Equal(t, "Bearer access-token", upstream.lastReq.Header.Get("Authorization"))
 	require.Equal(t, xai.CLIUserAgent(xai.CLIClientVersion), upstream.lastReq.Header.Get("User-Agent"))
 	require.Equal(t, grokCLIVersion, upstream.lastReq.Header.Get("X-Grok-Client-Version"))
+	// The fixture streamed text but did not return a completed output item.
+	// Keep the provider's parent for both later turns; replaying only their
+	// current inputs would silently lose the earlier answer.
+	require.Equal(t, "resp_grok_ws_1", gjson.GetBytes(upstream.bodies[1], "previous_response_id").String())
+	require.Equal(t, "resp_grok_ws_2", gjson.GetBytes(upstream.bodies[2], "previous_response_id").String())
+	require.Equal(t, "second turn", gjson.GetBytes(upstream.bodies[1], "input").String())
+	require.Equal(t, "third turn with a different model", gjson.GetBytes(upstream.bodies[2], "input").String())
 	require.Equal(t, "grok-4.6", gjson.GetBytes(upstream.bodies[0], "model").String())
 	require.Equal(t, "grok-4.3", gjson.GetBytes(upstream.bodies[1], "model").String())
 	require.Equal(t, "grok-4.3", gjson.GetBytes(upstream.bodies[2], "model").String())
@@ -2424,4 +2431,23 @@ func TestProxyOpenAIWSHTTPBridgeTurn_StagesCodexFingerprint(t *testing.T) {
 
 	off := newTestOAuthAccount(7102, map[string]any{"codex_fingerprint_mode": "off"})
 	require.Empty(t, run(off).Header.Get("session_id"), "accounts without convergence get no session_id")
+}
+
+func TestOpenAIWSHTTPBridgeHistoryRequiresEveryObservedOutputIndex(t *testing.T) {
+	var collector openAIWSToolCallReplayCollector
+	collector.AddEvent("response.output_text.delta", []byte(`{"output_index":0,"delta":"remember this"}`))
+	collector.AddEvent("response.output_item.done", []byte(`{"output_index":1,"item":{"type":"function_call","id":"another","call_id":"call_1"}}`))
+	require.False(t, collector.hasCompleteOutput(), "one unrelated finished item cannot close a missing assistant delta")
+	collector.AddEvent("response.completed", []byte(`{"response":{"output":[{"type":"message","id":"assistant","role":"assistant","content":[{"type":"output_text","text":"remember this"}]},{"type":"function_call","id":"another","call_id":"call_1"}]}}`))
+	require.True(t, collector.hasCompleteOutput())
+}
+
+func TestOpenAIWSHTTPBridgeGrokStorePolicy(t *testing.T) {
+	svc := &OpenAIGatewayService{cfg: &config.Config{}}
+	grok := &Account{Platform: PlatformGrok, Type: AccountTypeOAuth}
+	codex := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	require.False(t, svc.isOpenAIWSStoreDisabledInRequestRaw([]byte(`{}`), grok))
+	require.True(t, svc.isOpenAIWSStoreDisabledInRequestRaw([]byte(`{"store":false}`), grok))
+	require.True(t, svc.isOpenAIWSStoreDisabledInRequestRaw([]byte(`{}`), codex))
+	require.True(t, svc.isOpenAIWSStoreDisabledInRequestRaw([]byte(`{"store":true}`), codex))
 }

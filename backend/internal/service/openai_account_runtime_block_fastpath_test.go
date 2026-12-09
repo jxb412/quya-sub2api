@@ -856,11 +856,11 @@ func TestOpenAIOAuth429_BoundedRetriesPreserveOtherPolicies(t *testing.T) {
 	}{
 		{"oauth_rate_limit", AccountTypeOAuth, http.StatusTooManyRequests, false, true},
 		{"setup_token_rate_limit", AccountTypeSetupToken, http.StatusTooManyRequests, false, true},
-		{"oauth_capacity", AccountTypeOAuth, http.StatusTooManyRequests, true, true},
-		{"setup_token_capacity", AccountTypeSetupToken, http.StatusTooManyRequests, true, true},
+		{"oauth_capacity", AccountTypeOAuth, http.StatusTooManyRequests, true, false},
+		{"setup_token_capacity", AccountTypeSetupToken, http.StatusTooManyRequests, true, false},
 		{"api_key_pool_rate_limit", AccountTypeAPIKey, http.StatusTooManyRequests, false, true},
 		{"api_key_pool_capacity", AccountTypeAPIKey, http.StatusTooManyRequests, true, true},
-		{"oauth_other_capacity", AccountTypeOAuth, http.StatusServiceUnavailable, true, true},
+		{"oauth_other_capacity", AccountTypeOAuth, http.StatusServiceUnavailable, true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &oauth429RateLimitRepo{}
@@ -889,14 +889,16 @@ func TestOpenAIOAuth429_BoundedRetriesPreserveOtherPolicies(t *testing.T) {
 			require.Equal(t, tt.capacity, err.RequestScopedTransient)
 			require.Equal(t, "req_429_switch", err.ResponseHeaders.Get("X-Request-Id"))
 			require.True(t, err.SameAccountRetryDeadline.IsZero())
-			if isOpenAIOAuthAccount(account) && tt.status == http.StatusTooManyRequests {
+			if isOpenAIOAuthAccount(account) && tt.status == http.StatusTooManyRequests && !tt.capacity {
 				require.True(t, err.IsOpenAIOAuth429Retry())
 				require.Equal(t, 3, err.SameAccountRetryMax)
 				require.Equal(t, 500*time.Millisecond, err.SameAccountRetryDelay, "Retry-After must not stretch the bounded retry delay")
 			} else {
 				require.False(t, err.IsOpenAIOAuth429Retry())
 			}
-			if !tt.wantRetry {
+			if tt.capacity {
+				require.Equal(t, 30*time.Second, err.UpstreamRetryAfter)
+			} else if !tt.wantRetry {
 				require.Zero(t, err.SameAccountRetryDelay)
 			}
 			if account.IsPoolMode() {
@@ -989,7 +991,8 @@ func TestOpenAIOAuth429_ExhaustedRequestRespectsCapacityAndShadowIsolation(t *te
 	account := &Account{ID: 913, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 	body := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded"}}`)
 	err := svc.newOpenAIAccountFailoverError(account, http.StatusTooManyRequests, nil, body, "", false, false)
-	require.True(t, err.IsOpenAIOAuth429Retry())
+	require.False(t, err.IsOpenAIOAuth429Retry())
+	require.True(t, err.RetryableOnSameAccount)
 	require.True(t, err.RequestScopedTransient)
 	svc.RecordOpenAIOAuth429RetriesExhausted(account, err)
 	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))

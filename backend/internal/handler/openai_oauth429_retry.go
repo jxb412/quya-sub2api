@@ -26,11 +26,12 @@ type openAIOAuth429AccountPolicyState struct {
 	lastFailure    *service.UpstreamFailoverError
 }
 
-func (s *openAIOAuth429AccountPolicyState) selectionContext(ctx context.Context) context.Context {
+func (s *openAIOAuth429AccountPolicyState) selectionContext(ctx context.Context, groupID *int64) context.Context {
 	if s != nil && s.apiKeyOnly {
 		s.apiKeyPhase = true
+		return service.WithOpenAIOAuth429FallbackGroup(ctx, groupID)
 	}
-	return service.WithOpenAIOAuth429APIKeyFallback(ctx, s != nil && s.apiKeyOnly)
+	return service.WithOpenAIOAuth429APIKeyFallback(ctx, false)
 }
 
 func (s *openAIOAuth429AccountPolicyState) observe(account *service.Account, failure *service.UpstreamFailoverError) {
@@ -43,12 +44,12 @@ func (s *openAIOAuth429AccountPolicyState) observe(account *service.Account, fai
 	}
 }
 
-func (s *openAIOAuth429AccountPolicyState) beginAttempt(account *service.Account) *service.UpstreamFailoverError {
+func (s *openAIOAuth429AccountPolicyState) beginAttempt(account *service.Account, groupID *int64) *service.UpstreamFailoverError {
 	if s == nil || !s.apiKeyPhase {
 		return nil
 	}
 	_, repeated := s.attemptedIDs[account.ID]
-	if !account.IsOpenAIApiKey() || repeated || s.apiKeyAttempts >= 2 {
+	if !account.OpenAIOAuth429FallbackMatchesGroup(groupID) || repeated || s.apiKeyAttempts >= 2 {
 		failure := s.boundFailure(s.lastFailure)
 		failure.NextAccountAction = service.NextAccountStop
 		failure.Stage = service.GatewayFailureStageRequestCompatibility
@@ -105,7 +106,7 @@ func (h *OpenAIGatewayHandler) forwardWithOpenAIOAuth429Retries(
 	forward func(*service.Account) (*service.OpenAIForwardResult, error),
 ) (*service.OpenAIForwardResult, error) {
 	for retries := 0; ; {
-		if failure := opts.accountPolicy.beginAttempt(*account); failure != nil {
+		if failure := opts.accountPolicy.beginAttempt(*account, opts.groupID); failure != nil {
 			return nil, failure
 		}
 		result, err := forward(*account)
@@ -125,7 +126,7 @@ func (h *OpenAIGatewayHandler) forwardWithOpenAIOAuth429Retries(
 			bounded.RetryableOnSameAccount = false
 			return result, &bounded
 		}
-		if openAIForwardResultPreventsReplay(result) || !failoverErr.IsOpenAIOAuth429Retry() ||
+		if openAIAttemptPreventsReplay(c, result) || !failoverErr.IsOpenAIOAuth429Retry() ||
 			!failoverErr.ShouldRetryNextAccount() || !failoverErr.RetryableOnSameAccount ||
 			!openAIRequestAllowsFailoverReplay(c) || !opts.canReplay(failoverErr) {
 			return result, err
@@ -210,14 +211,98 @@ func (h *OpenAIGatewayHandler) openAIOAuthRetryAudit(c *gin.Context, log *zap.Lo
 // failure. That empty result must retain the existing keepalive-only failover
 // behavior; measured usage or media must never be discarded by replay.
 func openAIForwardResultPreventsReplay(result *service.OpenAIForwardResult) bool {
+	return (result != nil && result.ClientDisconnect) || openAIForwardResultHasUsage(result)
+}
+
+func openAIAttemptPreventsReplay(c *gin.Context, result *service.OpenAIForwardResult) bool {
+	if openAIForwardResultPreventsReplay(result) {
+		return true
+	}
+	// Some terminal policy errors expose measured tokens only in the policy mark.
+	mark := service.GetOpsCyberPolicy(c)
+	return mark != nil && (mark.UpstreamInTok > 0 || mark.UpstreamOutTok > 0)
+}
+
+// If the forwarder returned measured units, settle from the full result (including
+// cache/media). Otherwise the policy-mark recorder owns the error's usage row.
+func openAIUsePolicyErrorUsage(c *gin.Context, err error, result *service.OpenAIForwardResult) bool {
+	return err != nil && service.GetOpsCyberPolicy(c) != nil && !openAIForwardResultHasUsage(result)
+}
+
+func openAIForwardResultHasUsage(result *service.OpenAIForwardResult) bool {
 	if result == nil {
 		return false
 	}
 	u := result.Usage
-	return result.ClientDisconnect || result.ImageCount > 0 || result.VideoCount > 0 ||
+	return result.ImageCount > 0 || result.VideoCount > 0 ||
 		result.WebSearchCalls > 0 || result.SearchCount > 0 || result.AudioUsage != nil ||
 		u.InputTokens > 0 || u.OutputTokens > 0 || u.CacheReadInputTokens > 0 ||
 		u.CacheCreationInputTokens > 0 || u.CacheCreation5mTokens > 0 || u.CacheCreation1hTokens > 0 ||
 		u.CacheCreation30mInputTokens > 0 || u.CacheCreation12hInputTokens > 0 ||
 		u.ImageInputTokens > 0 || u.ImageOutputTokens > 0 || u.ImageCacheReadTokens > 0
+}
+
+// Official mixed-platform Composite requests use the generic selector but can
+// dispatch to OpenAI's forwarder. Apply the account policy only to those attempts.
+type compositeOpenAIRetryState struct {
+	policy  openAIOAuth429AccountPolicyState
+	budget  service.OpenAIOAuth429FailoverState
+	groupID int64
+}
+
+func (s *compositeOpenAIRetryState) permitsSelection(selection *service.AccountSelectionResult, groupID *int64) bool {
+	if !s.policy.apiKeyOnly {
+		return true
+	}
+	if selection == nil || selection.Account == nil || !selection.Account.IsOpenAIApiKey() {
+		return false
+	}
+	id := derefGroupID(groupID)
+	if group := selection.EffectiveGroup; group != nil {
+		id = group.ID
+	}
+	return id == s.groupID
+}
+
+func (s *compositeOpenAIRetryState) forward(h *GatewayHandler, c *gin.Context, account **service.Account, opts openAIOAuth429RetryOptions, forward func(context.Context, *service.Account) (*service.OpenAIForwardResult, error)) (*service.OpenAIForwardResult, error) {
+	if !(*account).IsOpenAIOAuthLike() && !s.policy.isAPIKeyAttempt(*account) {
+		return forward(opts.ctx, *account)
+	}
+	if h.openAIHandler == nil {
+		return nil, errors.New("OpenAI account retry handler is unavailable")
+	}
+	opts.accountPolicy, opts.failoverState = &s.policy, &s.budget
+	if s.policy.isAPIKeyAttempt(*account) {
+		// Some transports consult their explicit ctx; others consult Gin.
+		// Both must see that this key has one wire attempt only.
+		opts.ctx = service.WithOpenAIOAuth429FallbackGroup(opts.ctx, opts.groupID)
+		c.Request = c.Request.WithContext(service.WithOpenAIOAuth429FallbackGroup(c.Request.Context(), opts.groupID))
+	}
+	wasArmed := s.policy.apiKeyOnly
+	result, err := h.openAIHandler.forwardWithOpenAIOAuth429Retries(c, account, opts, func(current *service.Account) (*service.OpenAIForwardResult, error) {
+		return forward(opts.ctx, current)
+	})
+	if !wasArmed && s.policy.apiKeyOnly {
+		s.groupID = derefGroupID(opts.groupID)
+	}
+	var f *service.UpstreamFailoverError
+	if errors.As(err, &f) && f.IsOpenAIOAuth429Retry() {
+		// The account retries were consumed while holding its slot. Don't let
+		// generic pool retries reschedule it or persist a transient cooldown.
+		bounded := *f
+		bounded.RetryableOnSameAccount = false
+		err = &bounded
+	}
+	return result, err
+}
+
+// A mixed pool can end a previously armed OAuth retry chain on a different
+// provider. The cap belongs to the request, but never arms on another provider.
+func (s *compositeOpenAIRetryState) capFailure(gw *service.OpenAIGatewayService, account *service.Account, switches int, f *service.UpstreamFailoverError) *service.UpstreamFailoverError {
+	if s.budget == (service.OpenAIOAuth429FailoverState{}) || !gw.ShouldStopOpenAIOAuth429Failover(account, f.StatusCode, switches+1, &s.budget) {
+		return f
+	}
+	bounded := *f
+	bounded.NextAccountAction = service.NextAccountStop
+	return &bounded
 }

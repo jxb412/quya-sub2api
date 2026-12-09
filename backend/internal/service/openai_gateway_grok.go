@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -132,7 +133,9 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 			_ = resp.Body.Close()
 		}
 		invalidEncryptedContent := isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody)
-		if !invalidEncryptedContent && !isGrokCompactionReplayDecodeError(resp.StatusCode, respBody) {
+		if (!invalidEncryptedContent && !isGrokCompactionReplayDecodeError(resp.StatusCode, respBody)) ||
+			openAIEncryptedRecoveryUsed(c) || !openAIEncryptedRecoveryTransportAllowed(ctx) ||
+			openAIEncryptedErrorHasReportedUsage(respBody) || openAIEncryptedErrorHasOutput(respBody) {
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
 		}
@@ -153,6 +156,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 			break
 		}
 
+		markOpenAIEncryptedRecoveryUsed(c)
 		patchedBody = retryBody
 		slog.Info("grok_replay_decode_retry", "account_id", account.ID, "cache_identity_present", cacheIdentity != "")
 	}
@@ -161,6 +165,11 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 	if resp.StatusCode >= 400 {
 		respBody := s.readUpstreamErrorBody(resp)
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
+		if isGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) || isGrokCompactionReplayDecodeError(resp.StatusCode, respBody) {
+			result := openAIEncryptedHTTPFailureResult(c, resp, respBody, originalModel, upstreamModel, reqStream, startTime)
+			_, responseErr := s.handleErrorResponse(ctx, resp, c, account, patchedBody, upstreamModel)
+			return result, errors.Join(responseErr, ErrOpenAIInvalidEncryptedContent)
+		}
 		upstreamMsg := sanitizeUpstreamErrorMessage(extractUpstreamErrorMessage(respBody))
 		if upstreamMsg == "" {
 			upstreamMsg = fmt.Sprintf("xAI upstream returned status %d", resp.StatusCode)
@@ -207,6 +216,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 	stateCtx := withGrokTeamRateLimitModel(ctx, upstreamModel)
 	s.updateGrokUsageFromResponse(stateCtx, account, resp.Header, resp.StatusCode)
 
+	var responseErr error
 	var usage *OpenAIUsage
 	var firstTokenMs *int
 	responseID := ""
@@ -224,7 +234,10 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 		}
 		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, upstreamModel)
 		if err != nil {
-			return nil, err
+			if !openAIStreamResetHasBillableResult(streamResult) {
+				return nil, err
+			}
+			responseErr = stopOpenAIFailoverAfterUsage(err)
 		}
 		usage = streamResult.usage
 		firstTokenMs = streamResult.firstTokenMs
@@ -235,7 +248,10 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 	} else {
 		nonStreamResult, err := s.handleNonStreamingResponse(ctx, resp, c, account, originalModel, upstreamModel)
 		if err != nil {
-			return nil, err
+			if nonStreamResult == nil || (!openAIUsageHasTokens(nonStreamResult.usage) && nonStreamResult.imageCount == 0 && nonStreamResult.searchCount == 0) {
+				return nil, err
+			}
+			responseErr = stopOpenAIFailoverAfterUsage(err)
 		}
 		usage = nonStreamResult.usage
 		responseID = strings.TrimSpace(nonStreamResult.responseID)
@@ -273,7 +289,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 		result.ImageCount = imageCount
 		result.ImageOutputSizes = imageOutputSizes
 	}
-	return result, nil
+	return result, responseErr
 }
 
 func isGrokInvalidEncryptedContentResponse(statusCode int, body []byte) bool {
@@ -353,13 +369,6 @@ func sanitizeGrokCompactionReplayBody(body []byte) ([]byte, bool, error) {
 	if dropEmptyGrokReplayReasoning(requestBody) {
 		changed = true
 	}
-	if previousID, _ := requestBody["previous_response_id"].(string); strings.TrimSpace(previousID) != "" && !HasFunctionCallOutput(requestBody) {
-		delete(requestBody, "previous_response_id")
-		if _, exists := requestBody["store"]; !exists {
-			requestBody["store"] = false
-		}
-		changed = true
-	}
 	if !changed {
 		return body, false, nil
 	}
@@ -396,40 +405,6 @@ func dropEmptyGrokReplayReasoning(requestBody map[string]any) bool {
 		requestBody["input"] = filtered
 	}
 	return changed
-}
-
-// requestHasGrokEncryptedReasoning reports whether the outbound Responses body
-// still carries reasoning.encrypted_content that can be stripped for retry.
-func requestHasGrokEncryptedReasoning(body []byte) bool {
-	input := gjson.GetBytes(body, "input")
-	if !input.Exists() {
-		return false
-	}
-	items := input.Array()
-	if input.IsObject() {
-		items = []gjson.Result{input}
-	}
-	for _, item := range items {
-		if strings.TrimSpace(item.Get("type").String()) != "reasoning" {
-			continue
-		}
-		enc := item.Get("encrypted_content")
-		if enc.Exists() && enc.Type != gjson.Null && strings.TrimSpace(enc.String()) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-type grokEncryptedContentStripRetriedKey struct{}
-
-func markGrokEncryptedContentStripRetried(ctx context.Context) context.Context {
-	return context.WithValue(ctx, grokEncryptedContentStripRetriedKey{}, true)
-}
-
-func grokEncryptedContentStripRetried(ctx context.Context) bool {
-	v, _ := ctx.Value(grokEncryptedContentStripRetriedKey{}).(bool)
-	return v
 }
 
 // stripAnthropicThinkingSignatures removes thinking.signature from Claude

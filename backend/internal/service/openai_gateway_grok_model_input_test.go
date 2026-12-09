@@ -257,7 +257,7 @@ func TestSanitizeGrokCompactionReplayBodyPreservesVisibleSummary(t *testing.T) {
 	patched, changed, err := sanitizeGrokCompactionReplayBody(body)
 	require.NoError(t, err)
 	require.True(t, changed)
-	require.False(t, gjson.GetBytes(patched, "previous_response_id").Exists())
+	require.Equal(t, "resp_stale", gjson.GetBytes(patched, "previous_response_id").String())
 	require.False(t, gjson.GetBytes(patched, `input.#(type=="reasoning")`).Exists())
 	require.Contains(t, gjson.GetBytes(patched, "input.0.content.0.text").String(), "visible history")
 	require.Equal(t, "continue", gjson.GetBytes(patched, "input.1.content").String())

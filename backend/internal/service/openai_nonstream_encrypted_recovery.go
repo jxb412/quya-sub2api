@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -136,13 +137,64 @@ func openAIEncryptedErrorOutput(body []byte) gjson.Result {
 	return gjson.Result{}
 }
 
+// A rate-limit response can arrive after the provider has already produced
+// output or counted tokens. Retry and fallback policies apply only before
+// that boundary, including when a compatibility relay returns another status.
+func openAIMeteredRateLimitResult(ctx context.Context, c *gin.Context, resp *http.Response, account *Account, payload []byte, model, upstreamModel string, stream bool, started time.Time) (*OpenAIForwardResult, bool) {
+	policyAccount := openAIStreamPolicyAccount(c, openAIRejectionPolicyAccount(ctx, account))
+	if resp == nil || !eligibleForOpenAIConcurrencyPolicy(policyAccount) || openAIConcurrencyPolicyStatus(policyAccount, resp.StatusCode, payload) != http.StatusTooManyRequests {
+		return nil, false
+	}
+	emitted := openAIEncryptedErrorHasOutput(payload)
+	if !emitted {
+		for _, path := range []string{"choices", "data.choices", "response.choices"} {
+			for _, choice := range gjson.GetBytes(payload, path).Array() {
+				for _, key := range []string{"text", "message.content", "message.tool_calls", "delta.content", "delta.tool_calls"} {
+					field := choice.Get(key)
+					if (field.Type == gjson.String && field.Str != "") || (field.IsArray() && len(field.Array()) > 0) {
+						emitted = true
+						break
+					}
+				}
+			}
+		}
+	}
+	if !emitted && !openAIEncryptedErrorHasReportedUsage(payload) {
+		return nil, false
+	}
+	if c != nil {
+		setOpsUpstreamError(c, resp.StatusCode, "upstream rate limit after output or usage", "")
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{Platform: account.Platform, AccountID: account.ID,
+			UpstreamStatusCode: resp.StatusCode, UpstreamRequestID: resp.Header.Get("x-request-id"),
+			Kind: "rate_limit_after_generation", Message: "upstream reported output or usage before rate limiting"})
+	}
+	return openAIEncryptedHTTPFailureResult(c, resp, payload, model, upstreamModel, stream, started), true
+}
+
+func finishOpenAIMeteredRateLimit(c *gin.Context, result *OpenAIForwardResult, billingModel string, write func(*gin.Context, int, string, string)) (*OpenAIForwardResult, error) {
+	const message = "The upstream rate-limited this request after generation began; the gateway did not retry it"
+	if result != nil {
+		result.BillingModel = billingModel
+	}
+	if c != nil && c.Writer != nil {
+		MarkResponseCommitted(c)
+		write(c, http.StatusTooManyRequests, "rate_limit_error", message)
+	}
+	return result, errors.New(message)
+}
+
 // Preserve only actual upstream counters on an HTTP rejection. Never estimate
 // error-page usage or bind its response ID as a successful continuation.
 func openAIEncryptedHTTPFailureResult(c *gin.Context, resp *http.Response, payload []byte, model, upstreamModel string, stream bool, started time.Time) *OpenAIForwardResult {
-	usage, parsed := extractOpenAIUsageFromJSONBytes(payload)
-	if !parsed || !openAIUsageHasTokens(&usage) {
-		if errorUsage, ok := openAIUsageFromGJSON(gjson.GetBytes(payload, "error.usage")); ok {
-			usage = errorUsage
+	usage, _ := extractOpenAIUsageFromJSONBytes(payload)
+	if !openAIUsageHasTokens(&usage) {
+		// A relay may include an empty outer usage and the real counters in
+		// its nested error. Select one report; never add duplicate snapshots.
+		for _, path := range []string{"response.usage", "error.usage", "data.usage", "data.response.usage"} {
+			if nested, ok := openAIUsageFromGJSON(gjson.GetBytes(payload, path)); ok && openAIUsageHasTokens(&nested) {
+				usage = nested
+				break
+			}
 		}
 	}
 	images := newOpenAIImageOutputCounter()
