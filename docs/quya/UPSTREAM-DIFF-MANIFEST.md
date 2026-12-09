@@ -1,36 +1,28 @@
 # 相对官方的完整净差异路径
 
-生成日期：2026-12-06。这里只保存路径、状态和基线，不复制源码差异、运行配置或客户数据。
+生成日期为 2026-12-10。源码合并点为 `2a2c62d0f4127d146f2087048cba2e19f6e2c81e`，官方 v0.2.28 为 `aa5d53fe81509314f371d53e3b3aa6495ac88b00`。本次清单文档后续提交不计入该快照。
 
-- 官方基线：`v0.2.27` / `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5`。
-- Quya源码快照：`fdc0348dd357cad448d3b37d360dc9816a548b21`。
-- 官方合并点：`1e0392afa`。本次维护文档自身的后续提交不计入该固定快照。
-- 共 **459** 个路径；`A` 175、`M` 284。关闭重命名检测，以便逐路径审计。
-- 其中 **8** 个路径在忽略行尾空白后无有效行差异，标为“仅行尾格式”；不能登记成新增业务功能。
-
-这不是每个文件的作者清单，也不是可以逐文件直接覆盖官方的补丁包。同一个文件可能包含官方实现、Quya组合逻辑、生成内容或格式变化；业务归属与保留边界以 [台账](REGISTER.md) 为准。没有出现在列表的旧功能可能已被官方吸收，不代表从未做过。当前视频服务相对本官方基线没有净差异，不据此把整套视频服务列为Quya补丁。
+共 498 个路径，A 192、M 306。其中 8 个路径忽略行尾空白后没有有效行差异。文件级差异不代表功能归属，合并策略见[功能台账](REGISTER.md)。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 314 |
+| 后端实现、测试与生成文件 | 343 |
 | 前端实现与测试 | 56 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 21 |
-| 文档 | 25 |
+| 文档 | 35 |
 | 仓库根文件及其他 | 2 |
 
 ## 重生成方式
 
-合并新官方版本后固定两个完整SHA，再更新本文件、台账和历史。状态与路径必须来自实际Git差异，不能只列冲突文件。
-
-```text
-git diff --name-status --no-renames 4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5 fdc0348dd357cad448d3b37d360dc9816a548b21
-git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5 fdc0348dd357cad448d3b37d360dc9816a548b21
+```sh
+git diff --name-status --no-renames aa5d53fe81509314f371d53e3b3aa6495ac88b00 2a2c62d0f4127d146f2087048cba2e19f6e2c81e
+git diff --numstat --no-renames --ignore-space-at-eol aa5d53fe81509314f371d53e3b3aa6495ac88b00 2a2c62d0f4127d146f2087048cba2e19f6e2c81e
 ```
 
-`A` 为新增，`M` 为修改，`D` 为删除；文件链接用于定位当前工作树，复核固定快照应使用以上SHA。仅行尾格式的判定来自第二条命令的非零行差异。
+A 表示新增，M 表示修改，D 表示删除。
 
 ## 后端实现、测试与生成文件
 
@@ -66,6 +58,7 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | M | [backend/internal/handler/admin/usage_query_cache.go](../../backend/internal/handler/admin/usage_query_cache.go) |  |
 | M | [backend/internal/handler/admin/usage_query_cache_test.go](../../backend/internal/handler/admin/usage_query_cache_test.go) |  |
 | M | [backend/internal/handler/batch_image_handler.go](../../backend/internal/handler/batch_image_handler.go) |  |
+| M | [backend/internal/handler/composite_pool_attempt_policy.go](../../backend/internal/handler/composite_pool_attempt_policy.go) |  |
 | M | [backend/internal/handler/content_moderation_account_gate.go](../../backend/internal/handler/content_moderation_account_gate.go) |  |
 | M | [backend/internal/handler/content_moderation_helper.go](../../backend/internal/handler/content_moderation_helper.go) |  |
 | A | [backend/internal/handler/content_moderation_quya_exclusion_scope_test.go](../../backend/internal/handler/content_moderation_quya_exclusion_scope_test.go) |  |
@@ -93,11 +86,14 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | M | [backend/internal/handler/openai_gateway_handler.go](../../backend/internal/handler/openai_gateway_handler.go) |  |
 | M | [backend/internal/handler/openai_images.go](../../backend/internal/handler/openai_images.go) |  |
 | M | [backend/internal/handler/openai_live.go](../../backend/internal/handler/openai_live.go) |  |
+| A | [backend/internal/handler/openai_oauth429_concurrency_test.go](../../backend/internal/handler/openai_oauth429_concurrency_test.go) |  |
 | A | [backend/internal/handler/openai_oauth429_retry.go](../../backend/internal/handler/openai_oauth429_retry.go) |  |
 | A | [backend/internal/handler/openai_oauth429_retry_test.go](../../backend/internal/handler/openai_oauth429_retry_test.go) |  |
 | M | [backend/internal/handler/openai_page_context.go](../../backend/internal/handler/openai_page_context.go) |  |
+| A | [backend/internal/handler/openai_quya_merge_metered_replay_test.go](../../backend/internal/handler/openai_quya_merge_metered_replay_test.go) |  |
 | A | [backend/internal/handler/openai_standalone_context_test.go](../../backend/internal/handler/openai_standalone_context_test.go) |  |
 | A | [backend/internal/handler/openai_up027_policy_merge_test.go](../../backend/internal/handler/openai_up027_policy_merge_test.go) |  |
+| M | [backend/internal/handler/openai_ws_current_turn_replay_failover_test.go](../../backend/internal/handler/openai_ws_current_turn_replay_failover_test.go) |  |
 | M | [backend/internal/handler/security_audit_helper.go](../../backend/internal/handler/security_audit_helper.go) |  |
 | M | [backend/internal/handler/setting_handler.go](../../backend/internal/handler/setting_handler.go) |  |
 | A | [backend/internal/handler/subscription_reset.go](../../backend/internal/handler/subscription_reset.go) |  |
@@ -159,11 +155,14 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | A | [backend/internal/server/middleware/client_identity.go](../../backend/internal/server/middleware/client_identity.go) |  |
 | M | [backend/internal/server/router.go](../../backend/internal/server/router.go) |  |
 | M | [backend/internal/server/routes/admin.go](../../backend/internal/server/routes/admin.go) |  |
+| M | [backend/internal/server/routes/gateway_composite_pool_continuation_test.go](../../backend/internal/server/routes/gateway_composite_pool_continuation_test.go) |  |
+| M | [backend/internal/server/routes/gateway_composite_pool_policy_test.go](../../backend/internal/server/routes/gateway_composite_pool_policy_test.go) |  |
 | A | [backend/internal/server/routes/subscription_reset_guard.go](../../backend/internal/server/routes/subscription_reset_guard.go) |  |
 | A | [backend/internal/server/routes/subscription_reset_guard_test.go](../../backend/internal/server/routes/subscription_reset_guard_test.go) |  |
 | M | [backend/internal/server/routes/user.go](../../backend/internal/server/routes/user.go) |  |
 | M | [backend/internal/service/account.go](../../backend/internal/service/account.go) |  |
 | M | [backend/internal/service/account_openai_passthrough_test.go](../../backend/internal/service/account_openai_passthrough_test.go) |  |
+| M | [backend/internal/service/adaptive_api_protocol_test.go](../../backend/internal/service/adaptive_api_protocol_test.go) |  |
 | M | [backend/internal/service/admin_account.go](../../backend/internal/service/admin_account.go) |  |
 | M | [backend/internal/service/admin_compliance.go](../../backend/internal/service/admin_compliance.go) |  |
 | M | [backend/internal/service/admin_group.go](../../backend/internal/service/admin_group.go) |  |
@@ -185,6 +184,7 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | M | [backend/internal/service/billing_cache_service_test.go](../../backend/internal/service/billing_cache_service_test.go) |  |
 | M | [backend/internal/service/billing_cache_service_user_platform_quota_test.go](../../backend/internal/service/billing_cache_service_user_platform_quota_test.go) |  |
 | M | [backend/internal/service/billing_service.go](../../backend/internal/service/billing_service.go) |  |
+| M | [backend/internal/service/cn_providers_test.go](../../backend/internal/service/cn_providers_test.go) |  |
 | A | [backend/internal/service/codex_antigravity_tiers.go](../../backend/internal/service/codex_antigravity_tiers.go) |  |
 | A | [backend/internal/service/codex_antigravity_tiers_test.go](../../backend/internal/service/codex_antigravity_tiers_test.go) |  |
 | M | [backend/internal/service/concurrency_service.go](../../backend/internal/service/concurrency_service.go) |  |
@@ -195,6 +195,7 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | M | [backend/internal/service/content_moderation_test.go](../../backend/internal/service/content_moderation_test.go) |  |
 | M | [backend/internal/service/domain_constants.go](../../backend/internal/service/domain_constants.go) |  |
 | M | [backend/internal/service/gateway_forward_as_responses.go](../../backend/internal/service/gateway_forward_as_responses.go) |  |
+| M | [backend/internal/service/gateway_scheduling.go](../../backend/internal/service/gateway_scheduling.go) |  |
 | M | [backend/internal/service/gateway_service.go](../../backend/internal/service/gateway_service.go) |  |
 | M | [backend/internal/service/gateway_usage_billing.go](../../backend/internal/service/gateway_usage_billing.go) |  |
 | A | [backend/internal/service/gemini4_pricing_regression_test.go](../../backend/internal/service/gemini4_pricing_regression_test.go) |  |
@@ -224,6 +225,10 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | A | [backend/internal/service/openai_codex_stable_instructions_forward_test.go](../../backend/internal/service/openai_codex_stable_instructions_forward_test.go) |  |
 | A | [backend/internal/service/openai_codex_stable_instructions_test.go](../../backend/internal/service/openai_codex_stable_instructions_test.go) |  |
 | M | [backend/internal/service/openai_codex_transform.go](../../backend/internal/service/openai_codex_transform.go) |  |
+| A | [backend/internal/service/openai_concurrency_429.go](../../backend/internal/service/openai_concurrency_429.go) |  |
+| A | [backend/internal/service/openai_concurrency_429_test.go](../../backend/internal/service/openai_concurrency_429_test.go) |  |
+| A | [backend/internal/service/openai_concurrency_endpoint_test.go](../../backend/internal/service/openai_concurrency_endpoint_test.go) |  |
+| A | [backend/internal/service/openai_concurrency_sse_test.go](../../backend/internal/service/openai_concurrency_sse_test.go) |  |
 | A | [backend/internal/service/openai_disable_sync_test.go](../../backend/internal/service/openai_disable_sync_test.go) |  |
 | M | [backend/internal/service/openai_embeddings.go](../../backend/internal/service/openai_embeddings.go) |  |
 | A | [backend/internal/service/openai_encrypted_content_diagnostics.go](../../backend/internal/service/openai_encrypted_content_diagnostics.go) |  |
@@ -245,6 +250,8 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | M | [backend/internal/service/openai_gateway_chat_completions_raw.go](../../backend/internal/service/openai_gateway_chat_completions_raw.go) |  |
 | M | [backend/internal/service/openai_gateway_count_tokens.go](../../backend/internal/service/openai_gateway_count_tokens.go) |  |
 | M | [backend/internal/service/openai_gateway_forward.go](../../backend/internal/service/openai_gateway_forward.go) |  |
+| M | [backend/internal/service/openai_gateway_grok.go](../../backend/internal/service/openai_gateway_grok.go) |  |
+| M | [backend/internal/service/openai_gateway_grok_model_input_test.go](../../backend/internal/service/openai_gateway_grok_model_input_test.go) |  |
 | M | [backend/internal/service/openai_gateway_grok_test.go](../../backend/internal/service/openai_gateway_grok_test.go) |  |
 | M | [backend/internal/service/openai_gateway_grok_tool_protocol.go](../../backend/internal/service/openai_gateway_grok_tool_protocol.go) |  |
 | M | [backend/internal/service/openai_gateway_messages.go](../../backend/internal/service/openai_gateway_messages.go) |  |
@@ -254,6 +261,7 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | M | [backend/internal/service/openai_gateway_response_handling.go](../../backend/internal/service/openai_gateway_response_handling.go) |  |
 | M | [backend/internal/service/openai_gateway_responses_anthropic_native.go](../../backend/internal/service/openai_gateway_responses_anthropic_native.go) |  |
 | M | [backend/internal/service/openai_gateway_responses_chat_fallback.go](../../backend/internal/service/openai_gateway_responses_chat_fallback.go) |  |
+| M | [backend/internal/service/openai_gateway_responses_empty_completed_test.go](../../backend/internal/service/openai_gateway_responses_empty_completed_test.go) |  |
 | M | [backend/internal/service/openai_gateway_scheduling.go](../../backend/internal/service/openai_gateway_scheduling.go) |  |
 | M | [backend/internal/service/openai_gateway_service.go](../../backend/internal/service/openai_gateway_service.go) |  |
 | M | [backend/internal/service/openai_gateway_service_test.go](../../backend/internal/service/openai_gateway_service_test.go) |  |
@@ -272,6 +280,7 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | A | [backend/internal/service/openai_inbound_routing_test.go](../../backend/internal/service/openai_inbound_routing_test.go) |  |
 | M | [backend/internal/service/openai_live.go](../../backend/internal/service/openai_live.go) |  |
 | M | [backend/internal/service/openai_models_list.go](../../backend/internal/service/openai_models_list.go) |  |
+| M | [backend/internal/service/openai_non_streaming_sse_header_test.go](../../backend/internal/service/openai_non_streaming_sse_header_test.go) |  |
 | A | [backend/internal/service/openai_nonstream_encrypted_recovery.go](../../backend/internal/service/openai_nonstream_encrypted_recovery.go) |  |
 | A | [backend/internal/service/openai_nonstream_encrypted_recovery_test.go](../../backend/internal/service/openai_nonstream_encrypted_recovery_test.go) |  |
 | A | [backend/internal/service/openai_nonstream_missing_terminal_test.go](../../backend/internal/service/openai_nonstream_missing_terminal_test.go) |  |
@@ -290,7 +299,9 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | A | [backend/internal/service/openai_prompt_policy.go](../../backend/internal/service/openai_prompt_policy.go) |  |
 | A | [backend/internal/service/openai_prompt_policy_test.go](../../backend/internal/service/openai_prompt_policy_test.go) |  |
 | A | [backend/internal/service/openai_prompt_policy_ws_test.go](../../backend/internal/service/openai_prompt_policy_ws_test.go) |  |
+| A | [backend/internal/service/openai_responses_image_rejection_test.go](../../backend/internal/service/openai_responses_image_rejection_test.go) |  |
 | M | [backend/internal/service/openai_responses_ingress_compat.go](../../backend/internal/service/openai_responses_ingress_compat.go) |  |
+| M | [backend/internal/service/openai_responses_input_compat_test.go](../../backend/internal/service/openai_responses_input_compat_test.go) |  |
 | M | [backend/internal/service/openai_setup_token_compat_test.go](../../backend/internal/service/openai_setup_token_compat_test.go) |  |
 | A | [backend/internal/service/openai_sync_upstream_chat.go](../../backend/internal/service/openai_sync_upstream_chat.go) |  |
 | A | [backend/internal/service/openai_sync_upstream_chat_test.go](../../backend/internal/service/openai_sync_upstream_chat_test.go) |  |
@@ -301,14 +312,24 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | M | [backend/internal/service/openai_upstream_transport_error.go](../../backend/internal/service/openai_upstream_transport_error.go) |  |
 | A | [backend/internal/service/openai_ws_encrypted_sync_output.go](../../backend/internal/service/openai_ws_encrypted_sync_output.go) |  |
 | M | [backend/internal/service/openai_ws_forwarder_ingress.go](../../backend/internal/service/openai_ws_forwarder_ingress.go) |  |
+| M | [backend/internal/service/openai_ws_forwarder_logutil.go](../../backend/internal/service/openai_ws_forwarder_logutil.go) |  |
+| M | [backend/internal/service/openai_ws_forwarder_payload.go](../../backend/internal/service/openai_ws_forwarder_payload.go) |  |
 | M | [backend/internal/service/openai_ws_forwarder_support.go](../../backend/internal/service/openai_ws_forwarder_support.go) |  |
 | M | [backend/internal/service/openai_ws_forwarder_v2.go](../../backend/internal/service/openai_ws_forwarder_v2.go) |  |
 | A | [backend/internal/service/openai_ws_forwarder_v2_encrypted_test.go](../../backend/internal/service/openai_ws_forwarder_v2_encrypted_test.go) |  |
 | M | [backend/internal/service/openai_ws_http_bridge.go](../../backend/internal/service/openai_ws_http_bridge.go) |  |
 | A | [backend/internal/service/openai_ws_http_bridge_encrypted_test.go](../../backend/internal/service/openai_ws_http_bridge_encrypted_test.go) |  |
+| M | [backend/internal/service/openai_ws_http_bridge_p2_test.go](../../backend/internal/service/openai_ws_http_bridge_p2_test.go) |  |
+| M | [backend/internal/service/openai_ws_http_bridge_resume_test.go](../../backend/internal/service/openai_ws_http_bridge_resume_test.go) |  |
+| M | [backend/internal/service/openai_ws_http_bridge_test.go](../../backend/internal/service/openai_ws_http_bridge_test.go) |  |
+| M | [backend/internal/service/openai_ws_ingress_capacity_shed_test.go](../../backend/internal/service/openai_ws_ingress_capacity_shed_test.go) |  |
 | M | [backend/internal/service/openai_ws_pool.go](../../backend/internal/service/openai_ws_pool.go) |  |
+| M | [backend/internal/service/openai_ws_previous_response_fail_loud_test.go](../../backend/internal/service/openai_ws_previous_response_fail_loud_test.go) |  |
+| M | [backend/internal/service/openai_ws_protocol_forward_test.go](../../backend/internal/service/openai_ws_protocol_forward_test.go) |  |
 | M | [backend/internal/service/openai_ws_ratelimit_signal_test.go](../../backend/internal/service/openai_ws_ratelimit_signal_test.go) |  |
+| M | [backend/internal/service/openai_ws_v2/passthrough_relay.go](../../backend/internal/service/openai_ws_v2/passthrough_relay.go) |  |
 | M | [backend/internal/service/openai_ws_v2_passthrough_adapter.go](../../backend/internal/service/openai_ws_v2_passthrough_adapter.go) |  |
+| M | [backend/internal/service/openai_ws_v2_passthrough_lifecycle_test.go](../../backend/internal/service/openai_ws_v2_passthrough_lifecycle_test.go) |  |
 | A | [backend/internal/service/openai_zero_prompt_aux_test.go](../../backend/internal/service/openai_zero_prompt_aux_test.go) |  |
 | A | [backend/internal/service/plugin_client_identity.go](../../backend/internal/service/plugin_client_identity.go) |  |
 | A | [backend/internal/service/plugin_client_identity_test.go](../../backend/internal/service/plugin_client_identity_test.go) |  |
@@ -488,6 +509,7 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 
 | 状态 | 路径 | 说明 |
 | --- | --- | --- |
+| A | [AGENTS.md](../../AGENTS.md) |  |
 | M | [DEV_GUIDE.md](../../DEV_GUIDE.md) |  |
 | M | [README.md](../../README.md) |  |
 | M | [README_CN.md](../../README_CN.md) |  |
@@ -513,6 +535,15 @@ git diff --numstat --no-renames --ignore-space-at-eol 4f41f253f4422753ce7ba16f7a
 | A | [docs/UPSTREAM-0.2.23-MERGE-20261118.md](../../docs/UPSTREAM-0.2.23-MERGE-20261118.md) |  |
 | M | [docs/channel-monitor-v2-safe-defaults.md](../../docs/channel-monitor-v2-safe-defaults.md) | 仅行尾格式 |
 | A | [docs/quya-zero-added-prompts.md](../../docs/quya-zero-added-prompts.md) |  |
+| A | [docs/quya/HISTORY.md](../../docs/quya/HISTORY.md) |  |
+| A | [docs/quya/MERGE-GUIDE.md](../../docs/quya/MERGE-GUIDE.md) |  |
+| A | [docs/quya/README.md](../../docs/quya/README.md) |  |
+| A | [docs/quya/REGISTER.md](../../docs/quya/REGISTER.md) |  |
+| A | [docs/quya/UPSTREAM-DIFF-MANIFEST.md](../../docs/quya/UPSTREAM-DIFF-MANIFEST.md) |  |
+| A | [docs/quya/changes/2026-12-06-encrypted-recovery.md](../../docs/quya/changes/2026-12-06-encrypted-recovery.md) |  |
+| A | [docs/quya/changes/2026-12-07-too-many.md](../../docs/quya/changes/2026-12-07-too-many.md) |  |
+| A | [docs/quya/changes/2026-12-10-upstream-v0.2.28.md](../../docs/quya/changes/2026-12-10-upstream-v0.2.28.md) |  |
+| A | [docs/quya/changes/TEMPLATE.md](../../docs/quya/changes/TEMPLATE.md) |  |
 
 ## 仓库根文件及其他
 
