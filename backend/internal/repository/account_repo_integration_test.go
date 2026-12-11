@@ -248,7 +248,8 @@ func (s *AccountRepoSuite) TestUpdateCredentials_SyncsSnapshotAndDurableOutbox()
 
 	s.Require().Len(cacheRecorder.setAccounts, 1)
 	s.Require().Equal("new-token", cacheRecorder.setAccounts[0].GetCredential("access_token"))
-	pool := cacheRecorder.setAccounts[0].Credentials[service.QuyaProxyPoolCredentialKey].(map[string]any)
+	pool, ok := cacheRecorder.setAccounts[0].Credentials[service.QuyaProxyPoolCredentialKey].(map[string]any)
+	s.Require().True(ok)
 	s.Require().Equal([]any{"https://current.example:443"}, pool["urls"])
 	var outboxCount int
 	err = scanSingleRow(

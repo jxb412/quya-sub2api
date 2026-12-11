@@ -19,7 +19,9 @@ func TestQuyaProxyPoolAllocation(t *testing.T) {
 	for i := range caches {
 		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
 		t.Cleanup(func() { _ = rdb.Close() })
-		caches[i] = NewGatewayCache(rdb).(service.QuyaProxyPoolBinder)
+		binder, ok := NewGatewayCache(rdb).(service.QuyaProxyPoolBinder)
+		require.True(t, ok)
+		caches[i] = binder
 	}
 	urls := []string{"http://secret-user:password@one:81", "https://two:82", "socks5h://three:83"}
 	bind := func(node int, account int64, scope, mode, id string, pool []string) string {
@@ -86,7 +88,9 @@ func TestQuyaProxyPoolResponseContinuationAcrossNodes(t *testing.T) {
 	for i := range stores {
 		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
 		t.Cleanup(func() { _ = rdb.Close() })
-		stores[i] = NewGatewayCache(rdb).(service.QuyaProxyResponseStore)
+		store, ok := NewGatewayCache(rdb).(service.QuyaProxyResponseStore)
+		require.True(t, ok)
+		stores[i] = store
 	}
 	ctx := t.Context()
 	id := "resp_private-upstream"
