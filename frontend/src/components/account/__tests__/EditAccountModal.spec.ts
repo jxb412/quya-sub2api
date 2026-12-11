@@ -332,6 +332,56 @@ function mountModal(account = buildAccount(), renderGroupSelector = false) {
 }
 
 describe('EditAccountModal', () => {
+  it('updates saved OAuth proxy pool settings without resending addresses or removing the single proxy', async () => {
+    const account = buildAccount()
+    account.type = 'oauth'
+    account.proxy_id = 17
+    account.credentials = { quya_proxy_pool: { enabled: true, scope: 'device', selection: 'random', url_count: 2 } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    expect(wrapper.get<HTMLTextAreaElement>('[data-testid="proxy-pool-addresses"]').element.value).toBe('')
+    await wrapper.get('[data-testid="proxy-pool-scope"]').setValue('conversation')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0]?.[1]).toMatchObject({ proxy_id: 17 })
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.quya_proxy_pool).toEqual({
+      enabled: true, scope: 'conversation', selection: 'random'
+    })
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['unchanged', undefined],
+    ['disable', { enabled: false, scope: 'device', selection: 'random' }],
+    ['replace', { enabled: true, scope: 'device', selection: 'random', urls: ['https://proxy.test:443'] }]
+  ] as const)('saves an account with a %s proxy pool edit', async (action, expectedPool) => {
+    const account = buildAccount()
+    account.type = 'oauth'
+    account.proxy_id = 17
+    account.credentials = { quya_proxy_pool: { enabled: true, scope: 'device', selection: 'random', url_count: 1 } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    if (action === 'disable') await wrapper.get('[data-testid="proxy-pool-enabled"]').setValue(false)
+    if (action === 'replace') await wrapper.get('[data-testid="proxy-pool-addresses"]').setValue('https://proxy.test:443')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload.proxy_id).toBe(17)
+    expect(payload.credentials.quya_proxy_pool).toEqual(expectedPool)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['openai', 'apikey', null],
+    ['openai', 'setup-token', null],
+    ['openai', 'oauth', 1],
+    ['anthropic', 'oauth', null]
+  ])('hides the OAuth proxy pool for %s %s with parent %s', (platform, type, parentId) => {
+    const wrapper = mountModal({ ...buildAccount(), platform, type, parent_account_id: parentId })
+    expect(wrapper.find('[data-testid="proxy-pool-enabled"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
     authIsSimpleMode.value = true
   })

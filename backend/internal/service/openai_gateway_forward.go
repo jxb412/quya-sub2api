@@ -1157,10 +1157,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 		}
 
 		// Get proxy URL
-		proxyURL := ""
-		if account.ProxyID != nil && account.Proxy != nil {
-			proxyURL = account.Proxy.URL()
-		}
+		proxyURL := resolveAccountProxyURL(account)
 
 		// Send request
 		upstreamStart := time.Now()

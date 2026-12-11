@@ -15,6 +15,11 @@ func RedactCredentials(in map[string]any) (out map[string]any, status map[string
 	out = make(map[string]any, len(in))
 	for k, v := range in {
 		if service.IsSensitiveCredentialKey(k) {
+			if k == service.QuyaProxyPoolCredentialKey {
+				if summary := service.QuyaProxyPoolSummary(v); summary != nil {
+					out[k] = summary
+				}
+			}
 			if isCredentialValuePresent(v) {
 				if status == nil {
 					status = make(map[string]bool, 4)

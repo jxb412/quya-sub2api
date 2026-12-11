@@ -879,10 +879,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if buildHdrErr != nil {
 		return fmt.Errorf("build ws headers: %w", buildHdrErr)
 	}
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
-	}
+	proxyURL := resolveAccountProxyURL(account)
 
 	dialer := s.getOpenAIWSPassthroughDialer()
 	if dialer == nil {
@@ -1014,6 +1011,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			}
 			eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
 			isResponseCreate := eventType == "response.create"
+			if isResponseCreate || eventType == "session.update" {
+				if err := s.checkQuyaWebSocketIdentity(ctx, account, c, payload); err != nil {
+					return payload, nil, err
+				}
+			}
 			clientTurn := payload
 			responseCreateAt := time.Time{}
 			acceptedTurn := false
@@ -1286,6 +1288,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					turnErr = ErrOpenAIInvalidEncryptedContent
 				}
 				encryptedFailure = false
+				if turn.TerminalEventType == "response.completed" || turn.TerminalEventType == "response.done" {
+					s.recordQuyaProxyResponse(ctx, c, account, turn.RequestID)
+				}
 				if hooks != nil && hooks.AfterTurn != nil {
 					hooks.AfterTurn(turnNo, turnResult, turnErr)
 				}

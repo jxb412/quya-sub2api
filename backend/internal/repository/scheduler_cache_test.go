@@ -10,6 +10,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestQuyaProxyPoolSchedulerHydration(t *testing.T) {
+	full, meta, err := marshalSchedulerCacheAccount(service.Account{
+		Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{service.QuyaProxyPoolCredentialKey: map[string]any{
+			"enabled": true, "urls": []any{"https://private-host:443"},
+		}},
+	})
+	require.NoError(t, err)
+	require.NotContains(t, string(meta), "private-host")
+	var account service.Account
+	require.NoError(t, json.Unmarshal(meta, &account))
+	_, err = service.ReadQuyaProxyPool(&account)
+	require.Error(t, err, "candidate metadata must not be treated as disabled")
+	require.NoError(t, json.Unmarshal(full, &account))
+	pool, err := service.ReadQuyaProxyPool(&account)
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://private-host:443"}, pool.URLs)
+}
+
 func TestFilterSchedulerCredentialsKeepsSubscriptionPlanType(t *testing.T) {
 	filtered := filterSchedulerCredentials(map[string]any{
 		"plan_type":     "plus",

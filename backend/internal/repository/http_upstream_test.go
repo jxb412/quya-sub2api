@@ -2,6 +2,8 @@ package repository
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -83,17 +85,81 @@ func TestHTTPUpstreamDoWithTLSPlainHTTPUsesConfiguredSOCKSProxy(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(upstream.Close)
-	proxyURL, proxyCalls := startTestSOCKS5Proxy(t)
+	for _, scheme := range []string{"socks5", "socks5h"} {
+		t.Run(scheme, func(t *testing.T) {
+			proxyURL, proxyCalls := startTestSOCKS5Proxy(t)
+			proxyURL = strings.Replace(proxyURL, "socks5h:", scheme+":", 1)
+			req, err := http.NewRequest(http.MethodGet, upstream.URL, nil)
+			require.NoError(t, err)
+			client := NewHTTPUpstream(nil)
+			resp, err := client.DoWithTLS(req, proxyURL, 42, 1, &tlsfingerprint.Profile{Name: "unused-for-http"})
+			require.NoError(t, err)
+			require.Equal(t, http.StatusNoContent, resp.StatusCode)
+			require.NoError(t, resp.Body.Close())
+			require.Equal(t, int64(1), proxyCalls.Load())
+		})
+	}
+	require.Equal(t, int64(2), upstreamCalls.Load())
+}
 
-	req, err := http.NewRequest(http.MethodGet, upstream.URL, nil)
+func TestHTTPUpstreamPoolBoundReusesPhysicalHTTPSProxies(t *testing.T) {
+	client := NewHTTPUpstream(&config.Config{Gateway: config.GatewayConfig{
+		ConnectionPoolIsolation: config.ConnectionPoolIsolationAccount,
+	}}).(*httpUpstreamService)
+	ctx := service.WithQuyaProxyPoolBound(t.Context())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://upstream.invalid/example", nil)
 	require.NoError(t, err)
-	client := NewHTTPUpstream(nil)
-	resp, err := client.DoWithTLS(req, proxyURL, 42, 1, &tlsfingerprint.Profile{Name: "unused-for-http"})
+	isolation := client.requestIsolationMode(req)
+	require.Equal(t, config.ConnectionPoolIsolationAccountProxy, isolation)
+
+	// Two independent TLS proxies identify themselves over the wire. Trust
+	// only their local test roots in the actual transport used by Do.
+	var proxies []*httptest.Server
+	for _, marker := range []string{"first", "second"} {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.TLS == nil || r.URL.Host != "upstream.invalid" || r.Header.Get("Proxy-Authorization") != "Basic dTpw" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = io.WriteString(w, marker)
+		}))
+		t.Cleanup(server.Close)
+		proxies = append(proxies, server)
+		proxyURL := strings.Replace(server.URL, "https://", "https://u:p@", 1)
+		entry, err := client.getClientEntry(isolation, proxyURL, 7, 1, service.HTTPUpstreamProfileDefault, false, true)
+		require.NoError(t, err)
+		transport := entry.client.Transport.(*http.Transport)
+		roots := x509.NewCertPool()
+		roots.AddCert(server.Certificate())
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	}
+	for i, marker := range []string{"first", "second", "first"} {
+		proxyURL := strings.Replace(proxies[i%2].URL, "https://", "https://u:p@", 1)
+		resp, err := client.Do(req.Clone(ctx), proxyURL, 7, 1)
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, marker, string(body))
+	}
+	require.Len(t, client.clients, 2)
+}
+
+func TestNormalizeProxyURLPreservesIPv6AndSeparatesCredentials(t *testing.T) {
+	key, parsed, err := normalizeProxyURL("https://test-user:secret-password@[2001:db8::1]:443")
 	require.NoError(t, err)
-	require.Equal(t, http.StatusNoContent, resp.StatusCode)
-	require.NoError(t, resp.Body.Close())
-	require.Equal(t, int64(1), proxyCalls.Load())
-	require.Equal(t, int64(1), upstreamCalls.Load())
+	require.Equal(t, "[2001:db8::1]", parsed.Host)
+	require.Equal(t, "2001:db8::1", parsed.Hostname())
+	require.NotContains(t, key, "test-user")
+	require.NotContains(t, key, "secret-password")
+	require.True(t, isHTTPProxyKey(key))
+	other, _, err := normalizeProxyURL("https://test-user:second-password@[2001:db8::1]")
+	require.NoError(t, err)
+	require.NotEqual(t, key, other, "rotating auth must create a different connection pool")
+	same, _, err := normalizeProxyURL("https://test-user:secret-password@[2001:db8::1]/")
+	require.NoError(t, err)
+	require.Equal(t, key, same)
 }
 
 func TestTLSFingerprintHTTPSProxyFallsBackWithoutBypassingProxy(t *testing.T) {
@@ -613,7 +679,7 @@ func (s *HTTPUpstreamSuite) TestCustomResponseHeaderTimeout() {
 // 验证解析失败时拒绝回退到直连模式
 func (s *HTTPUpstreamSuite) TestGetOrCreateClient_InvalidURLReturnsError() {
 	svc := s.newService()
-	_, err := svc.getClientEntry("://bad-proxy-url", 1, 1, service.HTTPUpstreamProfileDefault, false, false)
+	_, err := svc.getClientEntry(svc.getIsolationMode(), "://bad-proxy-url", 1, 1, service.HTTPUpstreamProfileDefault, false, false)
 	require.Error(s.T(), err, "expected error for invalid proxy URL")
 }
 
@@ -626,7 +692,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileDefaultsToHTTP2AndNoHeaderTimeout()
 		},
 	}
 	svc := s.newService()
-	entry, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
+	entry, err := svc.getClientEntry(svc.getIsolationMode(), "", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
 	require.NoError(s.T(), err)
 	transport, ok := entry.client.Transport.(*http.Transport)
 	require.True(s.T(), ok, "expected *http.Transport")
@@ -643,7 +709,7 @@ func (s *HTTPUpstreamSuite) TestLongStreamProfileUsesSharedHTTP2KeepAlive() {
 		},
 	}
 	svc := s.newService()
-	entry, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileLongStream, false, false)
+	entry, err := svc.getClientEntry(svc.getIsolationMode(), "", 1, 1, service.HTTPUpstreamProfileLongStream, false, false)
 	require.NoError(s.T(), err)
 	transport, ok := entry.client.Transport.(*http.Transport)
 	require.True(s.T(), ok, "expected *http.Transport")
@@ -662,7 +728,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileCustomHeaderTimeout() {
 		},
 	}
 	svc := s.newService()
-	entry, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
+	entry, err := svc.getClientEntry(svc.getIsolationMode(), "", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
 	require.NoError(s.T(), err)
 	transport, ok := entry.client.Transport.(*http.Transport)
 	require.True(s.T(), ok, "expected *http.Transport")
@@ -677,7 +743,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileTLSFingerprintDoesNotInheritGeneric
 		},
 	}
 	svc := s.newService()
-	entry, err := svc.getClientEntryWithTLS("", 1, 1, &tlsfingerprint.Profile{Name: "test"}, service.HTTPUpstreamProfileOpenAI, false, false)
+	entry, err := svc.getClientEntryWithTLS(svc.getIsolationMode(), "", 1, 1, &tlsfingerprint.Profile{Name: "test"}, service.HTTPUpstreamProfileOpenAI, false, false)
 	require.NoError(s.T(), err)
 	transport, ok := entry.client.Transport.(*http.Transport)
 	require.True(s.T(), ok, "expected *http.Transport")
@@ -689,7 +755,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileHTTP2DisabledUsesHTTP1Transport() {
 		OpenAIHTTP2: config.GatewayOpenAIHTTP2Config{Enabled: false},
 	}
 	svc := s.newService()
-	entry, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
+	entry, err := svc.getClientEntry(svc.getIsolationMode(), "", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
 	require.NoError(s.T(), err)
 	transport, ok := entry.client.Transport.(*http.Transport)
 	require.True(s.T(), ok, "expected *http.Transport")
@@ -703,11 +769,11 @@ func (s *HTTPUpstreamSuite) TestOpenAIHeaderTimeoutChangeRebuildsClient() {
 		OpenAIHTTP2: config.GatewayOpenAIHTTP2Config{Enabled: true},
 	}
 	svc := s.newService()
-	entry1, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
+	entry1, err := svc.getClientEntry(svc.getIsolationMode(), "", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
 	require.NoError(s.T(), err)
 
 	s.cfg.Gateway.OpenAIResponseHeaderTimeout = 1800
-	entry2, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
+	entry2, err := svc.getClientEntry(svc.getIsolationMode(), "", 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
 	require.NoError(s.T(), err)
 	require.NotSame(s.T(), entry1, entry2, "OpenAI header timeout changes must rebuild cached client")
 	transport, ok := entry2.client.Transport.(*http.Transport)
@@ -727,8 +793,10 @@ func (s *HTTPUpstreamSuite) TestOpenAIHTTP2TimeoutDoesNotActivateProxyFallback()
 	}
 	svc := s.newService()
 	proxyURL := "http://proxy.local:8080"
-	svc.recordOpenAIHTTP2Failure(service.HTTPUpstreamProfileOpenAI, upstreamProtocolModeOpenAIH2, proxyURL, errors.New("http2: timeout awaiting response headers"))
-	require.False(s.T(), svc.isOpenAIHTTP2FallbackActive(proxyURL), "header timeout should not be treated as H2 compatibility failure")
+	key, _, err := normalizeProxyURL(proxyURL)
+	require.NoError(s.T(), err)
+	svc.recordOpenAIHTTP2Failure(service.HTTPUpstreamProfileOpenAI, upstreamProtocolModeOpenAIH2, key, errors.New("http2: timeout awaiting response headers"))
+	require.False(s.T(), svc.isOpenAIHTTP2FallbackActive(key), "header timeout should not be treated as H2 compatibility failure")
 }
 
 func (s *HTTPUpstreamSuite) TestOpenAIHTTP2ProxyCompatibilityErrorActivatesFallback() {
@@ -743,10 +811,12 @@ func (s *HTTPUpstreamSuite) TestOpenAIHTTP2ProxyCompatibilityErrorActivatesFallb
 	}
 	svc := s.newService()
 	proxyURL := "http://proxy.local:8080"
-	svc.recordOpenAIHTTP2Failure(service.HTTPUpstreamProfileOpenAI, upstreamProtocolModeOpenAIH2, proxyURL, errors.New("http2: protocol error"))
-	require.True(s.T(), svc.isOpenAIHTTP2FallbackActive(proxyURL))
+	key, _, err := normalizeProxyURL(proxyURL)
+	require.NoError(s.T(), err)
+	svc.recordOpenAIHTTP2Failure(service.HTTPUpstreamProfileOpenAI, upstreamProtocolModeOpenAIH2, key, errors.New("http2: protocol error"))
+	require.True(s.T(), svc.isOpenAIHTTP2FallbackActive(key))
 
-	entry, err := svc.getClientEntry(proxyURL, 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
+	entry, err := svc.getClientEntry(svc.getIsolationMode(), proxyURL, 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
 	require.NoError(s.T(), err)
 	transport, ok := entry.client.Transport.(*http.Transport)
 	require.True(s.T(), ok, "expected *http.Transport")

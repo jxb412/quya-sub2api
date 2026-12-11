@@ -84,6 +84,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	if account == nil {
 		return errors.New("account is nil")
 	}
+	account, err := s.bindQuyaConversationProxy(ctx, c, account, firstClientMessage)
+	if err != nil {
+		return NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "conversation proxy unavailable", err)
+	}
 	zeroPromptInjection := openAIZeroPromptInjection(c)
 	// A handler may reuse the same gin context across account failover attempts.
 	// Never let an OAuth attempt's response aliases leak into the next account.
@@ -240,6 +244,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	}
 
 	parseClientPayload := func(turn int, raw []byte) (openAIWSClientPayload, error) {
+		if turn > 1 {
+			if err := s.checkQuyaWebSocketIdentity(ctx, account, c, raw); err != nil {
+				return openAIWSClientPayload{}, err
+			}
+		}
 		trimmed := bytes.TrimSpace(raw)
 		if len(trimmed) == 0 {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "empty websocket request payload", nil)
@@ -920,6 +929,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			bridgeLastResponseID = ""
 			if bridgeErr == nil && (result.UpstreamTerminalEvent == "response.completed" || result.UpstreamTerminalEvent == "response.done") {
 				bridgeLastResponseID = responseID
+				s.recordQuyaProxyResponse(ctx, c, account, responseID)
 			}
 			if bridgeLastResponseID != "" && stateStore != nil {
 				ttl := s.openAIWSResponseStickyTTL()
@@ -974,12 +984,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		HeadersFactory: func(factoryCtx context.Context, headers http.Header) (http.Header, error) {
 			return s.refreshOpenAIAgentIdentityHeaders(factoryCtx, account, headers)
 		},
-		ProxyURL: func() string {
-			if account.ProxyID != nil && account.Proxy != nil {
-				return account.Proxy.URL()
-			}
-			return ""
-		}(),
+		ProxyURL:     resolveAccountProxyURL(account),
 		ForceNewConn: false,
 	}
 	pool := s.getOpenAIWSConnPool()
@@ -2144,6 +2149,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		responseID := ""
 		if result.UpstreamTerminalEvent == "response.completed" || result.UpstreamTerminalEvent == "response.done" {
 			responseID = strings.TrimSpace(result.RequestID)
+			s.recordQuyaProxyResponse(ctx, c, account, responseID)
 		}
 		lastTurnResponseID = responseID
 		if contextWindowBoundary.WindowID != "" {

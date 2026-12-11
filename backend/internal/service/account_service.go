@@ -142,6 +142,9 @@ type AccountBillingSettingsUpdate struct {
 	ProbeEnabled, RateSyncEnabled, GroupSyncEnabled *bool
 	RateMultiplier                                  *float64
 	SetName, SetNotes                               bool
+	// An OAuth admin edit must not overwrite a concurrently rotated token or a
+	// newer pool. Background writers leave this nil and preserve the saved pool.
+	ExpectedOAuthCredentials map[string]any
 }
 
 type AccountBillingSettingsRepository interface {
@@ -258,6 +261,9 @@ func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (
 	} else {
 		account.AutoPauseOnExpired = true
 	}
+	if err := normalizeQuyaPoolForSave(account, nil); err != nil {
+		return nil, err
+	}
 	if req.Platform == PlatformOllamaCloud && req.Type != AccountTypeAPIKey {
 		return nil, errors.New("ollama_cloud accounts only support apikey credentials")
 	}
@@ -341,6 +347,7 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 	prevPlatform := account.Platform
 	prevOutboundSet := append([]string(nil), ollamaCloudOutboundModelNames(account)...)
 	prevSchedulable := ollamaCloudSchedulableBySave(account)
+	expectedOAuthCredentials := quyaPoolEditSnapshot(account, account.Type)
 
 	// 更新字段
 	if req.Name != nil {
@@ -351,10 +358,23 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 	}
 
 	if req.Credentials != nil {
-		account.Credentials = SanitizeStoredCredentials(account.Platform, *req.Credentials)
+		previous := account.Credentials
+		credentials := shallowCopyMap(*req.Credentials)
+		if _, sent := credentials[QuyaProxyPoolCredentialKey]; !sent {
+			if pool, ok := previous[QuyaProxyPoolCredentialKey]; ok {
+				credentials[QuyaProxyPoolCredentialKey] = pool
+			}
+		}
+		account.Credentials = SanitizeStoredCredentials(account.Platform, credentials)
+		if err := normalizeQuyaPoolForSave(account, previous); err != nil {
+			return nil, err
+		}
 	}
 
 	if req.Extra != nil {
+		if err := rejectQuyaPoolInExtra(*req.Extra); err != nil {
+			return nil, err
+		}
 		extra := make(map[string]any, len(*req.Extra))
 		for key, value := range *req.Extra {
 			extra[key] = value
@@ -407,7 +427,15 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 	}
 
 	// 执行更新
-	if err := s.accountRepo.Update(ctx, account); err != nil {
+	if updater, ok := s.accountRepo.(AccountBillingSettingsRepository); ok && expectedOAuthCredentials != nil {
+		err = updater.UpdateWithAccountBillingSettings(ctx, account, AccountBillingSettingsUpdate{
+			ExpectedOAuthCredentials: expectedOAuthCredentials,
+			RateMultiplier:           account.RateMultiplier, SetName: true, SetNotes: true,
+		})
+	} else {
+		err = s.accountRepo.Update(ctx, account)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("update account: %w", err)
 	}
 

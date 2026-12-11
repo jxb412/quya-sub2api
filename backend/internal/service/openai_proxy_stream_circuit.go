@@ -247,6 +247,11 @@ func openAIProxyStreamCircuitKeyForAccount(account *Account) (openAIProxyStreamC
 		account.ProxyID == nil || *account.ProxyID <= 0 {
 		return openAIProxyStreamCircuitKey{}, false
 	}
+	// The configured static proxy is not the route of a pooled conversation.
+	pool, _ := account.Credentials[QuyaProxyPoolCredentialKey].(map[string]any)
+	if enabled, _ := pool["enabled"].(bool); enabled {
+		return openAIProxyStreamCircuitKey{}, false
+	}
 	return openAIProxyStreamCircuitKey{accountID: account.ID, proxyID: *account.ProxyID}, true
 }
 

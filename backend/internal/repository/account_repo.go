@@ -26,6 +26,7 @@ import (
 	dbpredicate "github.com/Wei-Shaw/sub2api/ent/predicate"
 	dbproxy "github.com/Wei-Shaw/sub2api/ent/proxy"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -530,6 +531,10 @@ func (r *accountRepository) updateLockedAccount(
 		return nil, err
 	}
 	account.Extra = extra
+	// The probe merge above holds the account row lock until commit.
+	if err := guardQuyaPoolCredentialWrite(ctx, client, account, settings.ExpectedOAuthCredentials); err != nil {
+		return nil, err
+	}
 
 	schedulable := account.Schedulable
 	if account.Status == service.StatusError {
@@ -616,6 +621,48 @@ func (r *accountRepository) updateLockedAccount(
 	builder.SetNillableParentAccountID(account.ParentAccountID)
 
 	return builder.Save(ctx)
+}
+
+func guardQuyaPoolCredentialWrite(ctx context.Context, client *dbent.Client, account *service.Account, expected map[string]any) error {
+	if expected != nil {
+		_, previouslyConfigured := expected[service.QuyaProxyPoolCredentialKey]
+		_, nowConfigured := account.Credentials[service.QuyaProxyPoolCredentialKey]
+		snapshot, err := json.Marshal(expected)
+		if err != nil {
+			return err
+		}
+		var current bool
+		// Apply the additional conflict check only when the edit or the
+		// current database row contains a pool, including concurrent enables.
+		const query = `SELECT credentials = $2::jsonb OR (NOT $3 AND NOT (credentials ? 'quya_proxy_pool')) FROM accounts WHERE id = $1`
+		if err := scanSingleRow(ctx, client, query, []any{account.ID, string(snapshot), previouslyConfigured || nowConfigured}, &current); err != nil {
+			return err
+		}
+		if !current {
+			return infraerrors.Conflict("ACCOUNT_CREDENTIALS_CHANGED", "account credentials changed during the edit; reload and retry")
+		}
+		return nil
+	}
+	if !account.IsOpenAIOAuth() || account.IsCredentialShadow() {
+		return nil
+	}
+	// Background whole-account updates (e.g. status changes or CRS sync) do
+	// not own this field. Use the locked row's private settings.
+	var raw []byte
+	if err := scanSingleRow(ctx, client, "SELECT credentials -> 'quya_proxy_pool' FROM accounts WHERE id = $1", []any{account.ID}, &raw); err != nil {
+		return err
+	}
+	account.Credentials = copyJSONMap(normalizeJSONMap(account.Credentials))
+	if len(raw) == 0 {
+		delete(account.Credentials, service.QuyaProxyPoolCredentialKey)
+		return nil
+	}
+	var pool any
+	if err := json.Unmarshal(raw, &pool); err != nil {
+		return err
+	}
+	account.Credentials[service.QuyaProxyPoolCredentialKey] = pool
+	return nil
 }
 
 func lockAndMergeAccountProbeExtra(
@@ -889,7 +936,11 @@ func (r *accountRepository) UpdateCredentials(ctx context.Context, id int64, cre
 	result, err := client.ExecContext(ctx, `
 		UPDATE accounts
 		SET
-			credentials = $1::jsonb,
+			-- Token refresh and identity maintenance do not own proxy settings.
+			-- Preserve the actual row value even if a concurrent admin edit
+			-- changed it after the refresher loaded its account snapshot.
+			credentials = ($1::jsonb - 'quya_proxy_pool') || CASE WHEN credentials ? 'quya_proxy_pool'
+				THEN jsonb_build_object('quya_proxy_pool', credentials -> 'quya_proxy_pool') ELSE '{}'::jsonb END,
 			extra = CASE
 				-- 正确性依赖（非防御）：OpenCode 分支必须先于 Ollama 分支求值。两分支
 				-- 的 WHEN 并不互斥：Ollama 分支的守卫是宽谓词——NOT(ollamaMatch(old)
@@ -1680,7 +1731,15 @@ func (r *accountRepository) updateOAuthCredentialsIfUnchanged(
 	if err != nil {
 		return false, err
 	}
-	credentialsJSON, err := json.Marshal(normalizeJSONMap(credentials))
+	// CAS ensures the expected row is current. An OAuth response can rotate
+	// tokens but must never add, remove or overwrite admin-owned proxy secrets.
+	credentials = copyJSONMap(normalizeJSONMap(credentials))
+	if pool, ok := expectedCredentials[service.QuyaProxyPoolCredentialKey]; ok {
+		credentials[service.QuyaProxyPoolCredentialKey] = pool
+	} else {
+		delete(credentials, service.QuyaProxyPoolCredentialKey)
+	}
+	credentialsJSON, err := json.Marshal(credentials)
 	if err != nil {
 		return false, err
 	}

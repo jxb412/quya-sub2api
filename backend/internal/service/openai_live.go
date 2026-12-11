@@ -17,6 +17,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	coderws "github.com/coder/websocket"
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
@@ -123,6 +124,7 @@ func ValidateLiveCallRequest(request *LiveCallRequest) error {
 // 调度器持有的普通账号槽位会被同一个 Live 租约原子接替。
 func (s *OpenAIGatewayService) CreateLiveCall(
 	ctx context.Context,
+	c *gin.Context,
 	request *LiveCallRequest,
 	identity LiveCallIdentity,
 	userMaxConcurrency int,
@@ -182,6 +184,11 @@ func (s *OpenAIGatewayService) CreateLiveCall(
 			}
 			return nil, modErr
 		}
+		account, err = s.bindQuyaConversationProxy(ctx, c, account, request.Session)
+		if err != nil {
+			selection.ReleaseFunc()
+			return nil, ErrLiveUnavailable
+		}
 		leaseID := generateRequestID()
 		acquired, acquireErr := liveCache.AcquireLiveLease(
 			ctx,
@@ -235,6 +242,11 @@ func (s *OpenAIGatewayService) CreateLiveCall(
 			IPAddress:             identity.IPAddress,
 			InboundEndpoint:       identity.InboundEndpoint,
 			AttestationCiphertext: attestationCiphertext,
+		}
+		if binding := account.conversationProxy; binding != nil {
+			record.ProxyPoolScope = binding.scope
+			record.ProxyPoolIdentity = binding.identity
+			record.ProxyPoolEndpointHash = hashLiveCallID(binding.url)
 		}
 		mappingTTL := s.liveMaxSessionDuration() + 5*time.Minute
 		if saveErr := store.SaveLiveCall(ctx, record, mappingTTL); saveErr != nil {
@@ -452,13 +464,23 @@ func (s *OpenAIGatewayService) dialLiveSideband(ctx context.Context, record *Liv
 	if account == nil || !account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityLive) {
 		return nil, ErrLiveUnavailable
 	}
+	account, err = s.restoreLiveProxyBinding(ctx, account, record)
+	if err != nil {
+		return nil, err
+	}
 	headers, err := s.liveSidebandHeaders(ctx, account, record)
 	if err != nil {
 		return nil, err
 	}
 	target := strings.TrimRight(chatGPTLiveSidebandBaseURL, "/") + "/" + url.PathEscape(record.CallID)
+	if account.conversationProxy != nil {
+		ctx = WithQuyaProxyPoolBound(ctx)
+	}
 	conn, status, _, err := s.getOpenAIWSPassthroughDialer().Dial(ctx, target, headers, resolveAccountProxyURL(account))
 	if err != nil {
+		if account.conversationProxy != nil {
+			return nil, ErrLiveUnavailable
+		}
 		return nil, fmt.Errorf("dial live sideband (status %d): %w", status, err)
 	}
 	raw, ok := conn.(liveFrameConn)
@@ -467,6 +489,29 @@ func (s *OpenAIGatewayService) dialLiveSideband(ctx context.Context, record *Liv
 		return nil, errors.New("live sideband transport does not support raw frames")
 	}
 	return raw, nil
+}
+
+// The observer and reconnecting clients can run on another gateway. Recover
+// the creating request's binding, then verify the endpoint before dialing.
+func (s *OpenAIGatewayService) restoreLiveProxyBinding(ctx context.Context, account *Account, record *LiveCallRecord) (*Account, error) {
+	pool, err := ReadQuyaProxyPool(account)
+	if err != nil {
+		return nil, ErrLiveUnavailable
+	}
+	if pool == nil {
+		if record.ProxyPoolScope != "" || record.ProxyPoolIdentity != "" || record.ProxyPoolEndpointHash != "" {
+			return nil, ErrLiveUnavailable
+		}
+		return account, nil
+	}
+	if record.ProxyPoolScope != pool.Scope || record.ProxyPoolIdentity == "" || record.ProxyPoolEndpointHash == "" {
+		return nil, ErrLiveUnavailable
+	}
+	bound, err := s.bindQuyaProxyIdentity(ctx, account, pool, record.ProxyPoolIdentity)
+	if err != nil || hashLiveCallID(bound.conversationProxy.url) != record.ProxyPoolEndpointHash {
+		return nil, ErrLiveUnavailable
+	}
+	return bound, nil
 }
 
 func (s *OpenAIGatewayService) GetLiveCallForIdentity(

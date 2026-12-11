@@ -82,18 +82,20 @@ func (c *liveTestFrameConn) Close() error {
 }
 
 type liveTestDialer struct {
-	conn    *liveTestFrameConn
-	url     string
-	headers http.Header
+	conn     *liveTestFrameConn
+	url      string
+	headers  http.Header
+	proxyURL string
 }
 
 func (d *liveTestDialer) Dial(
 	_ context.Context,
 	wsURL string,
 	headers http.Header,
-	_ string,
+	proxyURL string,
 ) (openAIWSClientConn, int, http.Header, error) {
 	d.url = wsURL
+	d.proxyURL = proxyURL
 	d.headers = headers.Clone()
 	return d.conn, http.StatusSwitchingProtocols, nil, nil
 }

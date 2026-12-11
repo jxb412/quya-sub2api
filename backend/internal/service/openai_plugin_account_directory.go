@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 )
@@ -109,6 +110,10 @@ func accountReadableSnapshotJSON(account *Account) []byte {
 	}
 	clone := *account
 	clone.Credentials = nil
+	if _, hasPool := clone.Extra[QuyaProxyPoolCredentialKey]; hasPool {
+		clone.Extra = maps.Clone(clone.Extra)
+		delete(clone.Extra, QuyaProxyPoolCredentialKey)
+	}
 	clone.Groups = nil
 	clone.AccountGroups = nil
 	data, err := json.Marshal(&clone)

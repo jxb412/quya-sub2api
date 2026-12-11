@@ -79,6 +79,24 @@ func TestListPluginAccounts_ScopeAndSchedulable(t *testing.T) {
 	assert.Contains(t, string(got[2].MetadataJSON), "429 from upstream", "pause reason must be readable in metadata")
 }
 
+func TestQuyaProxyPoolPluginDirectory(t *testing.T) {
+	raw := map[string]any{"enabled": true, "urls": []string{"http://pool:secret@private-host:8080"}}
+	account := quyaPoolTestAccount(raw)
+	account.ID = 41
+	account.Extra = map[string]any{QuyaProxyPoolCredentialKey: raw}
+	snapshot := string(accountReadableSnapshotJSON(account))
+	require.NotContains(t, snapshot, "private-host")
+	require.NotContains(t, snapshot, "pool:secret")
+	svc := &OpenAIGatewayService{accountRepo: &liveTestAccountRepo{account: account}}
+	scope := newPluginAccountScope(pluginAccountScopeEntry{Platform: PlatformOpenAI, AccountType: AccountTypeOAuth})
+	account.Credentials["access_token"] = "access-token-for-background-probe"
+	account.Credentials["chatgpt_account_id"] = "test-account"
+	identity, err := svc.ResolvePluginOutboundIdentity(context.Background(), scope, account.ID)
+	require.NoError(t, err)
+	require.NotNil(t, identity)
+	require.Equal(t, "", identity.ProxyURL)
+}
+
 // TestAccountReadableSnapshot_DenylistTripwire fails whenever a new EXPORTED field
 // is added to Account without being classified as either safe-to-expose or
 // stripped by accountReadableSnapshotJSON. Because the snapshot is a denylist, a

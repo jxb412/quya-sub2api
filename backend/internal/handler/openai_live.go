@@ -120,7 +120,7 @@ func (h *OpenAIGatewayHandler) Live(c *gin.Context) {
 		}
 		return nil
 	})
-	created, err := h.gatewayService.CreateLiveCall(liveCtx, request, identity, subject.Concurrency)
+	created, err := h.gatewayService.CreateLiveCall(liveCtx, c, request, identity, subject.Concurrency)
 	if err != nil {
 		var modBlocked *accountModerationBlockedError
 		if errors.As(err, &modBlocked) && modBlocked.decision != nil {

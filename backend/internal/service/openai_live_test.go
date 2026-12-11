@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -13,12 +14,14 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	coderws "github.com/coder/websocket"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
 type liveHTTPUpstreamStub struct {
-	request *http.Request
-	body    []byte
+	request  *http.Request
+	body     []byte
+	proxyURL string
 }
 
 type liveAttestationStub struct {
@@ -36,11 +39,12 @@ func (s liveAttestationStub) Generate(context.Context) (string, error) {
 
 func (s *liveHTTPUpstreamStub) Do(
 	request *http.Request,
-	_ string,
+	proxyURL string,
 	_ int64,
 	_ int,
 ) (*http.Response, error) {
 	s.request = request
+	s.proxyURL = proxyURL
 	body, err := io.ReadAll(request.Body)
 	if err != nil {
 		return nil, err
@@ -53,6 +57,67 @@ func (s *liveHTTPUpstreamStub) Do(
 		},
 		Body: io.NopCloser(strings.NewReader("v=0\r\n")),
 	}, nil
+}
+
+type livePoolTestCache struct {
+	*liveTestStore
+	lastIdentity string
+	index        int
+}
+
+func (s *livePoolTestCache) BindQuyaProxy(_ context.Context, _ int64, _, _, identity string, urls []string) (string, error) {
+	s.lastIdentity = identity
+	return urls[s.index], nil
+}
+
+func TestQuyaProxyPoolLiveCreateAndReconnectUseSameEgress(t *testing.T) {
+	urls := []string{"socks5h://user:secret@pool-a:1080", "https://pool-b:443"}
+	account := quyaPoolTestAccount(map[string]any{"enabled": true, "scope": "device", "urls": urls})
+	account.ID = 12
+	account.Credentials["access_token"] = "test-token"
+	account.Credentials["chatgpt_account_id"] = "acct-test"
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/live", nil)
+	c.Set("api_key", &APIKey{ID: 15})
+	c.Request.Header.Set("X-Quya-Device-ID", "device-secret")
+	ctx := context.Background()
+	cache := &livePoolTestCache{liveTestStore: &liveTestStore{}}
+	upstream := &liveHTTPUpstreamStub{}
+	s := &OpenAIGatewayService{cfg: &config.Config{}, cache: cache, httpUpstream: upstream,
+		accountRepo:           &liveTestAccountRepo{account: account},
+		liveAttestationCipher: newLiveAttestationCipher(&config.Config{JWT: config.JWTConfig{Secret: "test-live-proxy"}}),
+	}
+	selected, err := s.bindQuyaConversationProxy(ctx, c, account, nil)
+	require.NoError(t, err)
+	request := &LiveCallRequest{Session: json.RawMessage(`{"model":"gpt-live"}`), SDP: "v=0"}
+	_, err = s.createUpstreamLiveCall(ctx, selected, request, "attestation")
+	require.NoError(t, err)
+	require.Equal(t, urls[0], upstream.proxyURL)
+	record := &LiveCallRecord{AccountID: account.ID, CallID: "call-test",
+		ProxyPoolScope: selected.conversationProxy.scope, ProxyPoolIdentity: selected.conversationProxy.identity,
+		ProxyPoolEndpointHash: hashLiveCallID(selected.conversationProxy.url),
+	}
+	require.NotContains(t, record.ProxyPoolIdentity, "device-secret")
+	require.NotContains(t, record.ProxyPoolEndpointHash, "secret")
+	record.AttestationCiphertext, err = s.liveAttestationCipher.Encrypt("attestation")
+	require.NoError(t, err)
+	dialer := &liveTestDialer{conn: newLiveTestFrameConn()}
+	s.openaiWSPassthroughDialer = dialer
+	_, err = s.dialLiveSideband(ctx, record)
+	require.NoError(t, err)
+	require.Equal(t, upstream.proxyURL, dialer.proxyURL)
+	require.Equal(t, record.ProxyPoolIdentity, cache.lastIdentity)
+
+	cache.index = 1
+	dialer.proxyURL = ""
+	_, err = s.dialLiveSideband(ctx, record)
+	require.ErrorIs(t, err, ErrLiveUnavailable)
+	require.Empty(t, dialer.proxyURL)
+	_, err = s.restoreLiveProxyBinding(ctx, account, &LiveCallRecord{})
+	require.ErrorIs(t, err, ErrLiveUnavailable, "an existing call must not silently move to a newly enabled pool")
+	delete(account.Credentials, QuyaProxyPoolCredentialKey)
+	_, err = s.restoreLiveProxyBinding(ctx, account, record)
+	require.ErrorIs(t, err, ErrLiveUnavailable, "a call created with a pool must never reconnect directly")
 }
 
 func (s *liveHTTPUpstreamStub) DoWithTLS(

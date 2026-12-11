@@ -133,6 +133,19 @@ func TestParse_含密码URL脱敏(t *testing.T) {
 	}
 }
 
+func TestParseHidesCredentialsOnMalformedUserinfoAndHost(t *testing.T) {
+	for _, raw := range []string{
+		"http://private-user:private-pass%Q@proxy.local:80",
+		"http://private-user:private-pass@/private-query",
+		"http://private-user:private-pass@[::broken",
+	} {
+		_, _, err := Parse(raw)
+		if err == nil || strings.Contains(err.Error(), "private-") {
+			t.Fatal("malformed proxy should return an error without credentials")
+		}
+	}
+}
+
 func TestParse_带空白的有效URL(t *testing.T) {
 	trimmed, parsed, err := Parse("  http://proxy.example.com:8080  ")
 	if err != nil {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -87,6 +88,7 @@ type openAIWSAcquireRequest struct {
 }
 
 type openAIWSHandshakeCompatibilityKey struct {
+	proxyFingerprint    [sha256.Size]byte
 	strictIdentity      string
 	betaFeatures        string
 	codexInstallationID string
@@ -2355,10 +2357,18 @@ func openAIWSAcquireCompatibility(req openAIWSAcquireRequest) openAIWSHandshakeC
 		// The adapter identity already includes all stable handshake headers.
 		// Do not reintroduce per-request tracing IDs through native fingerprint
 		// compatibility; those IDs intentionally change on the next HTTP turn.
-		return openAIWSHandshakeCompatibilityKey{strictIdentity: req.StrictIdentity}
+		return openAIWSHandshakeCompatibilityKey{strictIdentity: req.StrictIdentity, proxyFingerprint: openAIWSProxyFingerprint(req.ProxyURL)}
 	}
 	key := normalizeOpenAIWSHandshakeCompatibility(req.Account, req.Headers)
+	key.proxyFingerprint = openAIWSProxyFingerprint(req.ProxyURL)
 	return key
+}
+
+func openAIWSProxyFingerprint(proxyURL string) [sha256.Size]byte {
+	if proxyURL == "" {
+		return [sha256.Size]byte{}
+	}
+	return sha256.Sum256([]byte(proxyURL))
 }
 
 func normalizeOpenAIWSBetaFeatures(headers http.Header) string {

@@ -62,6 +62,40 @@ func TestUpdateAccount_PreservesSensitiveCredsWhenIncomingOmits(t *testing.T) {
 	require.Equal(t, "https://new.example.com", repo.account.Credentials["base_url"])
 }
 
+func TestQuyaProxyPoolAdminUpdatesPreserveStoredURLsAndValidateBeforeWriting(t *testing.T) {
+	repo := &updateAccountCredsRepoStub{account: quyaPoolTestAccount(map[string]any{
+		"enabled": true, "urls": []any{"socks5h://user:pw@proxy:1080"},
+	})}
+	repo.account.ID = 12
+	svc := &adminServiceImpl{accountRepo: repo}
+	ctx := context.Background()
+	save := func(creds map[string]any) (*Account, error) {
+		return svc.UpdateAccount(ctx, 12, &UpdateAccountInput{Credentials: creds})
+	}
+	updated, err := save(map[string]any{"model_mapping": map[string]any{"a": "b"}})
+	require.NoError(t, err)
+	pool, err := ReadQuyaProxyPool(updated)
+	require.NoError(t, err)
+	require.Equal(t, []string{"socks5h://user:pw@proxy:1080"}, pool.URLs)
+	updated, err = save(map[string]any{QuyaProxyPoolCredentialKey: map[string]any{
+		"enabled": true, "scope": "conversation", "selection": "round_robin", "url_count": 1,
+	}})
+	require.NoError(t, err)
+	pool, err = ReadQuyaProxyPool(updated)
+	require.NoError(t, err)
+	require.Equal(t, []string{"socks5h://user:pw@proxy:1080"}, pool.URLs)
+	require.Equal(t, "conversation", pool.Scope)
+	require.Equal(t, "round_robin", pool.Selection)
+	_, err = save(map[string]any{QuyaProxyPoolCredentialKey: map[string]any{"enabled": true, "urls": []any{}}})
+	require.Error(t, err)
+	require.Equal(t, 2, repo.updateCalls)
+	_, err = svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{
+		AccountIDs: []int64{12, 13}, Credentials: map[string]any{QuyaProxyPoolCredentialKey: map[string]any{"enabled": false}},
+	})
+	require.Error(t, err)
+	require.Error(t, svc.UpdateAccountExtra(ctx, 12, map[string]any{QuyaProxyPoolCredentialKey: "pw"}))
+}
+
 func TestUpdateAccount_ExplicitNewTokenOverwrites(t *testing.T) {
 	accountID := int64(203)
 	repo := &updateAccountCredsRepoStub{

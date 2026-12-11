@@ -1655,6 +1655,14 @@ func filterSchedulerCredentials(credentials map[string]any) map[string]any {
 		// 在快照态丢失协议配置（如绕过非 APIKey 多协议账号防入池守卫）。
 		"account_mode", "api_protocol", "api_base_urls"}
 	filtered := make(map[string]any)
+	// An active pool requires hydration before forwarding. Presence without
+	// URLs makes the runtime fail closed if passed this metadata by mistake.
+	if raw, exists := credentials[service.QuyaProxyPoolCredentialKey]; exists {
+		pool, _ := raw.(map[string]any)
+		if enabled, valid := pool["enabled"].(bool); enabled || !valid {
+			filtered[service.QuyaProxyPoolCredentialKey] = map[string]any{"enabled": true}
+		}
+	}
 	for _, key := range keys {
 		if value, ok := credentials[key]; ok && value != nil {
 			filtered[key] = value

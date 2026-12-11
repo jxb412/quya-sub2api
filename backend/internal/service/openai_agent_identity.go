@@ -181,10 +181,7 @@ func registerAgentIdentityTask(ctx context.Context, account *Account) (string, e
 	if err != nil {
 		return "", err
 	}
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
-	}
+	proxyURL := resolveAccountProxyURL(account)
 	client, err := httpclient.GetClient(httpclient.Options{
 		ProxyURL:              proxyURL,
 		Timeout:               agentIdentityTaskRegistrationTimeout,
@@ -292,7 +289,13 @@ func ensureAgentIdentityTaskForAccount(ctx context.Context, repo AccountReposito
 	if currentTaskID != "" && (expectedTaskID == "" || currentTaskID != expectedTaskID) {
 		return nil
 	}
-	newTaskID, err := registerAgentIdentityTask(ctx, credAccount)
+	registrationAccount := credAccount
+	if account.conversationProxy != nil && account != credAccount {
+		fresh := *credAccount
+		fresh.conversationProxy = account.conversationProxy
+		registrationAccount = &fresh
+	}
+	newTaskID, err := registerAgentIdentityTask(ctx, registrationAccount)
 	if err != nil {
 		return err
 	}

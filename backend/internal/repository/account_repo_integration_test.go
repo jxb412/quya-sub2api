@@ -233,9 +233,11 @@ func (s *AccountRepoSuite) TestUpdate_SyncSchedulerSnapshotOnCredentialsChange()
 func (s *AccountRepoSuite) TestUpdateCredentials_SyncsSnapshotAndDurableOutbox() {
 	account := mustCreateAccount(s.T(), s.client, &service.Account{
 		Name:        "sync-refresh-credentials",
+		Platform:    service.PlatformOpenAI,
+		Type:        service.AccountTypeOAuth,
 		Status:      service.StatusActive,
 		Schedulable: true,
-		Credentials: map[string]any{"access_token": "old-token"},
+		Credentials: map[string]any{"access_token": "old-token", service.QuyaProxyPoolCredentialKey: map[string]any{"enabled": true, "urls": []string{"https://current.example:443"}}},
 	})
 	cacheRecorder := &schedulerCacheRecorder{}
 	s.repo.schedulerCache = cacheRecorder
@@ -246,6 +248,8 @@ func (s *AccountRepoSuite) TestUpdateCredentials_SyncsSnapshotAndDurableOutbox()
 
 	s.Require().Len(cacheRecorder.setAccounts, 1)
 	s.Require().Equal("new-token", cacheRecorder.setAccounts[0].GetCredential("access_token"))
+	pool := cacheRecorder.setAccounts[0].Credentials[service.QuyaProxyPoolCredentialKey].(map[string]any)
+	s.Require().Equal([]any{"https://current.example:443"}, pool["urls"])
 	var outboxCount int
 	err = scanSingleRow(
 		s.ctx,
@@ -256,6 +260,67 @@ func (s *AccountRepoSuite) TestUpdateCredentials_SyncsSnapshotAndDurableOutbox()
 	)
 	s.Require().NoError(err)
 	s.Require().Equal(1, outboxCount)
+}
+
+func (s *AccountRepoSuite) TestQuyaProxyPoolCredentialRace() {
+	poolKey := service.QuyaProxyPoolCredentialKey
+	account := mustCreateAccount(s.T(), s.client, &service.Account{
+		Name: "race", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "before", poolKey: map[string]any{
+			"enabled": true, "urls": []string{"https://pool-a:443"},
+		}},
+	})
+	stale, err := s.repo.GetByID(s.ctx, account.ID)
+	s.Require().NoError(err)
+	expected := copyJSONMap(stale.Credentials)
+	s.Require().NoError(s.repo.UpdateCredentials(s.ctx, account.ID, map[string]any{"access_token": "rotated"}))
+	stale.Credentials[poolKey] = map[string]any{"enabled": true, "urls": []string{"https://pool-b:443"}}
+	err = s.repo.UpdateWithAccountBillingSettings(s.ctx, stale, service.AccountBillingSettingsUpdate{ExpectedOAuthCredentials: expected})
+	s.Require().ErrorContains(err, "changed during the edit")
+	current, err := s.repo.GetByID(s.ctx, account.ID)
+	s.Require().NoError(err)
+	s.Require().Equal("rotated", current.GetCredential("access_token"))
+	pool, err := service.ReadQuyaProxyPool(current)
+	s.Require().NoError(err)
+	s.Require().Equal([]string{"https://pool-a:443"}, pool.URLs)
+
+	expected = copyJSONMap(current.Credentials)
+	current.Credentials[poolKey] = map[string]any{"enabled": true, "urls": []string{"https://pool-b:443"}}
+	s.Require().NoError(s.repo.UpdateWithAccountBillingSettings(s.ctx, current, service.AccountBillingSettingsUpdate{ExpectedOAuthCredentials: expected}))
+	// A stale background writer must preserve the newly saved pool.
+	stale.Credentials = expected
+	s.Require().NoError(s.repo.Update(s.ctx, stale))
+	refetched, err := s.repo.GetByID(s.ctx, account.ID)
+	s.Require().NoError(err)
+	pool, err = service.ReadQuyaProxyPool(refetched)
+	s.Require().NoError(err)
+	s.Require().Equal([]string{"https://pool-b:443"}, pool.URLs)
+}
+
+func (s *AccountRepoSuite) TestQuyaProxyPoolConcurrentFirstEnable() {
+	account := mustCreateAccount(s.T(), s.client, &service.Account{
+		Name: "concurrent-enable", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "original"},
+	})
+	stale, err := s.repo.GetByID(s.ctx, account.ID)
+	s.Require().NoError(err)
+	expected := copyJSONMap(stale.Credentials)
+	s.Require().NoError(s.repo.UpdateCredentials(s.ctx, account.ID, map[string]any{"access_token": "rotated"}))
+	// Legacy credential-only edits retain the original conflict behavior.
+	stale.Credentials = map[string]any{"access_token": "reauthorized"}
+	s.Require().NoError(s.repo.UpdateWithAccountBillingSettings(s.ctx, stale, service.AccountBillingSettingsUpdate{ExpectedOAuthCredentials: expected}))
+	expected = copyJSONMap(stale.Credentials)
+	enabled := *stale
+	enabled.Credentials = copyJSONMap(stale.Credentials)
+	enabled.Credentials[service.QuyaProxyPoolCredentialKey] = map[string]any{"enabled": true, "urls": []string{"https://pool:443"}}
+	s.Require().NoError(s.repo.UpdateWithAccountBillingSettings(s.ctx, &enabled, service.AccountBillingSettingsUpdate{ExpectedOAuthCredentials: expected}))
+	// An edit loaded before the first enable must not erase the pool.
+	s.Require().ErrorContains(s.repo.UpdateWithAccountBillingSettings(s.ctx, stale, service.AccountBillingSettingsUpdate{ExpectedOAuthCredentials: expected}), "changed during the edit")
+	latest, err := s.repo.GetByID(s.ctx, account.ID)
+	s.Require().NoError(err)
+	pool, err := service.ReadQuyaProxyPool(latest)
+	s.Require().NoError(err)
+	s.Require().Equal([]string{"https://pool:443"}, pool.URLs)
 }
 
 func (s *AccountRepoSuite) TestDelete() {

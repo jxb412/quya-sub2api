@@ -28,6 +28,9 @@ func TestGatewayCacheLiveCallIdentityAndController(t *testing.T) {
 		LeaseID:               "lease",
 		Model:                 "gpt-live-test",
 		AttestationCiphertext: "encrypted-attestation",
+		ProxyPoolScope:        service.QuyaProxyPoolScopeDevice,
+		ProxyPoolIdentity:     proxyCacheDigest("live-device"),
+		ProxyPoolEndpointHash: proxyCacheDigest("https://user:secret@proxy:443"),
 		CreatedAt:             time.Now(),
 		ExpiresAt:             time.Now().Add(time.Hour),
 		Controller:            service.LiveControllerPending,
@@ -39,6 +42,9 @@ func TestGatewayCacheLiveCallIdentityAndController(t *testing.T) {
 	require.Equal(t, record.CallID, loaded.CallID)
 	require.Equal(t, record.AccountID, loaded.AccountID)
 	require.Equal(t, record.AttestationCiphertext, loaded.AttestationCiphertext)
+	require.Equal(t, record.ProxyPoolScope, loaded.ProxyPoolScope)
+	require.Equal(t, record.ProxyPoolIdentity, loaded.ProxyPoolIdentity)
+	require.Equal(t, record.ProxyPoolEndpointHash, loaded.ProxyPoolEndpointHash)
 
 	claimed, err := cache.ClaimLiveController(context.Background(), record.CallHash, service.LiveControllerObserver, "observer-1")
 	require.NoError(t, err)

@@ -597,6 +597,10 @@ func opsUpstreamProxyAttribution(account *Account) (*int64, string) {
 	if account == nil {
 		return nil, opsProxyNameUnknown
 	}
+	if account.conversationProxy != nil {
+		// Pool endpoints do not have a durable proxies table ID.
+		return nil, opsProxyNameUnknown
+	}
 	if account.ProxyID == nil || account.Proxy == nil {
 		return nil, opsProxyNameDirect
 	}

@@ -68,6 +68,10 @@ type LiveCallRecord struct {
 	InboundEndpoint string
 	// AttestationCiphertext 仅用于让同一会话的 Sideband 复用创建时的证明。
 	AttestationCiphertext string
+	// Reconstruct the same egress on any instance without storing proxy URLs.
+	ProxyPoolScope        string
+	ProxyPoolIdentity     string
+	ProxyPoolEndpointHash string
 }
 
 type LiveCallCreated struct {

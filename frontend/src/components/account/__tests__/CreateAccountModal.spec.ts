@@ -225,6 +225,32 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('submits a conversation proxy pool on OpenAI OAuth import only', async () => {
+    const wrapper = mountModal()
+    const toggle = '[data-testid="proxy-pool-enabled"]'
+    expect(wrapper.find(toggle).exists()).toBe(false)
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.find(toggle).exists()).toBe(false)
+    await selectButtonByText(wrapper, 'admin.accounts.types.chatgptOauth')
+    await wrapper.get(toggle).setValue(true)
+    await wrapper.get('[data-testid="proxy-pool-scope"]').setValue('conversation')
+    await wrapper.get('[data-testid="proxy-pool-selection"]').setValue('round_robin')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('test')
+    await wrapper.get('[data-testid="proxy-pool-addresses"]').setValue('ftp://a.test:21')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    expect(wrapper.find('[data-testid="import-codex-session"]').exists()).toBe(false)
+    const urls = ['http://a.test:80', 'https://example:pw%40d@[2001:db8::1]:443/', 'socks5://c.test:1080', 'socks5h://d.test:1080']
+    await wrapper.get('[data-testid="proxy-pool-addresses"]').setValue(urls.join('\n'))
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
+    await flushPromises()
+    expect(importCodexSessionMock.mock.calls[0]?.[0]?.credential_extras?.quya_proxy_pool).toEqual({
+      enabled: true, scope: 'conversation', selection: 'round_robin', urls
+    })
+    wrapper.unmount()
+  })
+
   it('uses legacy OAuth 429 defaults on Codex import', async () => {
     const wrapper = await openCodexImportStep()
     await wrapper.get('[data-testid="import-codex-session"]').trigger('click')

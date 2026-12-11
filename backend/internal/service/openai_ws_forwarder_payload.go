@@ -196,6 +196,7 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 		"soft_routing_hint",
 	)
 
+	stripQuyaProxyIdentityHeaders(headers)
 	return headers, sessionResolution, nil
 }
 

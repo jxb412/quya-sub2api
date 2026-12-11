@@ -89,6 +89,8 @@ type Account struct {
 	headerOverrideCacheRawSig         uint64
 	// Non-nil only on a read-only view passed to an image error classifier.
 	imagePolicySource *Account
+	// Set only on a request-local copy after a successful proxy pool binding.
+	conversationProxy *quyaConversationProxy
 }
 
 type OpenAIEndpointCapability string

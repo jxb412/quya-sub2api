@@ -1,10 +1,30 @@
 package dto
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
+
+func TestQuyaProxyPoolDetailAndListNeverIncludeURLs(t *testing.T) {
+	pool := map[string]any{"enabled": true, "urls": []any{"socks5h://proxy-user:hush@secret-host:1080"}}
+	account := &service.Account{Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{service.QuyaProxyPoolCredentialKey: pool},
+		Extra:       map[string]any{service.QuyaProxyPoolCredentialKey: pool},
+	}
+	detail := AccountFromService(account)
+	for _, dto := range []any{detail, AccountListItemFromAccount(detail)} {
+		b, err := json.Marshal(dto)
+		require.NoError(t, err)
+		require.NotContains(t, string(b), "secret-host")
+		require.NotContains(t, string(b), "hush")
+		require.NotContains(t, string(b), "proxy-user")
+	}
+	require.Equal(t, map[string]any{"enabled": true, "scope": "device", "selection": "random", "url_count": 1}, detail.Credentials[service.QuyaProxyPoolCredentialKey])
+	require.True(t, detail.CredentialsStatus["has_quya_proxy_pool"])
+}
 
 func TestRedactCredentials_NilInput(t *testing.T) {
 	out, status := RedactCredentials(nil)

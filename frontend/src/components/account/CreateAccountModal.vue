@@ -3381,6 +3381,7 @@
         </div>
         <ProxySelector v-model="form.proxy_id" :proxies="proxies" />
       </div>
+      <AccountProxyPoolField v-if="supportsProxyPool(form.platform, form.type)" v-model="proxyPool" />
 
       <UpstreamRequestIdHeaderField
         v-model="upstreamRequestIdHeader"
@@ -4467,6 +4468,8 @@ import {
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
+import AccountProxyPoolField from './AccountProxyPoolField.vue'
+import { proxyPoolCredentialPatch, readProxyPool, supportsProxyPool, validateProxyPool } from './accountProxyPool'
 import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
@@ -4701,6 +4704,7 @@ interface TempUnschedRuleForm {
 
 // State
 const step = ref(1)
+const proxyPool = ref(readProxyPool())
 const submitting = ref(false)
 const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_account'>('oauth-based') // UI selection for account category
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
@@ -5501,6 +5505,7 @@ watch(
 watch(
   [accountCategory, addMethod, antigravityAccountType, () => form.platform],
   ([category, method, agType]) => {
+    if (form.platform !== 'openai' || category !== 'oauth-based') proxyPool.value = readProxyPool()
     // Antigravity upstream 类型（实际创建为 apikey）
     if (form.platform === 'antigravity' && agType === 'upstream') {
       form.type = 'apikey'
@@ -6019,6 +6024,7 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 
 // Methods
 const resetForm = () => {
+  proxyPool.value = readProxyPool()
   step.value = 1
   form.name = ''
   form.notes = ''
@@ -6388,6 +6394,11 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
+  const poolError = supportsProxyPool(form.platform, form.type) && validateProxyPool(proxyPool.value)
+  if (poolError) {
+    appStore.showError(t('admin.accounts.proxyPool.' + poolError.key, { line: poolError.line ?? 0 }))
+    return
+  }
   if (form.platform === 'openai' && accountCategory.value === 'oauth-based' && !validOpenAIOAuth429RetryCount(openAIOAuth429Policy.retryCount)) {
     appStore.showError(t('admin.accounts.openai.oauth429RetryCountInvalid'))
     return
@@ -7158,7 +7169,7 @@ const handleOpenAIExchange = async (authCode: string) => {
         notes: form.notes,
         platform: 'openai',
         type: 'oauth',
-        credentials,
+        credentials: { ...credentials, ...proxyPoolCredentialPatch(proxyPool.value) },
         extra: withUpstreamRequestIdHeader(extra),
         proxy_id: form.proxy_id,
         concurrency: form.concurrency,
@@ -7187,7 +7198,7 @@ const handleOpenAIExchange = async (authCode: string) => {
 const OPENAI_MOBILE_RT_CLIENT_ID = 'app_LlGpXReQgckcGGUo2JrYvtJK'
 
 const buildOpenAICodexImportCredentialExtras = (): Record<string, unknown> | null => {
-  const credentials: Record<string, unknown> = {}
+  const credentials = proxyPoolCredentialPatch(proxyPool.value)
   if (!isOpenAIModelRestrictionDisabled.value) {
     const modelMapping = buildModelMappingObject(modelRestrictionMode.value, allowedModels.value, modelMappings.value)
     if (modelMapping) {
@@ -7439,7 +7450,7 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
             notes: form.notes,
             platform: 'openai',
             type: 'oauth',
-            credentials,
+            credentials: { ...credentials, ...proxyPoolCredentialPatch(proxyPool.value) },
             extra: withUpstreamRequestIdHeader(extra),
             proxy_id: form.proxy_id,
             concurrency: form.concurrency,

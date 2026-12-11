@@ -155,6 +155,10 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 }
 
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
+	account, err := s.bindQuyaConversationProxy(ctx, c, account, body)
+	if err != nil {
+		return nil, err
+	}
 	if explicitOpenAIImageRejectionScope(account, body, "") {
 		ctx = withOpenAIImageRejectionPolicy(ctx)
 		// Buffered SSE has only the Gin context. Limit this hint to this forward
@@ -165,9 +169,23 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			defer c.Set(openAIImageRejectionGinKey, previous)
 		}
 	}
-	return s.withOpenAIHTTPWSPolicy(ctx, c, account, body, APIProtocolResponses, "", func(ctx context.Context) (*OpenAIForwardResult, error) {
+	result, err := s.withOpenAIHTTPWSPolicy(ctx, c, account, body, APIProtocolResponses, "", func(ctx context.Context) (*OpenAIForwardResult, error) {
 		return s.forwardOpenAIPrepared(ctx, c, account, body)
 	})
+	if err == nil && result != nil {
+		s.recordQuyaProxyResponse(ctx, c, account, result.ResponseID)
+	}
+	return result, err
+}
+
+// A binding write after the terminal response cannot justify replaying generation.
+func (s *OpenAIGatewayService) recordQuyaProxyResponse(ctx context.Context, c *gin.Context, account *Account, responseID string) {
+	if account == nil || account.conversationProxy == nil || account.conversationProxy.scope != QuyaProxyPoolScopeConversation || responseID == "" {
+		return
+	}
+	if err := s.rememberQuyaProxyResponse(ctx, c, account, responseID); err != nil {
+		logger.LegacyPrintf("service.openai_gateway", "could not save conversation proxy binding for response account=%d", account.ID)
+	}
 }
 
 // Decide from the client's original turn, before a transport adds image tools.
@@ -186,12 +204,20 @@ func openAIStreamPolicyAccount(c *gin.Context, account *Account) *Account {
 }
 
 func (s *OpenAIGatewayService) forwardAsChatCompletions(ctx context.Context, c *gin.Context, account *Account, body []byte, promptCacheKey, defaultMappedModel string, tenantIsolated bool) (*OpenAIForwardResult, error) {
+	account, err := s.bindQuyaConversationProxy(ctx, c, account, body)
+	if err != nil {
+		return nil, err
+	}
 	return s.withOpenAIHTTPWSPolicy(ctx, c, account, body, APIProtocolChatCompletions, defaultMappedModel, func(ctx context.Context) (*OpenAIForwardResult, error) {
 		return s.forwardAsChatCompletionsPrepared(ctx, c, account, body, promptCacheKey, defaultMappedModel, tenantIsolated)
 	})
 }
 
 func (s *OpenAIGatewayService) ForwardAsAnthropic(ctx context.Context, c *gin.Context, account *Account, body []byte, promptCacheKey, defaultMappedModel string) (*OpenAIForwardResult, error) {
+	account, err := s.bindQuyaConversationProxy(ctx, c, account, body)
+	if err != nil {
+		return nil, err
+	}
 	return s.withOpenAIHTTPWSPolicy(ctx, c, account, body, APIProtocolAnthropic, defaultMappedModel, func(ctx context.Context) (*OpenAIForwardResult, error) {
 		return s.forwardAsAnthropicPrepared(ctx, c, account, body, promptCacheKey, defaultMappedModel)
 	})

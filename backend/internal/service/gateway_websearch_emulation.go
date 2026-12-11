@@ -226,6 +226,9 @@ func doWebSearch(ctx context.Context, account *Account, query string) (*websearc
 }
 
 func resolveAccountProxyURL(account *Account) string {
+	if account.conversationProxy != nil {
+		return account.conversationProxy.url
+	}
 	if account.ProxyID != nil && account.Proxy != nil {
 		return account.Proxy.URL()
 	}

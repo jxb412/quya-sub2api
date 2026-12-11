@@ -1953,6 +1953,10 @@
         </div>
         <ProxySelector v-model="form.proxy_id" :proxies="proxies" />
       </div>
+      <AccountProxyPoolField
+        v-if="supportsProxyPool(account.platform, account.type, account.parent_account_id)"
+        v-model="proxyPool"
+      />
 
       <UpstreamRequestIdHeaderField
         v-model="upstreamRequestIdHeader"
@@ -3599,6 +3603,8 @@ import {
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
+import AccountProxyPoolField from './AccountProxyPoolField.vue'
+import { proxyPoolCredentialPatch, readProxyPool, supportsProxyPool, validateProxyPool } from './accountProxyPool'
 import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
@@ -3714,6 +3720,7 @@ const selectableGroups = computed(() => {
 // Spark 影子账号(parent_account_id 非空):代理恒继承母账号,不可独立编辑(外审 B/P1),
 // 故隐藏代理选择器。
 const isSparkShadow = computed(() => props.account?.parent_account_id != null)
+const proxyPool = ref(readProxyPool())
 
 const hideAccountLongContextBilling = computed(() => {
   return allSelectedGroupsEnableLongContextPricing(form.group_ids, props.groups)
@@ -4837,6 +4844,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   form.name = newAccount.name
   form.notes = newAccount.notes || ''
   form.proxy_id = newAccount.proxy_id
+  proxyPool.value = readProxyPool(newAccount.credentials)
   form.concurrency = newAccount.concurrency
   form.load_factor = newAccount.load_factor ?? null
   form.priority = newAccount.priority
@@ -5311,6 +5319,7 @@ watch(
   [() => props.show, () => props.account],
   ([show, newAccount], [wasShow, previousAccount]) => {
     if (!show || !newAccount) {
+      proxyPool.value = readProxyPool()
       return
     }
     if (!wasShow || newAccount !== previousAccount) {
@@ -5911,6 +5920,12 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 
 const handleSubmit = async () => {
   if (!props.account) return
+  const canEditPool = supportsProxyPool(props.account.platform, props.account.type, props.account.parent_account_id)
+  const poolError = canEditPool && validateProxyPool(proxyPool.value)
+  if (poolError) {
+    appStore.showError(t('admin.accounts.proxyPool.' + poolError.key, { line: poolError.line ?? 0 }))
+    return
+  }
   if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token') && !validOpenAIOAuth429RetryCount(openAIOAuth429Policy.retryCount)) {
     appStore.showError(t('admin.accounts.openai.oauth429RetryCountInvalid'))
     return
@@ -6739,6 +6754,13 @@ const handleSubmit = async () => {
         delete newExtra.upstream_request_id_header
       }
       updatePayload.extra = newExtra
+    }
+
+    if (canEditPool) {
+      // The read DTO only contains a count. Omit an unchanged pool to preserve its saved URLs.
+      const credentials = updatePayload.credentials as Record<string, unknown>
+      delete credentials.quya_proxy_pool
+      Object.assign(credentials, proxyPoolCredentialPatch(proxyPool.value, props.account.credentials))
     }
 
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {
