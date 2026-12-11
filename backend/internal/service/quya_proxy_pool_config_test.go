@@ -29,7 +29,8 @@ func TestQuyaProxyPoolConfigProtocolsAndSave(t *testing.T) {
 	pool, err = ReadQuyaProxyPool(account)
 	require.NoError(t, err)
 	require.Nil(t, pool)
-	stored := account.Credentials[QuyaProxyPoolCredentialKey].(map[string]any)
+	stored, ok := account.Credentials[QuyaProxyPoolCredentialKey].(map[string]any)
+	require.True(t, ok)
 	require.Equal(t, urls, stored["urls"])
 	require.NotContains(t, stored, "url_count")
 	previous = account.Credentials

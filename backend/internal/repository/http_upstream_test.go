@@ -103,9 +103,10 @@ func TestHTTPUpstreamDoWithTLSPlainHTTPUsesConfiguredSOCKSProxy(t *testing.T) {
 }
 
 func TestHTTPUpstreamPoolBoundReusesPhysicalHTTPSProxies(t *testing.T) {
-	client := NewHTTPUpstream(&config.Config{Gateway: config.GatewayConfig{
+	client, ok := NewHTTPUpstream(&config.Config{Gateway: config.GatewayConfig{
 		ConnectionPoolIsolation: config.ConnectionPoolIsolationAccount,
 	}}).(*httpUpstreamService)
+	require.True(t, ok)
 	ctx := service.WithQuyaProxyPoolBound(t.Context())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://upstream.invalid/example", nil)
 	require.NoError(t, err)
@@ -128,7 +129,8 @@ func TestHTTPUpstreamPoolBoundReusesPhysicalHTTPSProxies(t *testing.T) {
 		proxyURL := strings.Replace(server.URL, "https://", "https://u:p@", 1)
 		entry, err := client.getClientEntry(isolation, proxyURL, 7, 1, service.HTTPUpstreamProfileDefault, false, true)
 		require.NoError(t, err)
-		transport := entry.client.Transport.(*http.Transport)
+		transport, ok := entry.client.Transport.(*http.Transport)
+		require.True(t, ok)
 		roots := x509.NewCertPool()
 		roots.AddCert(server.Certificate())
 		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}

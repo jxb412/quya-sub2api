@@ -1554,7 +1554,7 @@ func buildGrokResponsesRequest(ctx context.Context, c *gin.Context, account *Acc
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body)) // #nosec G704 -- buildGrokResponsesURL validates the configured endpoint. The request payload and conversation proxy identity cannot set its host.
 	if err != nil {
 		return nil, err
 	}

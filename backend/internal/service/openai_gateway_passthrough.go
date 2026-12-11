@@ -634,7 +634,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body)) // #nosec G704 -- The host is fixed or an admin-configured, validated base URL. Only a sanitized relative suffix comes from the request.
 	if err != nil {
 		return nil, err
 	}
