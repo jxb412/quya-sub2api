@@ -205,13 +205,20 @@ func (h *AccountHandler) ExportData(c *gin.Context) {
 			credentials = maps.Clone(credentials)
 			delete(credentials, service.QuyaProxyPoolCredentialKey)
 		}
+		// Only credentials can contain a usable pool. A legacy copy in extra can
+		// include proxy passwords and would make the backup invalid on import.
+		extra := acc.Extra
+		if _, exists := extra[service.QuyaProxyPoolCredentialKey]; exists {
+			extra = maps.Clone(extra)
+			delete(extra, service.QuyaProxyPoolCredentialKey)
+		}
 		dataAccounts = append(dataAccounts, DataAccount{
 			Name:               acc.Name,
 			Notes:              acc.Notes,
 			Platform:           acc.Platform,
 			Type:               acc.Type,
 			Credentials:        credentials,
-			Extra:              acc.Extra,
+			Extra:              extra,
 			ProxyKey:           proxyKey,
 			Concurrency:        acc.Concurrency,
 			Priority:           acc.Priority,

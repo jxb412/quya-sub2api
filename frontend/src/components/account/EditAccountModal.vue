@@ -6756,6 +6756,9 @@ const handleSubmit = async () => {
       updatePayload.extra = newExtra
     }
 
+    // A stale account DTO can carry this credential-only setting in ordinary metadata.
+    const outgoingExtra = updatePayload.extra as Record<string, unknown> | undefined
+    if (outgoingExtra) delete outgoingExtra.quya_proxy_pool
     if (canEditPool) {
       // The read DTO only contains a count. Omit an unchanged pool to preserve its saved URLs.
       const credentials = updatePayload.credentials as Record<string, unknown>

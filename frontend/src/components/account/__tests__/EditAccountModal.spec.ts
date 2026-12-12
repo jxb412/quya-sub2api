@@ -332,6 +332,24 @@ function mountModal(account = buildAccount(), renderGroupSelector = false) {
 }
 
 describe('EditAccountModal', () => {
+  it('saves a regular OAuth account without forwarding a disabled pool from legacy metadata', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    account.proxy_id = 17
+    account.extra = { quya_proxy_pool: { enabled: false }, custom_metadata: 'keep-me' }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="proxy-pool-enabled"]').element.checked).toBe(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload.proxy_id).toBe(17)
+    expect(payload.credentials).not.toHaveProperty('quya_proxy_pool')
+    expect(payload.extra).toHaveProperty('custom_metadata', 'keep-me')
+    expect(payload.extra).not.toHaveProperty('quya_proxy_pool')
+    expect(account.extra).toHaveProperty('quya_proxy_pool', { enabled: false })
+    wrapper.unmount()
+  })
+
   it('updates saved OAuth proxy pool settings without resending addresses or removing the single proxy', async () => {
     const account = buildAccount()
     account.type = 'oauth'

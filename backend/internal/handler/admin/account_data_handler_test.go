@@ -107,7 +107,7 @@ func TestExportDataIncludesSecrets(t *testing.T) {
 			Platform:    service.PlatformOpenAI,
 			Type:        service.AccountTypeOAuth,
 			Credentials: map[string]any{"token": "secret", service.QuyaProxyPoolCredentialKey: map[string]any{"enabled": true, "urls": []string{"https://user:pool-password@proxy:443"}}},
-			Extra:       map[string]any{"note": "x"},
+			Extra:       map[string]any{"note": "x", service.QuyaProxyPoolCredentialKey: map[string]any{"urls": []string{"https://user:legacy-secret@proxy:443"}}},
 			ProxyID:     &proxyID,
 			Concurrency: 3,
 			Priority:    50,
@@ -130,6 +130,9 @@ func TestExportDataIncludesSecrets(t *testing.T) {
 	require.Len(t, resp.Data.Accounts, 1)
 	require.Equal(t, "secret", resp.Data.Accounts[0].Credentials["token"])
 	require.Contains(t, rec.Body.String(), "pool-password")
+	require.Equal(t, map[string]any{"note": "x"}, resp.Data.Accounts[0].Extra)
+	require.NotContains(t, rec.Body.String(), "legacy-secret")
+	require.Contains(t, adminSvc.accounts[0].Extra, service.QuyaProxyPoolCredentialKey)
 }
 
 func TestExportDataWithoutProxies(t *testing.T) {
@@ -155,6 +158,7 @@ func TestExportDataWithoutProxies(t *testing.T) {
 			Platform:    service.PlatformOpenAI,
 			Type:        service.AccountTypeOAuth,
 			Credentials: map[string]any{"token": "secret", service.QuyaProxyPoolCredentialKey: map[string]any{"enabled": true, "urls": []string{"https://user:pool-password@proxy:443"}}},
+			Extra:       map[string]any{"note": "x", service.QuyaProxyPoolCredentialKey: map[string]any{"urls": []string{"https://user:legacy-secret@proxy:443"}}},
 			ProxyID:     &proxyID,
 			Concurrency: 3,
 			Priority:    50,
@@ -175,6 +179,9 @@ func TestExportDataWithoutProxies(t *testing.T) {
 	require.Nil(t, resp.Data.Accounts[0].ProxyKey)
 	require.NotContains(t, resp.Data.Accounts[0].Credentials, service.QuyaProxyPoolCredentialKey)
 	require.NotContains(t, rec.Body.String(), "pool-password")
+	require.Equal(t, map[string]any{"note": "x"}, resp.Data.Accounts[0].Extra)
+	require.NotContains(t, rec.Body.String(), "legacy-secret")
+	require.Contains(t, adminSvc.accounts[0].Extra, service.QuyaProxyPoolCredentialKey)
 }
 
 // TestExportDataExcludesSparkShadow 验证外审第5轮 P1/P2:导出时排除 spark 影子账号

@@ -369,23 +369,27 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 		if err := normalizeQuyaPoolForSave(account, previous); err != nil {
 			return nil, err
 		}
-	}
-
-	if req.Extra != nil {
-		if err := rejectQuyaPoolInExtra(*req.Extra); err != nil {
+	} else {
+		account.Extra, err = sanitizeQuyaPoolExtra(account.Extra)
+		if err != nil {
 			return nil, err
 		}
-		extra := make(map[string]any, len(*req.Extra))
-		for key, value := range *req.Extra {
-			extra[key] = value
-		}
-		delete(extra, OllamaCloudUsageSessionExtraKey)
-		delete(extra, OllamaCloudUsageAutoRefreshExtraKey)
-		delete(extra, OllamaCloudUsageSnapshotExtraKey)
-		account.Extra = prepareCodexFingerprintExtraForUpdate(account, extra)
-	} else {
-		account.Extra = prepareCodexFingerprintExtraForUpdate(account, account.Extra)
 	}
+
+	nextExtra := account.Extra
+	if req.Extra != nil {
+		clean, err := sanitizeQuyaPoolExtra(*req.Extra)
+		if err != nil {
+			return nil, err
+		}
+		if clean != nil || len(*req.Extra) == 0 {
+			nextExtra = shallowCopyMap(clean)
+			delete(nextExtra, OllamaCloudUsageSessionExtraKey)
+			delete(nextExtra, OllamaCloudUsageAutoRefreshExtraKey)
+			delete(nextExtra, OllamaCloudUsageSnapshotExtraKey)
+		}
+	}
+	account.Extra = prepareCodexFingerprintExtraForUpdate(account, nextExtra)
 
 	if req.ProxyID != nil {
 		account.ProxyID = req.ProxyID

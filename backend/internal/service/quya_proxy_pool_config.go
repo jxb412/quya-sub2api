@@ -71,9 +71,11 @@ func quyaPoolEditSnapshot(account *Account, nextType string) map[string]any {
 // normalizeQuyaPoolForSave materializes omitted URLs from the stored config.
 // The output is a fresh map: copying a redacted DTO back cannot wipe secrets.
 func normalizeQuyaPoolForSave(account *Account, previous map[string]any) error {
-	if err := rejectQuyaPoolInExtra(account.Extra); err != nil {
+	extra, err := sanitizeQuyaPoolExtra(account.Extra)
+	if err != nil {
 		return err
 	}
+	account.Extra = extra
 	raw, has := account.Credentials[QuyaProxyPoolCredentialKey]
 	if !has {
 		return nil
@@ -97,11 +99,27 @@ func normalizeQuyaPoolForSave(account *Account, previous map[string]any) error {
 	return nil
 }
 
-func rejectQuyaPoolInExtra(extra map[string]any) error {
-	if _, has := extra[QuyaProxyPoolCredentialKey]; has {
-		return invalidQuyaPool("configure the proxy pool in account credentials")
+// Older editors stored an empty, disabled pool in public account metadata.
+// A patch containing only this marker has no settings to update. An explicitly
+// empty map without the marker still means clear extra on a full account edit.
+func sanitizeQuyaPoolExtra(extra map[string]any) (map[string]any, error) {
+	raw, found := extra[QuyaProxyPoolCredentialKey]
+	if !found {
+		return extra, nil
 	}
-	return nil
+	pool, err := parseQuyaPool(raw, nil)
+	if err != nil || pool.Enabled || len(pool.URLs) != 0 {
+		return nil, invalidQuyaPool("configure the proxy pool in account credentials")
+	}
+	if count, present := raw.(map[string]any)["url_count"]; present && count != 0 && count != float64(0) {
+		return nil, invalidQuyaPool("configure the proxy pool in account credentials")
+	}
+	if len(extra) == 1 {
+		return nil, nil
+	}
+	clean := maps.Clone(extra)
+	delete(clean, QuyaProxyPoolCredentialKey)
+	return clean, nil
 }
 
 // QuyaProxyPoolSummary is the only representation emitted by ordinary admin

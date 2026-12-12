@@ -255,7 +255,10 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     const wrapper = await openCodexImportStep()
     await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
     await flushPromises()
-    expect(importCodexSessionMock.mock.calls[0]?.[0]?.extra).toMatchObject({
+    const payload = importCodexSessionMock.mock.calls[0]?.[0]
+    expect(payload.credential_extras ?? {}).not.toHaveProperty('quya_proxy_pool')
+    expect(payload.extra).not.toHaveProperty('quya_proxy_pool')
+    expect(payload.extra).toMatchObject({
       openai_oauth_429_retry_enabled: true,
       openai_oauth_429_retry_count: 3,
       openai_oauth_429_api_key_fallback_enabled: false

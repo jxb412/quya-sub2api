@@ -96,6 +96,98 @@ func TestQuyaProxyPoolAdminUpdatesPreserveStoredURLsAndValidateBeforeWriting(t *
 	require.Error(t, svc.UpdateAccountExtra(ctx, 12, map[string]any{QuyaProxyPoolCredentialKey: "pw"}))
 }
 
+func TestQuyaProxyPoolOptionalOnCreate(t *testing.T) {
+	for _, credentials := range []map[string]any{
+		{"refresh_token": "test"},
+		{QuyaProxyPoolCredentialKey: map[string]any{"enabled": false}},
+	} {
+		repo := &longContextBillingRepoStub{}
+		svc := &adminServiceImpl{accountRepo: repo}
+		account, err := svc.CreateAccount(t.Context(), &CreateAccountInput{
+			Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: credentials, SkipDefaultGroupBind: true,
+		})
+		require.NoError(t, err)
+		require.Same(t, account, repo.createdAccount)
+		require.NotContains(t, account.Credentials, QuyaProxyPoolCredentialKey)
+		require.Nil(t, account.ProxyID)
+	}
+}
+
+func TestQuyaProxyPoolOptionalOnLegacyAccountEdit(t *testing.T) {
+	marker := map[string]any{"enabled": false, "urls": []any{}, "scope": "device", "selection": "random"}
+	for _, api := range []string{"admin", "account"} {
+		for _, tc := range []struct {
+			name        string
+			extra       map[string]any
+			configured  bool
+			wantSetting string
+		}{
+			{name: "name only", wantSetting: "saved"},
+			{name: "marker only", extra: map[string]any{QuyaProxyPoolCredentialKey: marker}, wantSetting: "saved"},
+			{name: "marker with other settings", extra: map[string]any{QuyaProxyPoolCredentialKey: marker, "other_setting": "changed"}, wantSetting: "changed"},
+			{name: "active credential pool", extra: map[string]any{QuyaProxyPoolCredentialKey: marker}, configured: true, wantSetting: "saved"},
+			{name: "explicit empty extra", extra: map[string]any{}},
+		} {
+			t.Run(api+"/"+tc.name, func(t *testing.T) {
+				credentials := map[string]any{"refresh_token": "saved-token"}
+				if tc.configured {
+					credentials[QuyaProxyPoolCredentialKey] = map[string]any{"enabled": true, "urls": []string{"http://proxy.test:8080"}}
+				}
+				repo := &updateAccountCredsRepoStub{account: &Account{
+					ID: 17, Platform: PlatformOpenAI, Type: AccountTypeOAuth, ProxyID: new(int64(3)), Credentials: credentials,
+					Extra: map[string]any{QuyaProxyPoolCredentialKey: marker, "other_setting": "saved"},
+				}}
+				var err error
+				if api == "admin" {
+					_, err = (&adminServiceImpl{accountRepo: repo}).UpdateAccount(t.Context(), 17, &UpdateAccountInput{Name: "renamed", Extra: tc.extra})
+				} else {
+					req := UpdateAccountRequest{Name: new("renamed")}
+					if tc.extra != nil {
+						req.Extra = &tc.extra
+					}
+					_, err = NewAccountService(repo, nil, nil).Update(t.Context(), 17, req)
+				}
+				require.NoError(t, err)
+				require.Equal(t, 1, repo.updateCalls)
+				require.Equal(t, "renamed", repo.account.Name)
+				require.Equal(t, new(int64(3)), repo.account.ProxyID)
+				require.Equal(t, "saved-token", repo.account.Credentials["refresh_token"])
+				require.NotContains(t, repo.account.Extra, QuyaProxyPoolCredentialKey)
+				if tc.wantSetting == "" {
+					require.NotContains(t, repo.account.Extra, "other_setting")
+				} else {
+					require.Equal(t, tc.wantSetting, repo.account.Extra["other_setting"])
+				}
+				pool, err := ReadQuyaProxyPool(repo.account)
+				require.NoError(t, err)
+				if tc.configured {
+					require.NotNil(t, pool)
+					require.Equal(t, []string{"http://proxy.test:8080"}, pool.URLs)
+				} else {
+					require.Nil(t, pool)
+				}
+			})
+		}
+	}
+}
+
+func TestQuyaProxyPoolRejectsConfigurationInPublicExtra(t *testing.T) {
+	for _, pool := range []map[string]any{
+		{"enabled": true, "urls": []any{"http://user:secret@proxy.test:8080"}},
+		{"enabled": false, "urls": []any{"http://user:secret@proxy.test:8080"}},
+		{"enabled": false, "url_count": 1},
+		{"enabled": "false"},
+	} {
+		repo := &updateAccountCredsRepoStub{account: &Account{ID: 17, Platform: PlatformOpenAI, Type: AccountTypeOAuth}}
+		_, err := (&adminServiceImpl{accountRepo: repo}).UpdateAccount(t.Context(), 17, &UpdateAccountInput{
+			Extra: map[string]any{QuyaProxyPoolCredentialKey: pool},
+		})
+		require.ErrorContains(t, err, "configure the proxy pool in account credentials")
+		require.NotContains(t, err.Error(), "secret")
+		require.Zero(t, repo.updateCalls)
+	}
+}
+
 func TestUpdateAccount_ExplicitNewTokenOverwrites(t *testing.T) {
 	accountID := int64(203)
 	repo := &updateAccountCredsRepoStub{
