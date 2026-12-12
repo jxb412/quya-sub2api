@@ -80,13 +80,6 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 		return nil, fmt.Errorf("missing model in request")
 	}
 	clientStream := gjson.GetBytes(body, "stream").Bool()
-	if account.IsOpenAI() && openai.IsGPT63AstraModelSpelling(originalModel) {
-		normalized, _, err := materializeGPT63EffortSuffix(body, originalModel)
-		if err != nil {
-			return nil, err
-		}
-		body = normalized
-	}
 
 	// 2. Resolve model mapping (same as ForwardAsChatCompletions)
 	billingModel := resolveOpenAIForwardModel(account, originalModel, defaultMappedModel)

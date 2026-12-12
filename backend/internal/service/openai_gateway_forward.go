@@ -198,26 +198,6 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 
 	originalBody := body
 	requestView := newOpenAIRequestView(body)
-	if account.IsOpenAI() {
-		target := requestView.Model
-		if !passthroughEnabled {
-			target = account.GetMappedModel(target)
-		}
-		if openai.IsGPT63AstraModelSpelling(target) {
-			normalized, added, err := materializeGPT63EffortSuffix(body, requestView.Model)
-			if err == nil {
-				err = validateGPT61RawEffort(normalized, target)
-			}
-			if err != nil {
-				writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
-				return nil, err
-			}
-			if added {
-				body, originalBody = normalized, normalized
-				requestView = newOpenAIRequestView(body)
-			}
-		}
-	}
 	rememberOpenCodeInboundSessionFromView(c, requestView)
 	reqModel, reqStream, promptCacheKey := requestView.Model, requestView.Stream, requestView.PromptCacheKey
 	originalModel := reqModel

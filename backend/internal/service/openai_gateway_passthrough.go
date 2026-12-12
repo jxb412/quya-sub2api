@@ -20,7 +20,6 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -159,10 +158,6 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			upstreamPassthroughModel = compactMappedModel
 			attemptImageIntentInvalidated = true
 		}
-	}
-	if upstreamPassthroughModel == "" && openai.IsGPT63AstraModelSpelling(reqModel) && reqModel != openai.GPT63AstraModel {
-		body = ReplaceModelInBody(body, openai.GPT63AstraModel)
-		upstreamPassthroughModel = openai.GPT63AstraModel
 	}
 
 	if account != nil && account.UsesOpenAICodexProtocol() {

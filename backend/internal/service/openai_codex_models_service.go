@@ -577,9 +577,6 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 	case "gpt-6.2-astra":
 		metadata = openai.CodexGPT62AstraMetadata
 	}
-	if openai.IsGPT63AstraModelSpelling(modelID) {
-		metadata = openai.CodexGPT63AstraMetadata
-	}
 	if len(metadata) > 0 {
 		if err := json.Unmarshal(metadata, &descriptor); err != nil {
 			panic(err)
@@ -2259,15 +2256,14 @@ func CodexModelsManifestETag(body []byte) string {
 }
 
 var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
-	openai.GPT63AstraModel: {},
-	"gpt-6.2-sol":          {},
-	"gpt-6.2-astra":        {},
-	"gpt-6.1-terra":        {},
-	"gpt-6.1-sol":          {},
-	"gpt-6-astra":          {},
-	"gpt-5.6-sol":          {},
-	"gpt-5.6-terra":        {},
-	"gpt-5.6-luna":         {},
+	"gpt-6.2-sol":   {},
+	"gpt-6.2-astra": {},
+	"gpt-6.1-terra": {},
+	"gpt-6.1-sol":   {},
+	"gpt-6-astra":   {},
+	"gpt-5.6-sol":   {},
+	"gpt-5.6-terra": {},
+	"gpt-5.6-luna":  {},
 }
 
 // adjustAPIKeyCodexModelsManifest prevents Codex from selecting Responses
@@ -2300,8 +2296,6 @@ func adjustAPIKeyCodexModelsManifest(body []byte, account *Account) ([]byte, err
 		}
 		if isOpenAIGPT6AstraModel(target) {
 			target = "gpt-6-astra"
-		} else if openai.IsGPT63AstraModelSpelling(target) {
-			target = openai.GPT63AstraModel
 		}
 		if _, targeted := apiKeyCodexModelsWithoutResponsesLite[target]; !targeted {
 			continue
@@ -2613,8 +2607,7 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 		}
 
 		completeDescriptor := completeAll || isDeepSeekCodexModel(slug)
-		astra63 := openai.IsGPT63AstraModelSpelling(slug)
-		forceOfficialImage := officialOpenAI && isOpenAICodexImageInputModel(slug) && !astra63
+		forceOfficialImage := officialOpenAI && isOpenAICodexImageInputModel(slug)
 		if !completeDescriptor && !forceOfficialImage {
 			continue
 		}
@@ -2629,9 +2622,6 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 		if forceOfficialImage {
 			descriptor.InputModalities = []string{"text", "image"}
 			descriptor.SupportsImageDetailOriginal = true
-		}
-		if astra63 {
-			descriptor.InputModalities = codexAudioInputModalities(descriptor.InputModalities, accountCodexModelSupportsAudioInput(account, slug, nil))
 		}
 		defaultBody, err := json.Marshal(descriptor)
 		if err != nil {

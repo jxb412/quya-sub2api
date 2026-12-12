@@ -16,7 +16,6 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
@@ -191,10 +190,6 @@ func (s *OpenAIGatewayService) forwardAsChatCompletionsPrepared(
 		return s.forwardChatCompletionsViaNativeAnthropic(ctx, c, account, body, defaultMappedModel)
 	case APIProtocolChatCompletions:
 		if convertResponsesShape {
-			model := resolveMappedUpstreamModel(account, body, defaultMappedModel)
-			if err := s.checkPersistentReasoningBridge(c, body, model); err != nil {
-				return nil, err
-			}
 			chatBody, err := s.convertResponsesShapedChatBodyWithPromptPolicy(body, zeroPromptInjection)
 			if err != nil {
 				return nil, err
@@ -218,16 +213,6 @@ func (s *OpenAIGatewayService) forwardAsChatCompletionsPrepared(
 		return nil, fmt.Errorf("parse chat completions request: %w", err)
 	}
 	originalModel := chatReq.Model
-	if account.IsOpenAI() && openai.IsGPT63AstraModelSpelling(originalModel) {
-		normalized, added, err := materializeGPT63EffortSuffix(body, originalModel)
-		if err != nil {
-			return nil, err
-		}
-		if added {
-			body = normalized
-			chatReq.ReasoningEffort = gjson.GetBytes(body, "reasoning_effort").String()
-		}
-	}
 	clientStream := chatReq.Stream
 
 	// 2. Resolve model mapping early so compat prompt_cache_key injection can

@@ -1492,19 +1492,6 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
       options: { store: false },
       variants: { none: {}, low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
     },
-    'gpt-6.3-astra': {
-      name: 'GPT-6.3 Astra',
-      reasoning: true,
-      limit: { context: 1050000, input: 922000, output: 128000 },
-      options: { store: false },
-      variants: {
-        low: { reasoningEffort: 'low' },
-        medium: { reasoningEffort: 'medium' },
-        high: { reasoningEffort: 'high' },
-        xhigh: { reasoningEffort: 'xhigh' },
-        max: { reasoningEffort: 'max' }
-      }
-    },
     'gpt-6.2-sol': { name: 'GPT-6.2 Sol', ...solAstraOptions },
     'gpt-6.2-astra': { name: 'GPT-6.2 Astra', ...solAstraOptions },
     'gpt-6.1-sol': { name: 'GPT-6.1 Sol', ...solAstraOptions },

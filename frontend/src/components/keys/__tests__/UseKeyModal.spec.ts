@@ -729,15 +729,6 @@ describe('UseKeyModal', () => {
       expect(models[model].variants).toHaveProperty('xhigh')
     }
     expect(models['gpt-5.6'].name).toBe('GPT-5.6 (Sol)')
-    const astra63 = models['gpt-6.3-astra']
-    expect(astra63.name).toBe('GPT-6.3 Astra')
-    expect(astra63.reasoning).toBe(true)
-    expect(astra63.limit).toEqual({ context: 1050000, input: 922000, output: 128000 })
-    expect(astra63.options).not.toHaveProperty('reasoningEffort')
-    expect(Object.keys(astra63.variants).sort()).toEqual(['high', 'low', 'max', 'medium', 'xhigh'])
-    for (const [effort, options] of Object.entries(astra63.variants)) {
-      expect(options).toEqual({ reasoningEffort: effort })
-    }
     for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
       expect(models[model].variants).not.toHaveProperty('none')
       expect(models[model].variants).not.toHaveProperty('minimal')
