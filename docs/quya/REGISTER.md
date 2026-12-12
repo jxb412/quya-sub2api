@@ -49,6 +49,10 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 - resistor 在 BPS 用量归一化之后处理，正常 Codex 通道仅在开关开启时挂过滤器；总输入缺失、数值溢出或输入明细矛盾时保留上游原值。不能把这项计量调整记作真实缓存命中优化，也不能让官方 usage 解析重构绕过原开关和校验。
 - 独立回归入口是 `contrib/codex-native-transport/src/config.rs`、`contrib/codex-native-transport/src/resistor.rs` 及其内嵌 Rust 测试；插件工作流执行格式检查、`cargo test`、Linux 构建和包校验。签名种子通过 CI Secret 注入；宿主 SDK 文档/schema 当前只有换行差异，不能把它们整份当作自有协议实现。
 
+## Q25 Responses 流心跳顺序／保留
+
+首输出暂存时允许保活直写，提交后定时心跳须排在同一缓冲区的正文之后。合并官方时复验慢写、未闭合事件和首输出前切号。见[回归记录](changes/2026-12-12-sse-keepalive-order.md)。
+
 ## Q24 网关下游写入超时／保留
 
 普通请求沿用启动配置（默认 120 秒）；仅 POST `/v1/images/generations` 和 `/v1/images/edits` 使用图片时限（默认 600 秒）。后台独立保存 0–3600 秒，0 关闭对应限制；保留单次写入／刷新语义、现有请求快照、旧客户端遗漏字段和 HTTP/2 独立流保护。见 [Q24 设置与验证](changes/2026-12-12-gateway-timeouts.md)。
