@@ -49,6 +49,10 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 - resistor 在 BPS 用量归一化之后处理，正常 Codex 通道仅在开关开启时挂过滤器；总输入缺失、数值溢出或输入明细矛盾时保留上游原值。不能把这项计量调整记作真实缓存命中优化，也不能让官方 usage 解析重构绕过原开关和校验。
 - 独立回归入口是 `contrib/codex-native-transport/src/config.rs`、`contrib/codex-native-transport/src/resistor.rs` 及其内嵌 Rust 测试；插件工作流执行格式检查、`cargo test`、Linux 构建和包校验。签名种子通过 CI Secret 注入；宿主 SDK 文档/schema 当前只有换行差异，不能把它们整份当作自有协议实现。
 
+## Q07 补充：握手诊断与连续 403
+
+[脱敏诊断与短时暂停](changes/2026-12-13-ws-403.md)仅对 HTTP 转 ctx_pool 的 OAuth 路径暂停新建连接。按账号、上游、代理和授权隔离，5 秒内连续两次普通 403 后暂停 3 秒。优先复用兼容连接，保留已经开始的 WS 重试、绑定续聊和普通 429 策略。真实握手失败和回退以警告级别写入，成功派发记录是否复用。
+
 ## Q25 Responses 流心跳顺序／保留
 
 首输出暂存时允许保活直写，提交后定时心跳须排在同一缓冲区的正文之后。合并官方时复验慢写、未闭合事件和首输出前切号。见[回归记录](changes/2026-12-12-sse-keepalive-order.md)。
