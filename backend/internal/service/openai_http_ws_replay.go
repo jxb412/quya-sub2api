@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"sync/atomic"
 
-	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -141,6 +140,6 @@ func (s *OpenAIGatewayService) replayOpenAIHTTPWS(next *http.Request, proxyURL s
 		_ = req.Body.Close()
 		return nil, err
 	}
-	logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] upstream=http recovery=ws_disconnect_before_output account=%d", account.ID)
+	openAIHTTPWSLogger(req.Context(), account.ID).Info("[OpenAI ctx_pool] upstream=http recovery=ws_disconnect_before_output")
 	return s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
 }

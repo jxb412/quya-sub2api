@@ -110,9 +110,17 @@ func (s *OpenAIGatewayService) doOpenAIHTTPWSPool(req *http.Request, proxyURL st
 	pool := s.getOpenAIWSConnPool()
 	var capability [sha256.Size]byte
 	ttl := account.OpenAIWSUnsupportedCacheTTL()
-	allowSkip := acquire.NoQueue && !openAIOAuth429APIKeyFallbackFromContext(req.Context())
-	if allowSkip {
+	apiKeyFallback := openAIOAuth429APIKeyFallbackFromContext(req.Context())
+	allowSkip := acquire.NoQueue && !apiKeyFallback
+	if !apiKeyFallback {
 		capability = openAIHTTPWSCapabilityKey(acquire.WSURL, proxyURL, req.Host, headers)
+		// A pinned continuation still needs a route for any later pool prewarm.
+		if isOpenAIOAuthAccount(account) && eligibleForOpenAIConcurrencyPolicy(openAIRejectionPolicyAccount(req.Context(), account)) {
+			acquire.httpWSRoute = capability
+			acquire.httpWSRetry = attempt.connectionAttempt > 1
+		}
+	}
+	if allowSkip {
 		if ap, ok := pool.getAccountPool(account.ID); ok && ap.skipUnsupported(capability, ttl, time.Now()) {
 			return nil, &openAIHTTPWSConnectError{err: errOpenAIWSUnsupportedCached}
 		}
@@ -161,6 +169,7 @@ func (s *OpenAIGatewayService) doOpenAIHTTPWSPool(req *http.Request, proxyURL st
 		}
 		return nil, &openAIHTTPWSConnectError{err: err}
 	}
+	attempt.connectionReused = lease.Reused()
 	recordOpenAIHTTPWSReportedHeaders(req.Context(), account, reportedHeaders)
 	// A failed write can still have delivered the request. Latch before Write.
 	if !attempt.sent.CompareAndSwap(false, true) {

@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+	"go.uber.org/zap"
 )
 
 type openAIHTTPWSAttemptContextKey struct{}
@@ -36,16 +37,18 @@ const openAIHTTPWSRetryAccountKey = "openai_http_ws_429_http_retry_account_id"
 // sent stays latched even during the explicitly authorized single HTTP recovery.
 // It prevents generic retries and account failover after a generation write.
 type openAIHTTPWSAttempt struct {
-	scope           string
-	groupID         int64
-	clientCtx       context.Context
-	sent            atomic.Bool
-	used            atomic.Bool
-	fallback        atomic.Bool
-	replay          *openAIHTTPWSReplay
-	handshakeAction openAIHTTPWSHandshakeAction
-	responseID      atomic.Value
-	terminalEvent   atomic.Value
+	scope             string
+	groupID           int64
+	clientCtx         context.Context
+	sent              atomic.Bool
+	used              atomic.Bool
+	fallback          atomic.Bool
+	replay            *openAIHTTPWSReplay
+	handshakeAction   openAIHTTPWSHandshakeAction
+	connectionAttempt int
+	connectionReused  bool
+	responseID        atomic.Value
+	terminalEvent     atomic.Value
 }
 
 func openAIHTTPWSAttemptFromContext(ctx context.Context) *openAIHTTPWSAttempt {
@@ -295,6 +298,7 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 	reason := "ws_connection_exhausted"
 	attempts := 0
 	for i := 0; i < maxConnectionAttempts; i++ {
+		attempt.connectionAttempt = i + 1
 		resp, err := s.doOpenAIHTTPWSPool(req, proxyURL, account)
 		attempts++
 		// Keep 429/5xx rejection within the handler's two-account budget.
@@ -307,19 +311,17 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 			return resp, true, err
 		}
 		if attempt.sent.Load() {
-			logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] upstream=websocket account=%d connection_attempt=%d", account.ID, i+1)
+			openAIHTTPWSLogger(req.Context(), account.ID).Info("[OpenAI ctx_pool] upstream=websocket",
+				zap.Int("connection_attempt", i+1), zap.Bool("connection_reused", attempt.connectionReused),
+				zap.Bool("write_ok", err == nil))
 			return resp, true, err
 		}
 		var connectErr *openAIHTTPWSConnectError
 		if err != nil && !errors.As(err, &connectErr) {
 			return resp, true, err
 		}
-		status := 0
-		if resp != nil {
-			status = resp.StatusCode
-			if resp.Body != nil {
-				_ = resp.Body.Close()
-			}
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
 		}
 		if req.Context().Err() != nil {
 			return nil, true, req.Context().Err()
@@ -328,6 +330,9 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 			return nil, true, attempt.clientCtx.Err()
 		}
 		switch {
+		case errors.Is(err, errOpenAIHTTPWSForbiddenPause):
+			reason = "ws_403_backoff"
+			attempts--
 		case errors.Is(err, errOpenAIWSUnsupportedCached):
 			reason = "ws_unsupported_cached"
 			attempts--
@@ -336,12 +341,13 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 		case resp != nil && attempt.handshakeAction == openAIHTTPWSBypassUnsupported:
 			reason = "ws_unsupported"
 		default:
-			logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] ws_connection_failed account=%d connection_attempt=%d status=%d", account.ID, i+1, status)
 			continue
 		}
 		break
 	}
 	attempt.fallback.Store(true)
-	logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] upstream=http fallback=%s account=%d attempts=%d timeout_ms=%d", reason, account.ID, attempts, account.OpenAIWSConnectTimeout().Milliseconds())
+	openAIHTTPWSLogger(req.Context(), account.ID).Warn("[OpenAI ctx_pool] upstream=http fallback="+reason,
+		zap.String("fallback", reason), zap.Int("attempts", attempts),
+		zap.Int64("timeout_ms", account.OpenAIWSConnectTimeout().Milliseconds()))
 	return nil, false, nil
 }

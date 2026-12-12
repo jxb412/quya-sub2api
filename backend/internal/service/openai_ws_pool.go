@@ -87,6 +87,9 @@ type openAIWSAcquireRequest struct {
 	ForcePreferredConn bool
 	// HTTP requests with a fallback transport can decline capacity waits.
 	NoQueue bool
+	// OAuth HTTP ctx_pool requests share a dial pause on this route.
+	httpWSRoute [sha256.Size]byte
+	httpWSRetry bool
 }
 
 type openAIWSHandshakeCompatibilityKey struct {
@@ -821,6 +824,7 @@ type openAIWSAccountPool struct {
 	prewarmFails  int
 	prewarmFailAt time.Time
 	unsupported   map[[sha256.Size]byte]time.Time
+	forbidden     map[[sha256.Size]byte]openAIHTTPWSForbidden
 }
 
 func (ap *openAIWSAccountPool) changeChannelLocked() chan struct{} {
@@ -1367,6 +1371,16 @@ retryAcquire:
 		}
 	}
 
+	// Reuse remains eligible. Before displacing an idle socket or opening
+	// a new one, respect recent refusals on this route. An admitted request
+	// always keeps its configured retry budget.
+	if !req.httpWSRetry && ap.httpWSDialPausedLocked(req.httpWSRoute, now) {
+		p.recordConnPickDuration(time.Since(pickStartedAt))
+		ap.mu.Unlock()
+		closeOpenAIWSConns(evicted)
+		return nil, errOpenAIHTTPWSForbiddenPause
+	}
+
 	if !req.ForceNewConn && len(ap.conns)+ap.creating >= effectiveMaxConns {
 		affine := p.pickLeastBusyConnWithRoutingAffinityLocked(ap, compatibility, routingAffinity)
 		if idle := p.pickOldestIdleConnWithoutHandshakeCompatibilityLocked(ap, compatibility); idle != nil {
@@ -1442,6 +1456,7 @@ retryAcquire:
 			}
 			return nil, errOpenAIWSConnClosed
 		}
+		ap.recordHTTPWSDialLocked(req, dialErr, time.Now())
 		if dialErr != nil {
 			ap.prewarmFails++
 			ap.prewarmFailAt = time.Now()
@@ -1879,7 +1894,7 @@ func (p *openAIWSConnPool) ensureTargetIdleAsync(accountID int64) {
 	if !ap.prewarmUntil.IsZero() && now.Before(ap.prewarmUntil) {
 		return
 	}
-	if p.shouldSuppressPrewarmLocked(ap, now) {
+	if p.shouldSuppressPrewarmLocked(ap, now) || ap.httpWSDialPausedLocked(ap.lastAcquire.httpWSRoute, now) {
 		return
 	}
 	effectiveMaxConns := p.maxConnsHardCap()
@@ -1969,6 +1984,22 @@ func (p *openAIWSConnPool) prewarmConns(accountID int64, req openAIWSAcquireRequ
 	}()
 
 	for i := 0; i < total; i++ {
+		// An earlier prewarm or foreground dial may have paused this route
+		// since the batch was reserved. Release the unspent slots.
+		if req.httpWSRoute != ([sha256.Size]byte{}) {
+			ap, ok := p.getAccountPool(accountID)
+			if !ok {
+				return
+			}
+			ap.mu.Lock()
+			if ap.httpWSDialPausedLocked(req.httpWSRoute, time.Now()) {
+				ap.creating = max(0, ap.creating-(total-i))
+				ap.signalChangedLocked()
+				ap.mu.Unlock()
+				return
+			}
+			ap.mu.Unlock()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), p.dialTimeout()+openAIWSConnPrewarmExtraDelay)
 		conn, err := p.dialConn(ctx, req)
 		cancel()
@@ -1983,6 +2014,9 @@ func (p *openAIWSConnPool) prewarmConns(accountID int64, req openAIWSAcquireRequ
 		ap.mu.Lock()
 		if ap.creating > 0 {
 			ap.creating--
+		}
+		if ap.generation == generation {
+			ap.recordHTTPWSDialLocked(req, err, time.Now())
 		}
 		if err != nil {
 			ap.prewarmFails++
@@ -2031,6 +2065,7 @@ func (p *openAIWSConnPool) ClearAccount(accountID int64) {
 	ap.mu.Lock()
 	ap.generation++
 	ap.unsupported = nil
+	ap.forbidden = nil
 	conns := make([]*openAIWSConn, 0, len(ap.conns))
 	for id, conn := range ap.conns {
 		delete(ap.conns, id)
@@ -2153,25 +2188,23 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 		}
 	}
 	conn, status, handshakeHeaders, err := p.clientDialer.Dial(ctx, req.WSURL, headers, req.ProxyURL)
+	if conn == nil && err == nil {
+		err = errors.New("openai ws dialer returned nil connection")
+	}
 	if err != nil {
 		var handshakeErr *openAIWSHandshakeError
 		var responseBody []byte
 		if errors.As(err, &handshakeErr) && handshakeErr != nil {
 			responseBody = append([]byte(nil), handshakeErr.Body...)
 		}
-		return nil, &openAIWSDialError{
+		dialErr := &openAIWSDialError{
 			StatusCode:      status,
 			ResponseHeaders: cloneHeader(handshakeHeaders),
 			ResponseBody:    responseBody,
 			Err:             err,
 		}
-	}
-	if conn == nil {
-		return nil, &openAIWSDialError{
-			StatusCode:      status,
-			ResponseHeaders: cloneHeader(handshakeHeaders),
-			Err:             errors.New("openai ws dialer returned nil connection"),
-		}
+		logOpenAIHTTPWSDialFailure(ctx, req, dialErr)
+		return nil, dialErr
 	}
 	recordOpenAIWSUpstreamMessageLimit(req.Account.ID, handshakeHeaders)
 	id := p.nextConnID(req.Account.ID)
