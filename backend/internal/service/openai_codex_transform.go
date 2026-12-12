@@ -1262,6 +1262,9 @@ func normalizeOpenAIModelForUpstream(account *Account, model string) string {
 		return normalizeCodexModel(model)
 	}
 	model = strings.TrimSpace(model)
+	if account.IsOpenAI() && openai.IsGPT63AstraModelSpelling(model) {
+		return openai.GPT63AstraModel
+	}
 	if account.Platform == PlatformDeepseek {
 		// DeepSeek 走 OpenAI 兼容入口，不经 Anthropic 入站的 [1m] 后缀归一
 		// （parseGatewayRequestCurrentBody 仅处理 PlatformAnthropic 协议）。

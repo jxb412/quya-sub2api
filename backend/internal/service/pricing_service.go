@@ -109,6 +109,15 @@ var (
 		Mode:                                "chat",
 		SupportsPromptCaching:               true,
 	}
+	// The published GPT-6.3 Astra card shares the base and long-context
+	// rates of 6.2 Astra. Only use this snapshot when its own card is absent.
+	openAIGPT63AstraFallbackPricing = func() *LiteLLMModelPricing {
+		p := *openAIGPT62AstraFallbackPricing
+		p.CacheCreationInputTokenCostExplicit = true
+		p.CacheWrite12h = new(20e-6)
+		p.CacheWrite12hPriority = new(40e-6)
+		return &p
+	}()
 	openAIGPT61SolFallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken:                   2e-6,
 		InputCostPerTokenPriority:           4e-6,
@@ -285,6 +294,9 @@ type LiteLLMModelPricing struct {
 	// 配置后优先于内置价（见 BillingService.CacheStoragePricePerTokenHour）。
 	CacheStorageCostPerTokenPerHour float64 `json:"cache_storage_cost_per_token_per_hour"`
 
+	CacheWrite12h         *float64 `json:"cache_creation_input_token_cost_above_12hr,omitempty"`
+	CacheWrite12hPriority *float64 `json:"cache_creation_input_token_cost_above_12hr_priority,omitempty"`
+
 	// TokenPricingAbsent 表示源数据中 input/output token 价格均缺失（仅有图片价）。
 	// 此类条目只可用于图片计费，token 计费必须回退到 fallback 或 fail-closed，
 	// 否则 token 流量会被按 $0 计费。零值（false）表示条目具备 token 价格。
@@ -306,6 +318,8 @@ type LiteLLMRawEntry struct {
 	CacheCreationInputTokenCost         *float64 `json:"cache_creation_input_token_cost"`
 	CacheCreationInputTokenCostPriority *float64 `json:"cache_creation_input_token_cost_priority"`
 	CacheCreationInputTokenCostAbove1hr *float64 `json:"cache_creation_input_token_cost_above_1hr"`
+	CacheWrite12h                       *float64 `json:"cache_creation_input_token_cost_above_12hr"`
+	CacheWrite12hPriority               *float64 `json:"cache_creation_input_token_cost_above_12hr_priority"`
 	CacheReadInputTokenCost             *float64 `json:"cache_read_input_token_cost"`
 	CacheReadInputTokenCostPriority     *float64 `json:"cache_read_input_token_cost_priority"`
 	LongContextInputTokenThreshold      *int     `json:"long_context_input_token_threshold"`
@@ -775,6 +789,10 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		}
 		if entry.CacheCreationInputTokenCostAbove1hr != nil {
 			pricing.CacheCreationInputTokenCostAbove1hr = *entry.CacheCreationInputTokenCostAbove1hr
+		}
+		if openai.IsGPT63AstraModelSpelling(modelName) {
+			pricing.CacheWrite12h = entry.CacheWrite12h
+			pricing.CacheWrite12hPriority = entry.CacheWrite12hPriority
 		}
 		if entry.CacheReadInputTokenCost != nil {
 			pricing.CacheReadInputTokenCost = *entry.CacheReadInputTokenCost
@@ -1756,6 +1774,12 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 			return pricing
 		}
 		return openAIGPT61TerraFallbackPricing
+	}
+	if openai.IsGPT63AstraModelSpelling(model) {
+		if pricing, ok := s.pricingData[openai.GPT63AstraModel]; ok {
+			return pricing
+		}
+		return openAIGPT63AstraFallbackPricing
 	}
 	if base := openai.GPT62ModelID(model); base != "" {
 		if pricing, ok := s.pricingData[base]; ok {

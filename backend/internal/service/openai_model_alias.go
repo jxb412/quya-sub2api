@@ -31,6 +31,12 @@ func normalizeKnownOpenAICodexModel(model string) string {
 	if mapped := getNormalizedCodexModel(normalized); mapped != "" {
 		return mapped
 	}
+	if openai.IsGPT63AstraModelSpelling(normalized) {
+		return openai.GPT63AstraModel
+	}
+	if strings.HasPrefix(normalized, openai.GPT63AstraModel+"-") {
+		return ""
+	}
 	if strings.HasSuffix(normalized, "-openai-compact") {
 		if mapped := getNormalizedCodexModel(strings.TrimSuffix(normalized, "-openai-compact")); mapped != "" {
 			return mapped
@@ -169,5 +175,5 @@ func firstUsageBillingModel(candidates []string) string {
 }
 
 func isOpenAIGPT6Model(model string) bool {
-	return openai.GPT62ModelID(model) != "" || openai.IsGPT61TerraModelSpelling(model) || isOpenAIGPT6AstraModel(model) || openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model)
+	return openai.IsGPT63AstraModelSpelling(model) || openai.GPT62ModelID(model) != "" || openai.IsGPT61TerraModelSpelling(model) || isOpenAIGPT6AstraModel(model) || openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model)
 }

@@ -28,6 +28,8 @@
 | Q15 模型与价格／官方优先、补充保留 | GPT-6.2 与官方重叠 Gemini 正式价格使用官方完整结构；保留 Neon/Hydrogen 等尚未等效覆盖的模型、档位/别名及隐式缓存费用修正；使用各层匹配规则：全局价卡、精确档位与分组精确/通配模型不可混作同一层覆盖。Antigravity 仅在基础模型和档位均显式自映射时折叠 Codex 目录、公布可用 reasoning 档位 | `backend/internal/service/pricing_service.go`；`backend/internal/service/billing_service.go`；`backend/internal/service/model_pricing_resolver.go`；`backend/internal/service/gemini_neon_pricing_test.go`；`backend/internal/service/gpt62_pricing_regression_test.go`；`backend/internal/service/codex_antigravity_tiers.go`；`backend/internal/service/codex_antigravity_tiers_test.go`；`frontend/src/composables/useModelWhitelist.ts`；`backend/resources/model-pricing/model_prices_and_context_window.json` | 对比 Standard/Priority/上下文/缓存等完整字段，不回灌最初固定价格。Antigravity 固定别名、独立模型路由及仅档位目录不能被擅自折叠；能力元数据取保守交集，不能扩张实际能力。供应商成本不是客户费用 |
 | Q16 图像模型兼容／重叠部分由官方承接 | gpt-image-2.6-flare/sunburst 等别名、图片能力、GIF/MIME/参数与计费一致 | `backend/internal/service/openai_images.go`；`backend/internal/service/openai_images_test.go`；`backend/internal/service/openai_images26_test.go`；`backend/internal/pkg/openai/constants.go` | 直连、多图、遮罩/标注和图片价卡遵循官方；不是 Quya 自定义图片账号策略。生图、编辑保留实际错误码，不额外匹配 too many |
 
+Q15 临时接入 `gpt-6.3-astra`。精确远端价卡优先，管理员设置的价格继续生效。下次合并官方 Sub2API 时，以官方模型和推理实现替换已覆盖的本地代码，复验缓存时长及计费边界。见[接入记录](changes/2026-12-12-gpt63-astra.md)。
+
 ## 订阅、状态、查询与交付
 
 | 编号／状态 | 当前必须保留的行为 | 代码与回归入口 | 合并时的判定 |

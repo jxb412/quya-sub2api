@@ -189,6 +189,35 @@ func TestOpenAICacheWriteTTLInvalidDetailsKeepAggregate(t *testing.T) {
 	}
 }
 
+func TestOpenAICacheWriteTTLCompatibilityRoutes(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	const upstream = `data: {"type":"response.completed","response":{"id":"resp_ttl","status":"completed","model":"gpt-6.3-astra","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":100,"output_tokens":4,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":50,"cache_write_tokens_details":{"ttl_30m_tokens":20,"ttl_12h_tokens":30}}}}}` + "\n\n"
+	for _, stream := range []bool{false, true} {
+		for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
+			t.Run(fmt.Sprintf("%s/stream=%t", path, stream), func(t *testing.T) {
+				ctx, recorder := newHTTPWSPolicyTestContext(path)
+				body := fmt.Appendf(nil, `{"model":%q,"messages":[{"role":"user","content":"hello"}],"max_tokens":32,"stream":%t}`, model, stream)
+				svc := &OpenAIGatewayService{httpUpstream: &httpUpstreamRecorder{resp: &http.Response{
+					StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(upstream)),
+				}}}
+				account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "test"}}
+				forward := svc.ForwardAsChatCompletions
+				if path == "/v1/messages" {
+					forward = svc.ForwardAsAnthropic
+				}
+				result, err := forward(t.Context(), ctx, account, body, "", "")
+				require.NoError(t, err)
+				require.Equal(t, 50, result.Usage.CacheCreationInputTokens)
+				require.Equal(t, 20, result.Usage.CacheCreation30mInputTokens)
+				require.Equal(t, 30, result.Usage.CacheCreation12hInputTokens)
+				if path == "/v1/chat/completions" {
+					require.Contains(t, recorder.Body.String(), `"ttl_12h_tokens":30`)
+				}
+			})
+		}
+	}
+}
+
 func TestOpenAICacheWriteTTLPrices(t *testing.T) {
 	service := NewBillingService(nil, nil)
 	base, err := service.GetModelPricing("gpt-6-luna")

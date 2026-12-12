@@ -38,7 +38,7 @@ func TestUsageConversionsPreserveCacheWriteTokens(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{
 		"input_tokens":1000,
 		"output_tokens":50,
-		"input_tokens_details":{"cached_tokens":100,"cache_write_tokens":200}
+		"input_tokens_details":{"cached_tokens":100,"cache_write_tokens":200,"cache_write_tokens_details":{"ttl_30m_tokens":25,"ttl_12h_tokens":175}}
 	}`), &responsesUsage))
 	require.NotNil(t, responsesUsage.InputTokensDetails)
 	require.Equal(t, 200, responsesUsage.InputTokensDetails.CacheWriteTokens)
@@ -47,11 +47,13 @@ func TestUsageConversionsPreserveCacheWriteTokens(t *testing.T) {
 	require.NotNil(t, chatUsage.PromptTokensDetails)
 	require.Equal(t, 100, chatUsage.PromptTokensDetails.CachedTokens)
 	require.Equal(t, 200, chatUsage.PromptTokensDetails.CacheWriteTokens)
+	require.JSONEq(t, `{"ttl_30m_tokens":25,"ttl_12h_tokens":175}`, string(chatUsage.PromptTokensDetails.CacheWriteTokensDetails))
 
 	roundTrip := ChatUsageToResponsesUsage(chatUsage)
 	require.NotNil(t, roundTrip.InputTokensDetails)
 	require.Equal(t, 200, roundTrip.CacheCreationInputTokens)
 	require.Equal(t, 200, roundTrip.InputTokensDetails.CacheWriteTokens)
+	require.JSONEq(t, `{"ttl_30m_tokens":25,"ttl_12h_tokens":175}`, string(roundTrip.InputTokensDetails.CacheWriteTokensDetails))
 }
 
 func TestResponsesUsageNestedCacheWritePresenceOverridesTopLevelAlias(t *testing.T) {

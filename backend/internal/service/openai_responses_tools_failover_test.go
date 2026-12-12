@@ -55,6 +55,38 @@ func TestResponsesSolToolsCapabilityFailover(t *testing.T) {
 	}
 }
 
+func TestGPT63AstraPersistentReasoningRequiresNativeResponses(t *testing.T) {
+	for _, fields := range []string{
+		`"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}`,
+		`"tools":[{"type":"clock"}]`,
+	} {
+		body := `{"model":"gpt-6.3-astra","input":"hello",` + fields + `}`
+		upstream := &httpUpstreamRecorder{}
+		svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+		c, recorder := newSolToolsFallbackContext(body)
+		_, err := svc.Forward(t.Context(), c, forceChatResponsesFallbackAccount(), []byte(body))
+		require.ErrorContains(t, err, "native Responses")
+		require.Equal(t, http.StatusBadRequest, recorder.Code)
+
+		svc.accountRepo = &accountRepoStub{}
+		c, _ = newSolToolsFallbackContext(body)
+		_, err = svc.Forward(t.Context(), c, forceChatResponsesFallbackAccount(), []byte(body))
+		var failover *UpstreamFailoverError
+		require.ErrorAs(t, err, &failover)
+		require.True(t, failover.ShouldRetryNextAccount())
+		require.False(t, failover.ShouldReportAccountScheduleFailure())
+		require.Equal(t, OpenAIResponsesPersistentReasoningUnsupportedReason, failover.Reason)
+		require.False(t, c.Writer.Written())
+
+		c, _ = newSolToolsFallbackContext(body)
+		_, err = svc.Forward(t.Context(), c, nativeAnthropicTestAccount(), []byte(body))
+		require.ErrorAs(t, err, &failover)
+		require.Equal(t, OpenAIResponsesPersistentReasoningUnsupportedReason, failover.Reason)
+		require.False(t, c.Writer.Written())
+		require.Empty(t, upstream.requests)
+	}
+}
+
 func TestResponsesInvalidReasoningDoesNotFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct{ model, effort string }{

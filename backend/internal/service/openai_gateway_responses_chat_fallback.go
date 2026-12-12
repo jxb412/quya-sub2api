@@ -22,7 +22,39 @@ import (
 	"go.uber.org/zap"
 )
 
-const OpenAIResponsesToolsUnsupportedReason GatewayFailureReason = "openai_responses_tools_unsupported"
+const (
+	OpenAIResponsesToolsUnsupportedReason               GatewayFailureReason = "openai_responses_tools_unsupported"
+	OpenAIResponsesPersistentReasoningUnsupportedReason GatewayFailureReason = "openai_responses_persistent_reasoning_unsupported"
+)
+
+// Check the raw request before converting it to a protocol without persistent
+// reasoning. The conversion would otherwise silently discard the deadline.
+func (s *OpenAIGatewayService) checkPersistentReasoningBridge(c *gin.Context, body []byte, upstreamModel string) error {
+	if !openai.IsGPT63AstraModelSpelling(upstreamModel) {
+		return nil
+	}
+	if !gjson.GetBytes(body, "reasoning.experimental.persistent").IsObject() && !gjson.GetBytes(body, `tools.#(type=="clock")`).Exists() {
+		return nil
+	}
+	return s.responsesBridgeError(c, OpenAIResponsesPersistentReasoningUnsupportedReason, "persistent reasoning and the clock tool require a native Responses account")
+}
+
+// Leave the client response open when another account can handle the request.
+func (s *OpenAIGatewayService) responsesBridgeError(c *gin.Context, reason GatewayFailureReason, message string) error {
+	if s.accountRepo != nil {
+		return &UpstreamFailoverError{
+			StatusCode:        http.StatusBadRequest,
+			Stage:             GatewayFailureStageRequestCompatibility,
+			Scope:             GatewayFailureScopeRequest,
+			Reason:            reason,
+			NextAccountAction: NextAccountRetry,
+			ClientStatusCode:  http.StatusBadRequest,
+			ClientMessage:     message,
+		}
+	}
+	writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", message)
+	return errors.New(message)
+}
 
 // forwardResponsesViaRawChatCompletions serves /v1/responses clients through an
 // upstream that only supports /v1/chat/completions.
@@ -60,24 +92,12 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
-	if openai.RequiresResponsesForToolCalls(upstreamModel) && len(effectiveTools) > 0 {
-		err := fmt.Errorf("%s requires Responses for tool calls; this account only supports Chat Completions", normalizeKnownOpenAICodexModel(upstreamModel))
-		// A managed gateway can select another account. Do not commit an error or
-		// attempt a lossy Chat conversion before the existing failover loop runs.
-		// Direct/single-account callers have no selector and keep their JSON 400.
-		if s.accountRepo != nil {
-			return nil, &UpstreamFailoverError{
-				StatusCode:        http.StatusBadRequest,
-				Stage:             GatewayFailureStageRequestCompatibility,
-				Scope:             GatewayFailureScopeRequest,
-				Reason:            OpenAIResponsesToolsUnsupportedReason,
-				NextAccountAction: NextAccountRetry,
-				ClientStatusCode:  http.StatusBadRequest,
-				ClientMessage:     err.Error(),
-			}
-		}
-		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+	if err := s.checkPersistentReasoningBridge(c, body, upstreamModel); err != nil {
 		return nil, err
+	}
+	if openai.RequiresResponsesForToolCalls(upstreamModel) && len(effectiveTools) > 0 {
+		message := fmt.Sprintf("%s requires Responses for tool calls; this account only supports Chat Completions", normalizeKnownOpenAICodexModel(upstreamModel))
+		return nil, s.responsesBridgeError(c, OpenAIResponsesToolsUnsupportedReason, message)
 	}
 	customTools := apicompat.CustomToolNames(effectiveTools)
 	functionTools := apicompat.FunctionToolNames(effectiveTools)
@@ -101,7 +121,7 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	// 国产模型默认 effort 补充：需要 mappedModel 判定，推迟到 billingModel 算出之后。
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, body, billingModel)
 	chatReq.Model = upstreamModel
-	if openai.GPT62ModelID(upstreamModel) != "" {
+	if openai.IsGPT63AstraModelSpelling(upstreamModel) || openai.GPT62ModelID(upstreamModel) != "" {
 		chatReq.Temperature = nil
 		chatReq.TopP = nil
 	}

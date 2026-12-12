@@ -1555,6 +1555,9 @@ func copyOpenAIUsageFromResponsesUsage(usage *apicompat.ResponsesUsage) OpenAIUs
 	}
 	if usage.InputTokensDetails != nil {
 		result.CacheReadInputTokens = usage.InputTokensDetails.CachedTokens
+		if details := usage.InputTokensDetails.CacheWriteTokensDetails; len(details) > 0 {
+			result.CacheCreation30mInputTokens, result.CacheCreation12hInputTokens = openAICacheCreationTTLTokens(gjson.ParseBytes(details), result.CacheCreationInputTokens)
+		}
 	}
 	return result
 }

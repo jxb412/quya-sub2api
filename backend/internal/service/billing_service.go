@@ -124,6 +124,7 @@ type ModelPricing struct {
 	ImageOutputPricePerToken           float64            // 图片输出 token 价格 (USD)
 	ImageOutputPriceExplicit           bool               // 是否由渠道定价显式设定（为 true 时即使 == 0 也不回退）
 	CacheCreation12hPricePerToken      *float64           // OpenAI 12h writes; nil preserves the generic price on existing operator cards.
+	cacheWrite12hPriority              *float64           // Explicit catalog rate; nil derives Fast from the short-write ratio.
 }
 
 func normalizeBillingServiceTier(serviceTier string) string {
@@ -654,6 +655,10 @@ func (s *BillingService) initFallbackPricing() {
 		LongContextInputMultiplier:         2,
 		LongContextOutputMultiplier:        1.5,
 	}
+	astra63 := *s.fallbackPrices["gpt-6.2-astra"]
+	astra63.CacheCreation12hPricePerToken = openAIGPT63AstraFallbackPricing.CacheWrite12h
+	astra63.cacheWrite12hPriority = openAIGPT63AstraFallbackPricing.CacheWrite12hPriority
+	s.fallbackPrices[openai.GPT63AstraModel] = &astra63
 	s.fallbackPrices["gpt-6.1-sol"] = &ModelPricing{
 		InputPricePerToken:                 2e-6,
 		InputPricePerTokenPriority:         4e-6,
@@ -1519,7 +1524,7 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	// OpenAI（GPT-5 / Codex 族）：仅匹配已知型号，避免未知 OpenAI 型号误计价。
 	if normalized := normalizeKnownOpenAICodexModel(modelLower); normalized != "" {
 		switch normalized {
-		case "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna":
+		case openai.GPT63AstraModel, "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna":
 			return s.fallbackPrices[normalized]
 		case "gpt-6-astra":
 			return s.fallbackPrices["gpt-6-astra"]
@@ -1754,9 +1759,11 @@ func (s *BillingService) getModelPricingAtOnce(model string, pricingAt time.Time
 				InputPricePerTokenPriority:         litellmPricing.InputCostPerTokenPriority,
 				OutputPricePerToken:                litellmPricing.OutputCostPerToken,
 				OutputPricePerTokenPriority:        litellmPricing.OutputCostPerTokenPriority,
-				CacheCreationPriceExplicit:         (openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model) || openai.GPT62ModelID(model) != "") && litellmPricing.CacheCreationInputTokenCostExplicit,
+				CacheCreationPriceExplicit:         (openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model) || openai.GPT62ModelID(model) != "" || openai.IsGPT63AstraModelSpelling(model)) && litellmPricing.CacheCreationInputTokenCostExplicit,
 				CacheCreationPricePerToken:         litellmPricing.CacheCreationInputTokenCost,
 				CacheCreationPricePerTokenPriority: litellmPricing.CacheCreationInputTokenCostPriority,
+				CacheCreation12hPricePerToken:      litellmPricing.CacheWrite12h,
+				cacheWrite12hPriority:              litellmPricing.CacheWrite12hPriority,
 				CacheReadPricePerToken:             litellmPricing.CacheReadInputTokenCost,
 				CacheReadPricePerTokenPriority:     litellmPricing.CacheReadInputTokenCostPriority,
 				CacheCreation5mPrice:               price5m,
@@ -1860,6 +1867,9 @@ func applyChannelTokenPriceOverrides(pricing *ModelPricing, channelPricing *Chan
 	} else if channelPricing.CacheWritePrice != nil {
 		// An existing flat operator price remains flat until 12h is configured.
 		pricing.CacheCreation12hPricePerToken = nil
+	}
+	if channelPricing.CacheWrite12hPrice != nil || channelPricing.CacheWritePrice != nil {
+		pricing.cacheWrite12hPriority = nil
 	}
 	if channelPricing.CacheReadPrice != nil {
 		priority := channelTierOverridePrice(pricing.CacheReadPricePerToken, pricing.CacheReadPricePerTokenPriority, *channelPricing.CacheReadPrice)
@@ -2037,7 +2047,11 @@ func (s *BillingService) computeTokenBreakdown(
 		if pricing.CacheCreationPricePerTokenPriority > 0 {
 			cacheCreationPrice = pricing.CacheCreationPricePerTokenPriority
 		}
-		if pricing.CacheCreation12hPricePerToken != nil {
+		if pricing.cacheWrite12hPriority != nil {
+			cloned := *pricing
+			cloned.CacheCreation12hPricePerToken = pricing.cacheWrite12hPriority
+			cacheCreationPricing = &cloned
+		} else if pricing.CacheCreation12hPricePerToken != nil {
 			// Free short writes and free ordinary input have no usable catalog ratio.
 			ratio := configuredServiceTierMultiplier(serviceTier, pricing)
 			if pricing.CacheCreationPricePerToken > 0 {

@@ -445,11 +445,18 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 			price := applyMultiplier(*pricing.CacheCreation12hPricePerToken, iv.CacheWriteMultiplier)
 			pricing.CacheCreation12hPricePerToken = &price
 		}
+		if pricing.cacheWrite12hPriority != nil {
+			price := applyMultiplier(*pricing.cacheWrite12hPriority, iv.CacheWriteMultiplier)
+			pricing.cacheWrite12hPriority = &price
+		}
 	}
 	if iv.CacheWrite12hPrice != nil {
 		pricing.CacheCreation12hPricePerToken = iv.CacheWrite12hPrice
 	} else if iv.CacheWritePrice != nil {
 		pricing.CacheCreation12hPricePerToken = nil
+	}
+	if iv.CacheWrite12hPrice != nil || iv.CacheWritePrice != nil {
+		pricing.cacheWrite12hPriority = nil
 	}
 	if iv.CacheWrite1hPrice != nil {
 		pricing.CacheCreation1hPrice = *iv.CacheWrite1hPrice

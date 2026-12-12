@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -574,7 +575,8 @@ func ApplyReasoningEffortPolicy(body []byte, maxEffort string, mappings []Reason
 
 func applyOpenAIWSReasoningEffortPolicy(payload []byte, hooks *OpenAIWSIngressHooks) ([]byte, error) {
 	if hooks == nil || (hooks.MaxReasoningEffort == "" && len(hooks.ReasoningEffortMappings) == 0) {
-		return payload, nil
+		normalized, _, err := materializeGPT63EffortSuffix(payload, gjson.GetBytes(payload, "model").String())
+		return normalized, err
 	}
 	capped, changed, err := ApplyOpenAIReasoningEffortPolicy(payload, hooks.MaxReasoningEffort, hooks.ReasoningEffortMappings, hooks.MaxReasoningEffortOverLimit)
 	if err != nil {
@@ -588,5 +590,31 @@ func applyOpenAIWSReasoningEffortPolicy(payload []byte, hooks *OpenAIWSIngressHo
 
 // ApplyOpenAIReasoningEffortPolicy is retained for OpenAI forwarding callers.
 func ApplyOpenAIReasoningEffortPolicy(body []byte, maxEffort string, mappings []ReasoningEffortMapping, overLimit string) ([]byte, bool, error) {
-	return ApplyReasoningEffortPolicy(body, maxEffort, mappings, overLimit)
+	normalized, added, err := materializeGPT63EffortSuffix(body, gjson.GetBytes(body, "model").String())
+	if err != nil {
+		return body, false, err
+	}
+	result, changed, err := ApplyReasoningEffortPolicy(normalized, maxEffort, mappings, overLimit)
+	return result, added || changed, err
+}
+
+// Resolve a local effort suffix before group caps and before OAuth strips it
+// from the upstream model. Leave the client model intact for routing.
+func materializeGPT63EffortSuffix(body []byte, model string) ([]byte, bool, error) {
+	if !openai.IsGPT63AstraModelSpelling(model) {
+		return body, false, nil
+	}
+	effort, hasSuffix := strings.CutPrefix(openai.CanonicalizeOpenAIModelAliasSpelling(model), openai.GPT63AstraModel+"-")
+	if !hasSuffix || effort == "openai-compact" {
+		return body, false, nil
+	}
+	if gjson.GetBytes(body, "reasoning.effort").Exists() || gjson.GetBytes(body, "reasoning_effort").Exists() {
+		return body, false, nil
+	}
+	path := "reasoning.effort"
+	if gjson.GetBytes(body, "messages").Exists() && !gjson.GetBytes(body, "input").Exists() {
+		path = "reasoning_effort"
+	}
+	normalized, err := sjson.SetBytes(body, path, effort)
+	return normalized, err == nil, err
 }
