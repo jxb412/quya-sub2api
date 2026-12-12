@@ -49,6 +49,10 @@ Q15 临时接入 `gpt-6.3-astra`。精确远端价卡优先，管理员设置的
 - resistor 在 BPS 用量归一化之后处理，正常 Codex 通道仅在开关开启时挂过滤器；总输入缺失、数值溢出或输入明细矛盾时保留上游原值。不能把这项计量调整记作真实缓存命中优化，也不能让官方 usage 解析重构绕过原开关和校验。
 - 独立回归入口是 `contrib/codex-native-transport/src/config.rs`、`contrib/codex-native-transport/src/resistor.rs` 及其内嵌 Rust 测试；插件工作流执行格式检查、`cargo test`、Linux 构建和包校验。签名种子通过 CI Secret 注入；宿主 SDK 文档/schema 当前只有换行差异，不能把它们整份当作自有协议实现。
 
+## Q24 网关下游写入超时／保留
+
+普通请求沿用启动配置（默认 120 秒）；仅 POST `/v1/images/generations` 和 `/v1/images/edits` 使用图片时限（默认 600 秒）。后台独立保存 0–3600 秒，0 关闭对应限制；保留单次写入／刷新语义、现有请求快照、旧客户端遗漏字段和 HTTP/2 独立流保护。见 [Q24 设置与验证](changes/2026-12-12-gateway-timeouts.md)。
+
 ## Q23 OpenAI OAuth 账号对话代理池／保留
 
 仅允许独立 OpenAI OAuth 账号设置。开关默认关闭；开启时，每个新设备默认随机分配一个池内代理，也可按对话绑定或按列表轮询。绑定在共享 Redis 中按账号、范围和客户端身份隔离，命中续期 30 天。HTTP、WebSocket 和 Live 的对话连接须使用选定代理；后台 OAuth 刷新沿用原代理。普通账号详情只回显地址数量。
