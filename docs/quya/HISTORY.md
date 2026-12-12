@@ -6,7 +6,7 @@
 
 ## 2026-12-13
 
-Q07、Q10 在 `0.4.34-quya.1` 调整 [WS 握手普通限流](changes/2026-12-13-ws-handshake-limits.md)。握手重试耗尽后先走 HTTP，HTTP 仍限流才按普通 429 设置重试，避免重启 WS 循环。
+Q07、Q10 在 `0.4.34-quya.1` 调整 [WS 握手普通限流](changes/2026-12-13-ws-handshake-limits.md)。握手重试耗尽后先走 HTTP，HTTP 仍限流才按普通 429 设置重试，避免重启 WS 循环。`f50e1b8b2dbb` 已在三个正式节点发布，见[构建与验收记录](changes/2026-12-13-release-0434.md)。
 
 `bbd7481a674d` 对应 Quya `0.4.33-quya.1` 已完成测试和正式发布，见[镜像、验证及切换记录](changes/2026-12-13-release-0433.md)。
 
