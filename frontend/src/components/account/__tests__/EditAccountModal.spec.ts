@@ -414,18 +414,21 @@ describe('EditAccountModal', () => {
     expect(wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('true')
     expect(wrapper.get<HTMLInputElement>('[data-testid="openai-oauth429-retry-count"]').element.value).toBe('3')
     expect(wrapper.get('[data-testid="openai-oauth429-fallback-toggle"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-oauth429-retry-interval"]').element.value).toBe('500')
     await wrapper.get('[data-testid="openai-oauth429-retry-count"]').setValue(5)
+    await wrapper.get('[data-testid="openai-oauth429-retry-interval"]').setValue(0)
     await wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').trigger('click')
     await wrapper.get('[data-testid="openai-oauth429-fallback-toggle"]').trigger('click')
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
     await flushPromises()
     const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
     expect(extra).toMatchObject({ custom_metadata: 'keep-me', openai_oauth_429_retry_enabled: false,
-      openai_oauth_429_retry_count: 5, openai_oauth_429_api_key_fallback_enabled: true })
+      openai_oauth_429_retry_count: 5, openai_oauth_429_retry_interval_ms: 0, openai_oauth_429_api_key_fallback_enabled: true })
     wrapper.unmount()
     const reloaded = mountModal({ ...account, extra })
     expect(reloaded.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('false')
     expect(reloaded.get<HTMLInputElement>('[data-testid="openai-oauth429-retry-count"]').element.value).toBe('5')
+    expect(reloaded.get<HTMLInputElement>('[data-testid="openai-oauth429-retry-interval"]').element.value).toBe('0')
     expect(reloaded.get('[data-testid="openai-oauth429-fallback-toggle"]').attributes('aria-checked')).toBe('true')
     reloaded.unmount()
   })
@@ -440,17 +443,66 @@ describe('EditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it.each(['oauth', 'setup-token', 'apikey'])('edits and reloads WS settings for %s', async (type) => {
+    const key = type === 'apikey' ? 'openai_apikey_responses_websockets_v2_mode' : 'openai_oauth_responses_websockets_v2_mode'
+    const account = { ...buildAccount(), type, extra: { [key]: 'ctx_pool', other: true } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-ws-connect-timeout"]').element.value).toBe('5000')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-ws-connect-retries"]').element.value).toBe('3')
+    expect(wrapper.get('[data-testid="openai-ws-http-replay"]').attributes('aria-checked')).toBe('false')
+    const ttl = wrapper.get<HTMLInputElement>('[data-testid="openai-ws-unsupported-cache-ttl"]')
+    expect(ttl.element.value).toBe('60')
+    await ttl.setValue(86400)
+    await wrapper.get('[data-testid="openai-ws-unsupported-cache"]').trigger('click')
+    expect(ttl.element.disabled).toBe(true)
+    await wrapper.get('[data-testid="openai-ws-connect-timeout"]').setValue(60000)
+    await wrapper.get('[data-testid="openai-ws-connect-retries"]').setValue(0)
+    await wrapper.get('[data-testid="openai-ws-http-replay"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra).toMatchObject({
+      other: true, openai_ws_connect_timeout_ms: 60000, openai_ws_connect_retry_count: 0, openai_ws_http_replay_enabled: true,
+      openai_ws_unsupported_cache_enabled: false, openai_ws_unsupported_cache_ttl_seconds: 86400
+    })
+    wrapper.unmount()
+    const reloaded = mountModal({ ...account, extra })
+    expect(reloaded.get<HTMLInputElement>('[data-testid="openai-ws-connect-timeout"]').element.value).toBe('60000')
+    expect(reloaded.get<HTMLInputElement>('[data-testid="openai-ws-connect-retries"]').element.value).toBe('0')
+    expect(reloaded.get('[data-testid="openai-ws-http-replay"]').attributes('aria-checked')).toBe('true')
+    expect(reloaded.get('[data-testid="openai-ws-unsupported-cache"]').attributes('aria-checked')).toBe('false')
+    expect(reloaded.get<HTMLInputElement>('[data-testid="openai-ws-unsupported-cache-ttl"]').element.value).toBe('86400')
+    reloaded.unmount()
+  })
+
+  it.each([
+    ['ws-connect-timeout', 0], ['ws-connect-timeout', 60001], ['ws-connect-retries', -1],
+    ['ws-unsupported-cache-ttl', 0], ['ws-unsupported-cache-ttl', 86401], ['ws-unsupported-cache-ttl', 0.5],
+    ['ws-connect-retries', 11], ['oauth429-retry-interval', 60001], ['oauth429-retry-interval', 0.5]
+  ])('rejects invalid %s value %s', async (field, value) => {
+    updateAccountMock.mockReset()
+    const wrapper = mountModal({ ...buildAccount(), type: 'oauth', extra: { openai_oauth_responses_websockets_v2_mode: 'ctx_pool' } })
+    await wrapper.get(`[data-testid="openai-${field}"]`).setValue(value)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('can disable retries after clearing the now-disabled retry count', async () => {
     const account = { ...buildAccount(), type: 'oauth' }
     updateAccountMock.mockReset().mockResolvedValue(account)
     checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
     const wrapper = mountModal(account)
     await wrapper.get('[data-testid="openai-oauth429-retry-count"]').setValue('')
+    await wrapper.get('[data-testid="openai-oauth429-retry-interval"]').setValue('')
     await wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').trigger('click')
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
     await flushPromises()
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toMatchObject({
-      openai_oauth_429_retry_enabled: false, openai_oauth_429_retry_count: 3
+      openai_oauth_429_retry_enabled: false, openai_oauth_429_retry_count: 3, openai_oauth_429_retry_interval_ms: 500
     })
     wrapper.unmount()
   })

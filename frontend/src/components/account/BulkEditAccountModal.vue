@@ -1025,6 +1025,59 @@
         </div>
       </div>
 
+      <!-- OpenAI API Key WS mode -->
+      <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between">
+          <label
+            id="bulk-edit-openai-apikey-ws-mode-label"
+            class="input-label mb-0"
+            for="bulk-edit-openai-apikey-ws-mode-enabled"
+          >
+            {{ t('admin.accounts.openai.wsMode') }}
+          </label>
+          <input
+            v-model="enableOpenAIAPIKeyWSMode"
+            id="bulk-edit-openai-apikey-ws-mode-enabled"
+            type="checkbox"
+            aria-controls="bulk-edit-openai-apikey-ws-mode"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div
+          id="bulk-edit-openai-apikey-ws-mode"
+          :class="!enableOpenAIAPIKeyWSMode && 'pointer-events-none opacity-50'"
+        >
+          <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.openai.wsModeDesc') }}
+          </p>
+          <p v-if="openAIAPIKeyWSModeHintKey" class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+            {{ t(openAIAPIKeyWSModeHintKey) }}
+          </p>
+          <Select
+            v-model="openaiAPIKeyResponsesWebSocketV2Mode"
+            data-testid="bulk-edit-openai-apikey-ws-mode-select"
+            :options="openAIWSModeOptions"
+            aria-labelledby="bulk-edit-openai-apikey-ws-mode-label"
+          />
+        </div>
+      </div>
+
+      <OpenAIWSConnectionFields
+        v-if="allOpenAIPassthroughCapable"
+        id-prefix="bulk-openai-ws"
+        bulk
+        v-model:timeout-ms="openAIWSConnection.timeoutMs"
+        v-model:retry-count="openAIWSConnection.retryCount"
+        v-model:unsupported-cache-enabled="openAIWSConnection.unsupportedCacheEnabled"
+        v-model:unsupported-cache-ttl="openAIWSConnection.unsupportedCacheTTL"
+        v-model:http-replay-enabled="openAIWSConnection.httpReplayEnabled"
+        v-model:apply-timeout="applyOpenAIWSConnection.timeoutMs"
+        v-model:apply-retries="applyOpenAIWSConnection.retryCount"
+        v-model:apply-cache="applyOpenAIWSConnection.unsupportedCacheEnabled"
+        v-model:apply-cache-ttl="applyOpenAIWSConnection.unsupportedCacheTTL"
+        v-model:apply-replay="applyOpenAIWSConnection.httpReplayEnabled"
+      />
+
       <!-- Codex official-client restriction (OpenAI OAuth / SetupToken / API Key) -->
       <div v-if="allOpenAICodexRestrictable" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1258,10 +1311,12 @@
         id-prefix="bulk-openai-oauth429"
         v-model:retry-enabled="openAIOAuth429Policy.retryEnabled"
         v-model:retry-count="openAIOAuth429Policy.retryCount"
+        v-model:retry-interval-ms="openAIOAuth429Policy.retryIntervalMs"
         v-model:api-key-fallback-enabled="openAIOAuth429Policy.apiKeyFallbackEnabled"
         bulk
         v-model:apply-retry-enabled="enableOpenAIOAuth429Retry"
         v-model:apply-retry-count="enableOpenAIOAuth429RetryCount"
+        v-model:apply-retry-interval="enableOpenAIOAuth429RetryInterval"
         v-model:apply-api-key-fallback="enableOpenAIOAuth429ApiKeyFallback"
       />
 
@@ -1415,43 +1470,6 @@
           >
             {{ t('admin.accounts.openai.responsesModeTextDisabledHint') }}
           </p>
-        </div>
-      </div>
-
-      <!-- OpenAI API Key WS mode -->
-      <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
-        <div class="mb-3 flex items-center justify-between">
-          <label
-            id="bulk-edit-openai-apikey-ws-mode-label"
-            class="input-label mb-0"
-            for="bulk-edit-openai-apikey-ws-mode-enabled"
-          >
-            {{ t('admin.accounts.openai.wsMode') }}
-          </label>
-          <input
-            v-model="enableOpenAIAPIKeyWSMode"
-            id="bulk-edit-openai-apikey-ws-mode-enabled"
-            type="checkbox"
-            aria-controls="bulk-edit-openai-apikey-ws-mode"
-            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-          />
-        </div>
-        <div
-          id="bulk-edit-openai-apikey-ws-mode"
-          :class="!enableOpenAIAPIKeyWSMode && 'pointer-events-none opacity-50'"
-        >
-          <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
-            {{ t('admin.accounts.openai.wsModeDesc') }}
-          </p>
-          <p v-if="openAIAPIKeyWSModeHintKey" class="mb-3 text-xs text-gray-500 dark:text-gray-400">
-            {{ t(openAIAPIKeyWSModeHintKey) }}
-          </p>
-          <Select
-            v-model="openaiAPIKeyResponsesWebSocketV2Mode"
-            data-testid="bulk-edit-openai-apikey-ws-mode-select"
-            :options="openAIWSModeOptions"
-            aria-labelledby="bulk-edit-openai-apikey-ws-mode-label"
-          />
         </div>
       </div>
 
@@ -1766,7 +1784,8 @@
 
 <script setup lang="ts">
 import OpenAIOAuth429PolicyFields from './OpenAIOAuth429PolicyFields.vue'
-import { readOpenAIOAuth429Policy, validOpenAIOAuth429RetryCount } from '@/utils/openaiOAuth429Policy'
+import { readOpenAIOAuth429Policy, validOpenAIOAuth429RetryCount, validOpenAIOAuth429RetryInterval } from '@/utils/openaiOAuth429Policy'
+import OpenAIWSConnectionFields from './OpenAIWSConnectionFields.vue'
 
 import { ref, watch, computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -1816,6 +1835,9 @@ import {
   OPENAI_WS_MODE_PASSTHROUGH,
   OPENAI_WS_MODE_HTTP_BRIDGE,
   isOpenAIWSModeEnabled,
+  readOpenAIWSConnectionPolicy,
+  openAIWSConnectionError,
+  openAIWSConnectionExtra,
   resolveOpenAIWSModeHintKey
 } from '@/utils/openaiWsMode'
 import type { OpenAIWSMode } from '@/utils/openaiWsMode'
@@ -2034,9 +2056,19 @@ const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
 const enableOpenAIResponsesOnly = ref(false)
 // 2026-12-02: legacy OAuth accounts keep three retries; explicit false survives saves.
+const openAIWSConnection = reactive(readOpenAIWSConnectionPolicy())
+const emptyWSConnectionSelection = {
+  timeoutMs: false, retryCount: false, httpReplayEnabled: false,
+  unsupportedCacheEnabled: false, unsupportedCacheTTL: false
+}
+const applyOpenAIWSConnection = reactive({ ...emptyWSConnectionSelection })
+const hasWSConnectionUpdates = computed(() =>
+  allOpenAIPassthroughCapable.value && Object.values(applyOpenAIWSConnection).some(Boolean)
+)
 const openAIOAuth429Policy = reactive(readOpenAIOAuth429Policy())
 const enableOpenAIOAuth429Retry = ref(false)
 const enableOpenAIOAuth429RetryCount = ref(false)
+const enableOpenAIOAuth429RetryInterval = ref(false)
 const enableOpenAIOAuth429ApiKeyFallback = ref(false)
 const openAIResponsesOnlyEnabled = ref(false)
 const enableOpenAIDisableSync = ref(false)
@@ -2421,6 +2453,9 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     credentialsChanged = true
   }
 
+  if (hasWSConnectionUpdates.value) {
+    Object.assign(ensureExtra(), openAIWSConnectionExtra(openAIWSConnection, applyOpenAIWSConnection))
+  }
   if (enableOpenAIWSMode.value) {
     const extra = ensureExtra()
     extra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
@@ -2465,6 +2500,7 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   if (allOpenAIOAuth.value) {
     if (enableOpenAIOAuth429Retry.value) ensureExtra().openai_oauth_429_retry_enabled = openAIOAuth429Policy.retryEnabled
     if (enableOpenAIOAuth429RetryCount.value) ensureExtra().openai_oauth_429_retry_count = openAIOAuth429Policy.retryCount
+    if (enableOpenAIOAuth429RetryInterval.value) ensureExtra().openai_oauth_429_retry_interval_ms = openAIOAuth429Policy.retryIntervalMs
     if (enableOpenAIOAuth429ApiKeyFallback.value) ensureExtra().openai_oauth_429_api_key_fallback_enabled = openAIOAuth429Policy.apiKeyFallbackEnabled
   }
 
@@ -2601,8 +2637,22 @@ const handleSubmit = async () => {
     return
   }
 
+  if (allOpenAIOAuth.value && enableOpenAIOAuth429RetryInterval.value && !validOpenAIOAuth429RetryInterval(openAIOAuth429Policy.retryIntervalMs)) {
+    appStore.showError(t('admin.accounts.openai.oauth429RetryIntervalInvalid'))
+    return
+  }
+  if (hasWSConnectionUpdates.value) {
+    const error = openAIWSConnectionError(openAIWSConnection, applyOpenAIWSConnection)
+    if (error) {
+      appStore.showError(t(error))
+      return
+    }
+  }
+
   const hasAnyFieldEnabled =
-    (allOpenAIOAuth.value && (enableOpenAIOAuth429Retry.value || enableOpenAIOAuth429RetryCount.value || enableOpenAIOAuth429ApiKeyFallback.value)) ||
+    hasWSConnectionUpdates.value ||
+    (allOpenAIOAuth.value && (enableOpenAIOAuth429Retry.value || enableOpenAIOAuth429RetryCount.value ||
+      enableOpenAIOAuth429RetryInterval.value || enableOpenAIOAuth429ApiKeyFallback.value)) ||
     enableBaseUrl.value ||
     enableOpenAIPassthrough.value ||
     (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) ||
@@ -2823,7 +2873,10 @@ watch(
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
       enableOpenAIOAuth429Retry.value = false
+      Object.assign(openAIWSConnection, readOpenAIWSConnectionPolicy())
+      Object.assign(applyOpenAIWSConnection, emptyWSConnectionSelection)
       enableOpenAIOAuth429RetryCount.value = false
+      enableOpenAIOAuth429RetryInterval.value = false
       enableOpenAIOAuth429ApiKeyFallback.value = false
       enableOpenAIResponsesOnly.value = false
       Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())

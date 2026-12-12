@@ -179,6 +179,13 @@ func TestRecordCyberPolicyEvent_RespectsContentModerationScope(t *testing.T) {
 		wantBanned bool
 	}{
 		{
+			name:     "excluded user",
+			config:   `{"user_ids":[2],"all_groups":true,"ban_threshold":1}`,
+			groupID:  &groupID,
+			model:    "gpt-5",
+			wantLogs: 0,
+		},
+		{
 			name:     "excluded group",
 			config:   `{"all_groups":false,"group_ids":[8],"ban_threshold":1}`,
 			groupID:  &groupID,

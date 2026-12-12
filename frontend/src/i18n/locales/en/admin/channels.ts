@@ -405,6 +405,11 @@ export default {
       selectedGroups: 'Selected Groups',
       searchGroups: 'Search group name or platform',
       noGroups: 'No groups available',
+      userScope: 'Specific users',
+      userScopeHint: 'Leave empty to include all users. If you select users, only their requests that also match the group, model and upstream account filters are audited.',
+      userScopeAll: 'All users',
+      userScopeSelected: 'Selected users: {count}',
+      userScopeClear: 'Clear selected users',
       accountPlanScope: 'Account plan scope',
       // 2026-11-20: explain PRO family matching so the covered plan variants are clear.
       accountPlanScopeHint: 'Only audit requests routed to accounts with the selected upstream plan type. Leave empty to audit every plan. PRO includes pro, pro20, pro100, pro200, pro500, prolite, promax, and chatgptpro.',

@@ -105,7 +105,7 @@ type ImageSafetyRecordInput struct {
 // 拒绝已由网关原样返回给用户；本方法是事后记录，不改变响应。上游安全系统对
 // 图像存在误判，因此记录固定为 risk_control_log_only：不写哈希黑名单、不计入
 // 自动封号次数、不发邮件。受 risk_control_enabled 总开关与内容审核
-// group/model scope 约束，不受内容审核 Enabled/Mode/sample 约束（与
+// 用户、分组和模型范围约束，不受内容审核 Enabled/Mode/sample 约束（与
 // cyber_policy 记录一致）。
 func (s *ContentModerationService) RecordImageSafetyEvent(ctx context.Context, in ImageSafetyRecordInput) {
 	if s == nil || s.repo == nil {
@@ -119,7 +119,7 @@ func (s *ContentModerationService) RecordImageSafetyEvent(ctx context.Context, i
 	if !runtimeSnapshot.riskControlEnabled {
 		return
 	}
-	if !runtimeSnapshot.includesGroup(in.GroupID) || !runtimeSnapshot.includesModel(in.Model) {
+	if !runtimeSnapshot.includesUser(in.UserID) || !runtimeSnapshot.includesGroup(in.GroupID) || !runtimeSnapshot.includesModel(in.Model) {
 		return
 	}
 	var userID *int64

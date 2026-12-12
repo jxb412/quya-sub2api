@@ -22,6 +22,8 @@ import (
 // HTTP fallback. Payload validation and any attempted generation write may not.
 type openAIHTTPWSConnectError struct{ err error }
 
+var errOpenAIWSUnsupportedCached = errors.New("cached unsupported Responses WebSocket handshake")
+
 func (e *openAIHTTPWSConnectError) Error() string {
 	return "acquire HTTP Responses WebSocket: " + e.err.Error()
 }
@@ -102,27 +104,61 @@ func (s *OpenAIGatewayService) doOpenAIHTTPWSPool(req *http.Request, proxyURL st
 			acquire.ForcePreferredConn = true
 		}
 	}
-	// Only connection acquisition is bounded by five seconds. The successful
+	// A bound continuation must retain its original socket. For independent
+	// requests try reuse or a fresh dial, never queue behind another turn.
+	acquire.NoQueue = !acquire.ForcePreferredConn
+	pool := s.getOpenAIWSConnPool()
+	var capability [sha256.Size]byte
+	ttl := account.OpenAIWSUnsupportedCacheTTL()
+	allowSkip := acquire.NoQueue && !openAIOAuth429APIKeyFallbackFromContext(req.Context())
+	if allowSkip {
+		capability = openAIHTTPWSCapabilityKey(acquire.WSURL, proxyURL, req.Host, headers)
+		if ap, ok := pool.getAccountPool(account.ID); ok && ap.skipUnsupported(capability, ttl, time.Now()) {
+			return nil, &openAIHTTPWSConnectError{err: errOpenAIWSUnsupportedCached}
+		}
+	}
+	// Only connection acquisition uses the account deadline. The successful
 	// generation uses the original request context and normal stream timeout.
-	acquireCtx, cancelAcquire := context.WithTimeout(req.Context(), 5*time.Second)
-	lease, err := s.getOpenAIWSConnPool().Acquire(acquireCtx, acquire)
+	acquireCtx, cancelAcquire := context.WithTimeout(req.Context(), account.OpenAIWSConnectTimeout())
+	// Streaming may detach upstream reads to collect usage after a disconnect.
+	// Until dispatch there is no usage to drain, so cancel a pending acquire.
+	var stopClientCancel func() bool
+	if attempt.clientCtx != nil {
+		stopClientCancel = context.AfterFunc(attempt.clientCtx, cancelAcquire)
+	}
+	lease, err := pool.Acquire(acquireCtx, acquire)
+	if stopClientCancel != nil {
+		stopClientCancel()
+	}
 	cancelAcquire()
+	if attempt.clientCtx != nil && attempt.clientCtx.Err() != nil {
+		if lease != nil {
+			lease.Release()
+		}
+		return nil, attempt.clientCtx.Err()
+	}
 	if err != nil {
 		var dialErr *openAIWSDialError
 		if errors.As(err, &dialErr) && dialErr.StatusCode >= 400 && dialErr.StatusCode <= 599 {
 			attempt.handshakeRateLimited.Store(openAIConcurrencyPolicyStatus(openAIRejectionPolicyAccount(req.Context(), account), dialErr.StatusCode, dialErr.ResponseBody) == http.StatusTooManyRequests)
+			if allowSkip && ttl > 0 && !attempt.handshakeRateLimited.Load() && openAIHTTPWSUnsupported(dialErr.StatusCode) {
+				pool.getOrCreateAccountPool(account.ID).rememberUnsupported(capability, time.Now())
+			}
 			return &http.Response{StatusCode: dialErr.StatusCode, Status: fmt.Sprintf("%d %s", dialErr.StatusCode, http.StatusText(dialErr.StatusCode)), Header: cloneHeader(dialErr.ResponseHeaders), Body: io.NopCloser(bytes.NewReader(dialErr.ResponseBody)), ContentLength: int64(len(dialErr.ResponseBody)), Request: req}, nil
 		}
 		return nil, &openAIHTTPWSConnectError{err: err}
 	}
 	recordOpenAIHTTPWSReportedHeaders(req.Context(), account, reportedHeaders)
-	// This flag is set before Write, not after it: a failed write can still have
-	// delivered the request, so its outcome must never authorize a second send.
+	// A failed write can still have delivered the request. Latch before Write.
 	if !attempt.sent.CompareAndSwap(false, true) {
 		lease.Release()
 		return nil, errors.New("HTTP Responses WebSocket request already dispatched")
 	}
+	if account.OpenAIWSHTTPReplayEnabled() && !openAIOAuth429APIKeyFallbackFromContext(req.Context()) && openAIHTTPWSReplayable(body) {
+		attempt.replay = &openAIHTTPWSReplay{original: req, accountID: account.ID, proxyURL: proxyURL}
+	}
 	if err := lease.WriteJSONWithContextTimeout(req.Context(), payload, s.openAIWSWriteTimeout()); err != nil {
+		attempt.replay.transportFailure(req.Context(), err)
 		lease.MarkBroken()
 		lease.Release()
 		return nil, fmt.Errorf("write HTTP Responses WebSocket request: %w", err)
@@ -137,6 +173,7 @@ func (s *OpenAIGatewayService) doOpenAIHTTPWSPool(req *http.Request, proxyURL st
 	responseHeaders.Set("X-Sub2api-Upstream-Transport", "websocket")
 	bodyCtx, cancelBody := context.WithCancel(req.Context())
 	stream := &openAIHTTPWSSSEBody{ctx: bodyCtx, cancel: cancelBody, lease: lease, readTimeout: s.openAIWSReadTimeout()}
+	stream.replay = attempt.replay
 	stream.onEvent = func(responseID, eventType string) {
 		if responseID != "" {
 			attempt.responseID.Store(responseID)
@@ -272,6 +309,7 @@ type openAIHTTPWSSSEBody struct {
 	terminal    bool
 	success     bool
 	closed      bool
+	replay      *openAIHTTPWSReplay
 	onEvent     func(string, string)
 	onComplete  func(string)
 }
@@ -300,6 +338,7 @@ func (b *openAIHTTPWSSSEBody) Read(dst []byte) (int, error) {
 			var err error
 			message, err = b.lease.ReadMessageWithContextTimeout(b.ctx, b.readTimeout)
 			if err != nil {
+				b.replay.transportFailure(b.ctx, err)
 				b.finishLocked()
 				return 0, fmt.Errorf("read HTTP Responses WebSocket before terminal: %w", err)
 			}
@@ -339,6 +378,9 @@ func (b *openAIHTTPWSSSEBody) validateEvent(message []byte) error {
 		return errors.New("HTTP Responses WebSocket event must be an object with a nonempty string type")
 	}
 	typeName, _, response := parseOpenAIWSEventEnvelope(message)
+	if b.replay != nil && !openAIHTTPWSSetupEvent(typeName, document, response) {
+		b.replay = nil
+	}
 	if !strings.HasPrefix(typeName, "response.") && typeName != "error" {
 		// Native Responses WS also emits ancillary events. Preserve them as SSE
 		// without treating their IDs as generation identity or terminal state.

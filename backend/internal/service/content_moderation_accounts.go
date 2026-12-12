@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -137,7 +138,7 @@ func (s *ContentModerationService) IsAccountExcluded(ctx context.Context, accoun
 }
 
 // ShouldDeferForAccountExclusion 在选号前以纯内存判断当前请求是否需要推迟至选定上游账户后再执行内容审计：
-// 1. 风控未启用、内容审计关闭、模式为 off、分组或模型不在审计范围内 → 返回 false（选号前即可直接放行，零额外开销）；
+// 1. 风控未启用、内容审计关闭、模式为 off、用户、分组或模型不在审计范围内 → 返回 false（选号前即可直接放行，零额外开销）；
 // 2. 命中审计范围且内存快照存在至少一个排除账户 → 返回 true（推迟至拿到选定 account.ID 后按账户精准豁免或执行）；
 // 3. 未配置任何排除账户 → 返回 false（保持选号前原地审计）。
 func (s *ContentModerationService) ShouldDeferForAccountExclusion(ctx context.Context, input ContentModerationCheckInput) bool {
@@ -158,7 +159,7 @@ func (s *ContentModerationService) ShouldDeferForAccountExclusion(ctx context.Co
 	if cfg == nil || !cfg.Enabled || cfg.Mode == ContentModerationModeOff {
 		return false
 	}
-	if !snapshot.includesGroup(input.GroupID) || !snapshot.includesModel(input.Model) {
+	if !snapshot.includesUser(input.UserID) || !snapshot.includesGroup(input.GroupID) || !snapshot.includesModel(input.Model) {
 		return false
 	}
 	return true
@@ -173,6 +174,7 @@ type moderationCompiledAPIKey struct {
 type moderationCompiledScope struct {
 	excludedAccounts map[int64]struct{}
 	groupSet         map[int64]struct{}
+	userSet          map[int64]struct{}
 	modelFilterType  string
 	modelSet         map[string]struct{}
 	apiKeys          []moderationCompiledAPIKey
@@ -191,6 +193,12 @@ func buildModerationCompiledScope(cfg *ContentModerationConfig) *moderationCompi
 			if id > 0 {
 				scope.excludedAccounts[id] = struct{}{}
 			}
+		}
+	}
+	if len(cfg.UserIDs) > 0 {
+		scope.userSet = make(map[int64]struct{}, len(cfg.UserIDs))
+		for _, id := range cfg.UserIDs {
+			scope.userSet[id] = struct{}{}
 		}
 	}
 	if !cfg.AllGroups && len(cfg.GroupIDs) > 0 {
@@ -251,6 +259,19 @@ func (s *contentModerationRuntimeSnapshot) isAccountExcluded(accountID int64) bo
 		}
 	}
 	return false
+}
+
+// An empty selection keeps all platform users in scope. The trusted-user
+// allowlist is evaluated separately for users who are in scope.
+func (s *contentModerationRuntimeSnapshot) includesUser(userID int64) bool {
+	if s == nil || s.config == nil || len(s.config.UserIDs) == 0 {
+		return true
+	}
+	if s.compiled != nil {
+		_, ok := s.compiled.userSet[userID]
+		return ok
+	}
+	return slices.Contains(s.config.UserIDs, userID)
 }
 
 func (s *contentModerationRuntimeSnapshot) includesGroup(groupID *int64) bool {

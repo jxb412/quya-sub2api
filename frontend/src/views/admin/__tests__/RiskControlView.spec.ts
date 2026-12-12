@@ -16,6 +16,8 @@ const {
   getProxies,
   listAccounts,
   getAccountById,
+  searchUsers,
+  getUserById,
   testAPIKeys,
   showError,
   showSuccess,
@@ -29,6 +31,8 @@ const {
   getProxies: vi.fn(),
   listAccounts: vi.fn(),
   getAccountById: vi.fn(),
+  searchUsers: vi.fn(),
+  getUserById: vi.fn(),
   testAPIKeys: vi.fn(),
   showError: vi.fn(),
   showSuccess: vi.fn(),
@@ -57,6 +61,8 @@ vi.mock('@/api/admin', () => ({
       list: listAccounts,
       getById: getAccountById,
     },
+    usage: { searchUsers },
+    users: { getById: getUserById },
   },
 }))
 
@@ -218,6 +224,8 @@ describe('admin RiskControlView', () => {
     getGroups.mockReset()
     listAccounts.mockReset()
     getAccountById.mockReset()
+    searchUsers.mockReset()
+    getUserById.mockReset()
     showError.mockReset()
     showSuccess.mockReset()
     testAPIKeys.mockReset()
@@ -399,18 +407,66 @@ describe('admin RiskControlView', () => {
 
     await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
     await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
+    expect(wrapper.text()).toContain('admin.riskControl.userScopeAll')
     await findButtonByText(wrapper, 'admin.riskControl.modelFilterInclude').trigger('click')
     await wrapper.get('[data-test="model-filter-input"]').setValue('gpt-5.5, gpt-5.4')
     await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
     await flushPromises()
 
     expect(updateConfig).toHaveBeenCalledWith(expect.objectContaining({
+      user_ids: [],
       model_filter: {
         type: 'include',
         models: ['gpt-5.5', 'gpt-5.4'],
       },
     }))
     expect(showError).not.toHaveBeenCalled()
+  })
+
+  it('keeps the selected users across engine changes and clears them without changing other filters', async () => {
+    getConfig.mockResolvedValue({ ...baseConfig(), all_groups: false, group_ids: [3], user_ids: [7, 7], account_ids: [42] })
+    getUserById.mockRejectedValue(new Error('not found'))
+    searchUsers.mockResolvedValue([{ id: 9, email: 'alice@example.com', deleted: false }])
+    const wrapper = mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Toggle: true, Pagination: true, ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true } } })
+    await flushPromises()
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('#7')
+    vi.useFakeTimers()
+    try {
+      await wrapper.get('input[placeholder="admin.settings.openaiFastPolicy.userSearchPlaceholder"]').setValue('alice')
+      await vi.advanceTimersByTimeAsync(300)
+      await findButtonByText(wrapper, 'alice@example.com').trigger('click')
+    } finally {
+      vi.useRealTimers()
+    }
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.basic').trigger('click')
+    wrapper.findComponent('[data-test="audit-engine-select"]').vm.$emit('update:modelValue', 'typesafe')
+    await flushPromises()
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
+    await flushPromises()
+    expect(updateConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+      engine: 'typesafe', group_ids: [3], user_ids: [7, 9], account_ids: [42],
+    }))
+    for (const draft of Object.values(updateConfig.mock.calls[0][0].engine_configs)) {
+      expect(draft).not.toHaveProperty('user_ids')
+    }
+
+    getUserById.mockImplementation(async (id: number) => ({ id, email: `user${id}@example.com` }))
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('user9@example.com')
+    await findButtonByText(wrapper, 'admin.riskControl.userScopeClear').trigger('click')
+    expect(wrapper.text()).toContain('admin.riskControl.userScopeAll')
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
+    await flushPromises()
+    expect(updateConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+      group_ids: [3], user_ids: [], account_ids: [42],
+    }))
+    expect(showError).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('scopes moderation to API Key accounts and persists the selected accounts', async () => {

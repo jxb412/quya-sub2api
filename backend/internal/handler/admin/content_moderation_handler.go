@@ -37,6 +37,7 @@ type contentModerationConfigRequest struct {
 	SampleRate           *int                `json:"sample_rate"`
 	AllGroups            *bool               `json:"all_groups"`
 	GroupIDs             *[]int64            `json:"group_ids"`
+	UserIDs              *[]int64            `json:"user_ids"`
 	AccountPlanTypes     *[]string           `json:"account_plan_types"`
 	AccountTypes         *[]string           `json:"account_types"`
 	AccountIDs           *[]int64            `json:"account_ids"`
@@ -110,6 +111,7 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		SampleRate:                     req.SampleRate,
 		AllGroups:                      req.AllGroups,
 		GroupIDs:                       req.GroupIDs,
+		UserIDs:                        req.UserIDs,
 		AccountPlanTypes:               req.AccountPlanTypes,
 		AccountTypes:                   req.AccountTypes,
 		AccountIDs:                     req.AccountIDs,

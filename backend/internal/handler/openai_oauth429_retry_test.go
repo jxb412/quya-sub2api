@@ -322,13 +322,33 @@ func TestOpenAIOAuth429HandlerCancellationAndSemanticOutput(t *testing.T) {
 	})
 }
 
+func TestOpenAIOAuth429HandlerCustomRetryInterval(t *testing.T) {
+	repo, upstream, router := newOAuth429HandlerFixture(t)
+	repo.accounts[0].Extra = map[string]any{service.OpenAIOAuth429RetryIntervalMSExtraKey: 650}
+	upstream.respond = func(_ int64, total int) (int, string, string) {
+		if total == 1 {
+			return http.StatusTooManyRequests, oauth429TestBody, "application/json"
+		}
+		return oauth429SuccessResponse()
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, oauth429HandlerRequest("/openai/v1/responses", false))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, []int64{1, 1}, upstream.accountHits())
+	require.GreaterOrEqual(t, upstream.times[1].Sub(upstream.times[0]), 640*time.Millisecond)
+}
+
 func TestOpenAIOAuth429HandlerAccountRetrySettings(t *testing.T) {
 	for _, path := range []string{"/openai/v1/responses", "/openai/v1/chat/completions", "/openai/v1/messages", "/openai/v1/images/generations", "/openai/v1/alpha/search"} {
 		for _, enabled := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/enabled=%t", path, enabled), func(t *testing.T) {
 				repo, upstream, router := newOAuth429HandlerFixture(t)
 				for i := range repo.accounts {
-					repo.accounts[i].Extra = map[string]any{"openai_oauth_429_retry_enabled": enabled, "openai_oauth_429_retry_count": 1}
+					repo.accounts[i].Extra = map[string]any{
+						service.OpenAIOAuth429RetryEnabledExtraKey:    enabled,
+						service.OpenAIOAuth429RetryCountExtraKey:      1,
+						service.OpenAIOAuth429RetryIntervalMSExtraKey: 0,
+					}
 				}
 				rec := httptest.NewRecorder()
 				router.ServeHTTP(rec, oauth429HandlerRequest(path, false))

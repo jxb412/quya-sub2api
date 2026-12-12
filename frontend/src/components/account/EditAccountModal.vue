@@ -2201,6 +2201,15 @@
             <Select v-model="openaiResponsesWebSocketV2Mode" data-testid="edit-openai-ws-mode-select" :options="openAIWSModeOptions" />
           </div>
         </div>
+        <OpenAIWSConnectionFields
+          v-if="openaiResponsesWebSocketV2Mode === OPENAI_WS_MODE_CTX_POOL"
+          id-prefix="edit-openai-ws"
+          v-model:timeout-ms="openAIWSConnection.timeoutMs"
+          v-model:retry-count="openAIWSConnection.retryCount"
+          v-model:unsupported-cache-enabled="openAIWSConnection.unsupportedCacheEnabled"
+          v-model:unsupported-cache-ttl="openAIWSConnection.unsupportedCacheTTL"
+          v-model:http-replay-enabled="openAIWSConnection.httpReplayEnabled"
+        />
       </div>
 
       <!-- OpenAI APIKey Responses API support mode -->
@@ -2818,6 +2827,7 @@
         id-prefix="edit-openai-oauth429"
         v-model:retry-enabled="openAIOAuth429Policy.retryEnabled"
         v-model:retry-count="openAIOAuth429Policy.retryCount"
+        v-model:retry-interval-ms="openAIOAuth429Policy.retryIntervalMs"
         v-model:api-key-fallback-enabled="openAIOAuth429Policy.apiKeyFallbackEnabled"
       />
 
@@ -3629,7 +3639,8 @@
 
 <script setup lang="ts">
 import OpenAIOAuth429PolicyFields from './OpenAIOAuth429PolicyFields.vue'
-import { readOpenAIOAuth429Policy, openAIOAuth429PolicyExtra, validOpenAIOAuth429RetryCount } from '@/utils/openaiOAuth429Policy'
+import { readOpenAIOAuth429Policy, openAIOAuth429PolicyExtra, validOpenAIOAuth429RetryCount, validOpenAIOAuth429RetryInterval } from '@/utils/openaiOAuth429Policy'
+import OpenAIWSConnectionFields from './OpenAIWSConnectionFields.vue'
 
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -3749,6 +3760,9 @@ import {
   OPENAI_WS_MODE_PASSTHROUGH,
   OPENAI_WS_MODE_HTTP_BRIDGE,
   isOpenAIWSModeEnabled,
+  readOpenAIWSConnectionPolicy,
+  openAIWSConnectionError,
+  openAIWSConnectionExtra,
   resolveOpenAIWSModeHintKey,
   type OpenAIWSMode,
   resolveOpenAIWSModeFromExtra
@@ -4462,6 +4476,7 @@ const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OF
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
 // 2026-12-02: legacy OAuth accounts keep three retries; explicit false survives saves.
+const openAIWSConnection = reactive(readOpenAIWSConnectionPolicy())
 const openAIOAuth429Policy = reactive(readOpenAIOAuth429Policy())
 const openAIResponsesOnlyEnabled = ref(false)
 // 2026-11-28: Route client non-streaming requests away from opted-in accounts.
@@ -5034,6 +5049,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     } else if (codexImageGenerationBridgeValue === false) {
       codexImageToolMode.value = 'disabled'
     }
+    Object.assign(openAIWSConnection, readOpenAIWSConnectionPolicy(extra))
     openaiOAuthResponsesWebSocketV2Mode.value = resolveOpenAIWSModeFromExtra(extra, {
       modeKey: 'openai_oauth_responses_websockets_v2_mode',
       enabledKey: 'openai_oauth_responses_websockets_v2_enabled',
@@ -6014,9 +6030,22 @@ const handleSubmit = async () => {
     appStore.showError(t('admin.accounts.proxyPool.' + poolError.key, { line: poolError.line ?? 0 }))
     return
   }
-  if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token') && !validOpenAIOAuth429RetryCount(openAIOAuth429Policy.retryCount)) {
-    appStore.showError(t('admin.accounts.openai.oauth429RetryCountInvalid'))
-    return
+  if (props.account.platform === 'openai' && openaiResponsesWebSocketV2Mode.value === OPENAI_WS_MODE_CTX_POOL) {
+    const error = openAIWSConnectionError(openAIWSConnection)
+    if (error) {
+      appStore.showError(t(error))
+      return
+    }
+  }
+  if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token')) {
+    if (!validOpenAIOAuth429RetryCount(openAIOAuth429Policy.retryCount)) {
+      appStore.showError(t('admin.accounts.openai.oauth429RetryCountInvalid'))
+      return
+    }
+    if (!validOpenAIOAuth429RetryInterval(openAIOAuth429Policy.retryIntervalMs)) {
+      appStore.showError(t('admin.accounts.openai.oauth429RetryIntervalInvalid'))
+      return
+    }
   }
   const accountID = props.account.id
 
@@ -6623,6 +6652,9 @@ const handleSubmit = async () => {
       } else if (props.account.type === 'apikey') {
         newExtra.openai_apikey_responses_websockets_v2_mode = openaiAPIKeyResponsesWebSocketV2Mode.value
         newExtra.openai_apikey_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiAPIKeyResponsesWebSocketV2Mode.value)
+      }
+      if (openaiResponsesWebSocketV2Mode.value === OPENAI_WS_MODE_CTX_POOL) {
+        Object.assign(newExtra, openAIWSConnectionExtra(openAIWSConnection))
       }
       delete newExtra.responses_websockets_v2_enabled
       delete newExtra.openai_ws_enabled

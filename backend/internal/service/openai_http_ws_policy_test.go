@@ -320,7 +320,7 @@ func TestHTTPWSPolicyDoesNotReplayDispatchedGeneration(t *testing.T) {
 	}
 }
 
-func TestHTTPWSPolicyBackgroundRejectionNeverDispatchesOrAuthorizesFailover(t *testing.T) {
+func TestHTTPWSPolicyBackgroundUsesOriginalHTTP(t *testing.T) {
 	for _, passthrough := range []bool{false, true} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("passthrough_%t_stream_%t", passthrough, stream), func(t *testing.T) {
@@ -328,22 +328,34 @@ func TestHTTPWSPolicyBackgroundRejectionNeverDispatchesOrAuthorizesFailover(t *t
 				account.Extra["openai_passthrough"] = passthrough
 				dialer := &httpWSTestDialer{}
 				svc.getOpenAIWSConnPool().setClientDialerForTest(dialer)
-				c, _ := newHTTPWSPolicyTestContext("/v1/responses")
+				account.Extra["openai_sync_upstream_stream"] = true
+				c, rec := newHTTPWSPolicyTestContext("/v1/responses")
+				if stream {
+					upstream.resp.Header.Set("Content-Type", "text/event-stream")
+					upstream.resp.Body = io.NopCloser(strings.NewReader("data: " + `{"type":"response.output_text.delta","delta":"hello from pool"}` + "\n\ndata: " + `{"type":"response.completed","response":` + httpWSPolicyResponse + "}\n\n"))
+				} else {
+					upstream.resp.StatusCode = http.StatusAccepted
+					upstream.resp.Body = io.NopCloser(strings.NewReader(`{"id":"resp_job","object":"response","status":"queued","background":true,"usage":null,"output":[]}`))
+				}
 				body := []byte(fmt.Sprintf(`{"model":"gpt-6.1-sol","stream":%t,"background":true,"input":"perform this once","instructions":"Only this turn"}`, stream))
 				original := string(body)
 				result, err := svc.Forward(context.Background(), c, account, body)
-				require.Error(t, err)
-				require.Nil(t, result)
-				var failover *UpstreamFailoverError
-				if errors.As(err, &failover) {
-					require.False(t, failover.ShouldRetryNextAccount(), "local payload rejection must not switch to another account")
-					require.False(t, failover.RetryableOnSameAccount)
-					require.False(t, failover.SafeToFailoverAfterWrite)
+				require.NoError(t, err)
+				require.NotNil(t, result)
+				require.False(t, result.OpenAIWSMode)
+				require.Zero(t, dialer.count)
+				require.Len(t, upstream.requests, 1)
+				require.Equal(t, gjson.True, gjson.GetBytes(upstream.lastBody, "background").Type)
+				require.Equal(t, stream, gjson.GetBytes(upstream.lastBody, "stream").Bool())
+				if stream {
+					require.Contains(t, rec.Body.String(), "response.completed")
+					require.Equal(t, 12, result.Usage.InputTokens)
 				} else {
-					require.ErrorContains(t, err, "background Responses are not supported")
+					require.Equal(t, http.StatusAccepted, rec.Code)
+					require.Equal(t, "resp_job", gjson.GetBytes(rec.Body.Bytes(), "id").String())
+					require.Equal(t, "queued", gjson.GetBytes(rec.Body.Bytes(), "status").String())
+					require.Equal(t, "null", gjson.GetBytes(rec.Body.Bytes(), "usage").Raw)
 				}
-				require.Zero(t, dialer.count, "unsupported background generation must be rejected before connecting")
-				require.Empty(t, upstream.requests, "background generation must not silently become synchronous HTTP generation")
 				require.Equal(t, original, string(body), "the caller's request semantics must remain intact")
 			})
 		}

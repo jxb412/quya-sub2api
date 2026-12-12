@@ -192,6 +192,8 @@ func TestRecordImageSafetyEvent_RespectsScope(t *testing.T) {
 		groupID  *int64
 		wantLogs int
 	}{
+		{name: "excluded user", config: `{"user_ids":[43]}`, groupID: &groupID, wantLogs: 0},
+		{name: "selected user", config: `{"user_ids":[42]}`, groupID: &groupID, wantLogs: 1},
 		{name: "excluded group", config: `{"all_groups":false,"group_ids":[8]}`, groupID: &groupID, wantLogs: 0},
 		{name: "excluded model", config: `{"all_groups":true,"model_filter":{"type":"include","models":["gpt-5"]}}`, groupID: &groupID, wantLogs: 0},
 		{name: "included", config: `{"all_groups":false,"group_ids":[7],"model_filter":{"type":"include","models":["gpt-image-2"]}}`, groupID: &groupID, wantLogs: 1},

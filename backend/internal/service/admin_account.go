@@ -575,7 +575,7 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
-	if err := ValidateOpenAIOAuth429Extra(input.Platform, input.Type, input.Extra); err != nil {
+	if err := validateOpenAIRetryPolicyExtra(input.Platform, input.Type, input.Extra); err != nil {
 		return nil, err
 	}
 	accountExtra, err := normalizeOpenAILongContextBillingExtra(input.Platform, input.Extra)
@@ -698,7 +698,13 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if input.Type != "" {
 		effectiveType = input.Type
 	}
-	removeOAuth429Policy := account.IsOpenAIOAuthLike() && effectiveType != AccountTypeOAuth && effectiveType != AccountTypeSetupToken
+	var obsoleteRetryKeys []string
+	if account.IsOpenAIOAuthLike() && effectiveType != AccountTypeOAuth && effectiveType != AccountTypeSetupToken {
+		obsoleteRetryKeys = append(obsoleteRetryKeys, openAIOAuth429PolicyExtraKeys[:]...)
+	}
+	if supportsOpenAIWSConnectPolicy(account.Platform, account.Type) && !supportsOpenAIWSConnectPolicy(account.Platform, effectiveType) {
+		obsoleteRetryKeys = append(obsoleteRetryKeys, openAIWSConnectPolicyExtraKeys[:]...)
+	}
 	if account.Platform == PlatformOllamaCloud && input.Type != "" && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("ollama_cloud accounts only support apikey credentials")
 	}
@@ -725,20 +731,20 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		if err != nil {
 			return nil, err
 		}
-		// 2026-12-02: changing credential type must remove obsolete OAuth
-		// policy, including fields echoed by a full-object account editor.
-		if removeOAuth429Policy {
-			for _, key := range openAIOAuth429PolicyExtraKeys {
-				delete(normalizedExtra, key)
-			}
+		// Remove obsolete policies echoed by a full-object account editor.
+		for _, key := range obsoleteRetryKeys {
+			delete(normalizedExtra, key)
 		}
-		if err := ValidateOpenAIOAuth429Extra(account.Platform, effectiveType, normalizedExtra); err != nil {
+		if err := validateOpenAIRetryPolicyExtra(account.Platform, effectiveType, normalizedExtra); err != nil {
 			return nil, err
 		}
 		// 2026-12-02: older account editors/imports omit these settings. Preserve
 		// explicit opt-outs and counts instead of silently restoring defaults.
-		if !removeOAuth429Policy {
-			preserveOpenAIOAuth429PolicyExtra(account.Extra, normalizedExtra)
+		if account.Platform == PlatformOpenAI && (effectiveType == AccountTypeOAuth || effectiveType == AccountTypeSetupToken) {
+			preserveOpenAIRetryPolicyExtra(account.Extra, normalizedExtra, openAIOAuth429PolicyExtraKeys[:])
+		}
+		if supportsOpenAIWSConnectPolicy(account.Platform, effectiveType) {
+			preserveOpenAIRetryPolicyExtra(account.Extra, normalizedExtra, openAIWSConnectPolicyExtraKeys[:])
 		}
 		normalizedExtra, err = normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(account.Platform, effectiveType, normalizedExtra)
 		if err != nil {
@@ -791,9 +797,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if input.Type != "" {
 		account.Type = input.Type
 	}
-	if removeOAuth429Policy {
+	if len(obsoleteRetryKeys) > 0 && input.Extra == nil {
 		account.Extra = maps.Clone(account.Extra)
-		for _, key := range openAIOAuth429PolicyExtraKeys {
+		for _, key := range obsoleteRetryKeys {
 			delete(account.Extra, key)
 		}
 	}
@@ -1166,7 +1172,7 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 		return loadedAccount, nil
 	}
 	_, hasLongContextBilling := updates[openAILongContextBillingEnabledKey]
-	if hasLongContextBilling || hasOpenAIOAuth429PolicyExtra(updates) {
+	if hasLongContextBilling || hasOpenAIRetryPolicyExtra(updates) {
 		account, err := loadAccount()
 		if err != nil {
 			return err
@@ -1174,7 +1180,7 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 		if err := ValidateOpenAILongContextBillingExtra(account.Platform, updates); err != nil {
 			return err
 		}
-		if err := ValidateOpenAIOAuth429Extra(account.Platform, account.Type, updates); err != nil {
+		if err := validateOpenAIRetryPolicyExtra(account.Platform, account.Type, updates); err != nil {
 			return err
 		}
 	}
@@ -1274,7 +1280,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	// 避免多次 DB 查询。ollama_cloud 门禁需要读到「变更后状态」（credentials/extra 合并、
 	// status/schedulable 切换），所以携带这些输入时也必须预取。
 	var cachedTargets []*Account
-	hasOAuth429Policy := hasOpenAIOAuth429PolicyExtra(input.Extra)
+	hasRetryPolicy := hasOpenAIRetryPolicyExtra(input.Extra)
 	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || input.Schedulable != nil || input.Status != "" || len(input.Extra) > 0 {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
@@ -1290,13 +1296,13 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 	// Validate every bulk target before writing any account; JSONB patches
 	// retain omitted retry/fallback keys and do not introduce default values.
-	if hasOAuth429Policy {
+	if hasRetryPolicy {
 		for _, accountID := range input.AccountIDs {
 			account, exists := targetsByID[accountID]
 			if !exists {
 				return nil, ErrAccountNotFound
 			}
-			if err := ValidateOpenAIOAuth429Extra(account.Platform, account.Type, input.Extra); err != nil {
+			if err := validateOpenAIRetryPolicyExtra(account.Platform, account.Type, input.Extra); err != nil {
 				return nil, err
 			}
 		}

@@ -261,6 +261,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(payload.extra).toMatchObject({
       openai_oauth_429_retry_enabled: true,
       openai_oauth_429_retry_count: 3,
+      openai_oauth_429_retry_interval_ms: 500,
       openai_oauth_429_api_key_fallback_enabled: false
     })
     wrapper.unmount()
@@ -271,6 +272,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await selectButtonByText(wrapper, 'OpenAI')
     expect(wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('true')
     await wrapper.get('[data-testid="openai-oauth429-retry-count"]').setValue(7)
+    await wrapper.get('[data-testid="openai-oauth429-retry-interval"]').setValue(150)
     await wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').trigger('click')
     await wrapper.get('[data-testid="openai-oauth429-fallback-toggle"]').trigger('click')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('OAuth retry policy')
@@ -280,6 +282,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(createOpenAICodexPATMock.mock.calls[0]?.[0]?.extra).toMatchObject({
       openai_oauth_429_retry_enabled: false,
       openai_oauth_429_retry_count: 7,
+      openai_oauth_429_retry_interval_ms: 150,
       openai_oauth_429_api_key_fallback_enabled: true
     })
     wrapper.unmount()
@@ -295,6 +298,35 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await selectButtonByText(wrapper, 'OpenAI')
     await selectButtonByText(wrapper, 'admin.accounts.types.chatgptOauth')
     expect(wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('saves the connection settings only after selecting ctx_pool on API key creation', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    wrapper.getComponent('[data-testid="create-openai-ws-mode"] select-stub').vm.$emit('update:modelValue', 'ctx_pool')
+    await flushPromises()
+    await wrapper.get('[data-testid="openai-ws-http-replay"]').trigger('click')
+    await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.find('[data-testid="openai-ws-connect-timeout"]').exists()).toBe(false)
+    wrapper.getComponent('[data-testid="create-openai-ws-mode"] select-stub').vm.$emit('update:modelValue', 'ctx_pool')
+    await flushPromises()
+    await wrapper.get('[data-testid="openai-ws-connect-timeout"]').setValue(1200)
+    await wrapper.get('[data-testid="openai-ws-connect-retries"]').setValue(0)
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('WS policy')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('synthetic-key')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = createAccountMock.mock.calls[0]?.[0]?.extra
+    expect(extra).toMatchObject({
+      openai_apikey_responses_websockets_v2_mode: 'ctx_pool',
+      openai_ws_connect_timeout_ms: 1200,
+      openai_ws_unsupported_cache_enabled: true,
+      openai_ws_unsupported_cache_ttl_seconds: 60,
+      openai_ws_connect_retry_count: 0,
+      openai_ws_http_replay_enabled: false
+    })
+    expect(extra).not.toHaveProperty('openai_oauth_429_retry_interval_ms')
     wrapper.unmount()
   })
 

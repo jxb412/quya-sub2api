@@ -4,10 +4,98 @@ package service
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestQuyaContentModerationUserScope(t *testing.T) {
+	cfg := defaultContentModerationModelFilterTestConfig()
+	cfg.AllGroups = false
+	cfg.GroupIDs = []int64{7}
+	cfg.AccountIDs = []int64{42}
+	cfg.ExcludedAccountIDs = []int64{43}
+	svc, _ := newContentModerationModelFilterTestService(t, cfg)
+	ctx := t.Context()
+	in := ContentModerationCheckInput{
+		UserID: 11, GroupID: new(int64(7)), AccountID: 42,
+		Protocol: ContentModerationProtocolOpenAIChat,
+		Body:     []byte(`{"messages":[{"role":"user","content":"SECRET-TOKEN"}]}`),
+	}
+	check := func(blocked bool) {
+		t.Helper()
+		decision, err := svc.Check(ctx, in)
+		require.NoError(t, err)
+		require.Equal(t, blocked, decision.Blocked)
+	}
+	check(true) // Omitted user filter applies to everyone.
+	_, err := svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{UserIDs: &[]int64{12}})
+	require.NoError(t, err)
+	check(false)
+	in.AccountID = 0
+	require.False(t, svc.ShouldDeferForAccountExclusion(ctx, in))
+	in.UserID = 12
+	require.True(t, svc.ShouldDeferForAccountExclusion(ctx, in))
+	in.AccountID = 43
+	check(false)
+	in.AccountID = 42
+	check(true)
+	in.GroupID = new(int64(8))
+	check(false)
+	in.GroupID = new(int64(7))
+	in.UserID = 11
+	_, err = svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{UserIDs: &[]int64{0, -1}})
+	require.Error(t, err)
+	view, err := svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{RecordNonHits: new(true)})
+	require.NoError(t, err)
+	require.Equal(t, []int64{12}, view.UserIDs, "invalid and legacy updates must preserve selection")
+	check(false)
+	view, err = svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{UserIDs: &[]int64{}})
+	require.NoError(t, err)
+	require.Equal(t, []int64{}, view.UserIDs)
+	check(true)
+}
+
+func TestQuyaContentModerationWorkerUsesUpdatedUserScope(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := defaultContentModerationModelFilterTestConfig()
+		cfg.Mode = ContentModerationModeObserve
+		cfg.WorkerCount = 1
+		cfg.UserIDs = []int64{11}
+		cfg.APIKeys = []string{"test-key"}
+		svc, _ := newContentModerationModelFilterTestService(t, cfg)
+		defer svc.Stop()
+		calls := 0
+		svc.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "application/json")
+			_, _ = rec.WriteString(`{"results":[{"flagged":false,"category_scores":{}}]}`)
+			return rec.Result(), nil
+		})}
+		synctest.Wait() // Worker is waiting for work with the old selection.
+		_, err := svc.UpdateConfig(t.Context(), UpdateContentModerationConfigInput{UserIDs: &[]int64{12}})
+		require.NoError(t, err)
+		in := ContentModerationCheckInput{
+			UserID: 12, Protocol: ContentModerationProtocolOpenAIChat,
+			Body: []byte(`{"messages":[{"role":"user","content":"sample text"}]}`),
+		}
+		_, err = svc.Check(t.Context(), in)
+		require.NoError(t, err)
+		synctest.Wait()
+		require.Equal(t, 1, calls, "the first request after adding the user must be audited")
+
+		_, err = svc.UpdateConfig(t.Context(), UpdateContentModerationConfigInput{UserIDs: &[]int64{11}})
+		require.NoError(t, err)
+		// Simulate an already accepted task for a user who has since been removed.
+		svc.enqueueAsync(in, cfg, ContentModerationInput{Text: "queued text"}, "queued")
+		synctest.Wait()
+		require.Equal(t, 1, calls, "a removed user's pending task must be skipped")
+	})
+}
 
 func TestQuyaContentModerationInclusionAndExclusionRoundTrip(t *testing.T) {
 	cfg := defaultContentModerationModelFilterTestConfig()

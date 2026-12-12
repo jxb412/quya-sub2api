@@ -804,6 +804,27 @@
             <div class="space-y-3 rounded-lg border border-gray-100 p-4 dark:border-dark-700">
               <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
                 <div>
+                  <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.userScope') }}</h3>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.userScopeHint') }}</p>
+                </div>
+                <span class="inline-flex w-fit shrink-0 rounded-md bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300">
+                  {{ userScopeSummary }}
+                </span>
+              </div>
+              <UserSelector v-model="configForm.user_ids" />
+              <button
+                v-if="configForm.user_ids.length > 0"
+                type="button"
+                class="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-300 dark:hover:text-primary-200"
+                @click="configForm.user_ids = []"
+              >
+                {{ t('admin.riskControl.userScopeClear') }}
+              </button>
+            </div>
+
+            <div class="space-y-3 rounded-lg border border-gray-100 p-4 dark:border-dark-700">
+              <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                <div>
                   <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.accountPlanScope') }}</h3>
                   <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.accountPlanScopeHint') }}</p>
                 </div>
@@ -1331,6 +1352,7 @@ import Toggle from '@/components/common/Toggle.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import RiskControlExcludedAccountsSelector from '@/components/admin/RiskControlExcludedAccountsSelector.vue'
+import UserSelector from './settings/OpenAIFastPolicyUserSelector.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import { adminAPI } from '@/api/admin'
 import type {
@@ -1457,6 +1479,7 @@ const configForm = reactive({
   sample_rate: 100,
   all_groups: true,
   group_ids: [] as number[],
+  user_ids: [] as number[],
   account_plan_types: [] as string[],
   account_types: [] as string[],
   account_ids: [] as number[],
@@ -1677,6 +1700,9 @@ const groupFilterOptions = computed<SelectOption[]>(() => [
 ])
 
 const selectedGroupCount = computed(() => String(configForm.group_ids.length))
+const userScopeSummary = computed(() => configForm.user_ids.length
+  ? t('admin.riskControl.userScopeSelected', { count: configForm.user_ids.length })
+  : t('admin.riskControl.userScopeAll'))
 
 const accountPlanTypeOptions = computed(() => [
   { value: 'pro', label: t('admin.riskControl.accountPlanTypePro') },
@@ -1879,7 +1905,7 @@ const overviewItems = computed<OverviewItem[]>(() => [
     key: 'scope',
     label: t('admin.riskControl.overview.groupScope'),
     value: configForm.all_groups ? t('admin.riskControl.allGroups') : selectedGroupCount.value,
-    meta: modelFilterSummary.value,
+    meta: configForm.user_ids.length ? `${userScopeSummary.value} · ${modelFilterSummary.value}` : modelFilterSummary.value,
     icon: 'users',
     iconClass: 'bg-violet-50 text-violet-600 dark:bg-violet-900/20 dark:text-violet-300',
   },
@@ -2055,11 +2081,12 @@ function applyConfig(config: ContentModerationConfig) {
   configForm.sample_rate = config.sample_rate ?? 100
   configForm.all_groups = config.all_groups
   configForm.group_ids = Array.isArray(config.group_ids) ? [...config.group_ids] : []
+  configForm.user_ids = normalizeScopeIDs(config.user_ids)
   configForm.account_plan_types = Array.isArray(config.account_plan_types)
     ? normalizeAccountPlanTypes(config.account_plan_types)
     : []
   configForm.account_types = normalizeAccountTypes(config.account_types)
-  configForm.account_ids = normalizeAccountIDs(config.account_ids)
+  configForm.account_ids = normalizeScopeIDs(config.account_ids)
   void resolveSelectedAccounts()
   configForm.excluded_accounts = config.excluded_accounts.map((item) => ({ ...item }))
   configForm.record_non_hits = config.record_non_hits
@@ -2156,9 +2183,10 @@ async function saveConfig() {
       sample_rate: Number(configForm.sample_rate) || 0,
       all_groups: configForm.all_groups,
       group_ids: configForm.all_groups ? [] : [...configForm.group_ids],
+      user_ids: normalizeScopeIDs(configForm.user_ids),
       account_plan_types: normalizeAccountPlanTypes(configForm.account_plan_types),
       account_types: normalizeAccountTypes(configForm.account_types),
-      account_ids: normalizeAccountIDs(configForm.account_ids),
+      account_ids: normalizeScopeIDs(configForm.account_ids),
       excluded_account_ids: configForm.excluded_accounts.map((item) => item.id),
       record_non_hits: configForm.record_non_hits,
       clear_api_key: configForm.clear_api_key,
@@ -2494,7 +2522,7 @@ function normalizeAccountTypes(types: unknown): string[] {
   return Array.from(new Set(types.map((item) => String(item ?? '').trim().toLowerCase()).filter((item) => allowed.has(item))))
 }
 
-function normalizeAccountIDs(ids: unknown): number[] {
+function normalizeScopeIDs(ids: unknown): number[] {
   if (!Array.isArray(ids)) return []
   const parsed = ids
     .map((item) => Number(item))

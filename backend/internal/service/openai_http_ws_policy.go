@@ -9,23 +9,27 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/tidwall/gjson"
 )
 
 type openAIHTTPWSAttemptContextKey struct{}
 
 // One generation attempt, shared by nested protocol conversions and retries.
-// sent is latched BEFORE response.create is written: an ambiguous write must
-// never authorize replay through HTTP or another account.
+// sent stays latched even during the explicitly authorized single HTTP recovery.
+// It prevents generic retries and account failover after a generation write.
 type openAIHTTPWSAttempt struct {
 	scope                string
 	groupID              int64
+	clientCtx            context.Context
 	sent                 atomic.Bool
 	used                 atomic.Bool
 	fallback             atomic.Bool
+	replay               *openAIHTTPWSReplay
 	handshakeRateLimited atomic.Bool // classified handshake; the HTTP response keeps its original status for Ops
 	responseID           atomic.Value
 	terminalEvent        atomic.Value
@@ -80,6 +84,12 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 	if openAIHTTPWSAttemptFromContext(ctx) != nil || GetOpenAIClientTransport(c) != OpenAIClientTransportHTTP || !explicitOpenAIHTTPWSCtxPool(account) || isOpenAIResponsesCompactPath(c) {
 		return forward(ctx)
 	}
+	// Background jobs require the Responses HTTP submission and its job ID.
+	// Never turn one into a foreground response.create by dropping background.
+	if inbound == APIProtocolResponses && gjson.GetBytes(body, "background").Type == gjson.True &&
+		s.resolveUpstreamProtocolFor(ctx, account, inbound, upstreamRoutingModel(account, body, defaultModel)) == APIProtocolResponses {
+		return forward(ctx)
+	}
 	// Reject contradictory settings before any transport is invoked. A plugin
 	// that owns HTTP transport cannot be silently bypassed by a native WS pool.
 	reason := ""
@@ -116,9 +126,25 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 	}
 	digest := sha256.Sum256([]byte(fmt.Sprintf("http-ws:%d:%d:%d:%s", groupID, userID, apiKeyID, session)))
 	attempt := &openAIHTTPWSAttempt{scope: hex.EncodeToString(digest[:]), groupID: groupID}
+	if c != nil && c.Request != nil {
+		attempt.clientCtx = c.Request.Context()
+	}
 	ctx = context.WithValue(ctx, openAIHTTPWSAttemptContextKey{}, attempt)
+	started := time.Now()
 	result, err := forward(ctx)
-	if result != nil && attempt.sent.Load() {
+	if err != nil && attempt.replay.prepare(ctx, c, result) {
+		wsElapsed := time.Since(started)
+		beginUpstreamResponseModelObservation(c)
+		result, err = forward(ctx)
+		if result != nil {
+			result.Duration += wsElapsed
+			if result.FirstTokenMs != nil {
+				ms := *result.FirstTokenMs + int(wsElapsed.Milliseconds())
+				result.FirstTokenMs = &ms
+			}
+		}
+	}
+	if result != nil && attempt.sent.Load() && (attempt.replay == nil || !attempt.replay.used.Load()) {
 		result.OpenAIWSMode = true
 		if id, _ := attempt.responseID.Load().(string); id != "" {
 			result.RequestID = id
@@ -223,23 +249,32 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(ctx context.Context, c *gin.Co
 	})
 }
 
-// connectOpenAIHTTPWSPool tries the initial connection plus three retries.
-// Each acquire has a five-second deadline; generation reads use their normal
-// timeout. HTTP fallback is allowed only before any response.create write.
+// Each acquire uses the account budget. Ordinary HTTP fallback is pre-dispatch.
+// A sent request needs a separately authorized, single-use replay.
 func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyURL string, account *Account, attempt *openAIHTTPWSAttempt) (*http.Response, bool, error) {
 	if attempt.sent.Load() {
+		if replay := attempt.replay; replay != nil && replay.pending.CompareAndSwap(true, false) {
+			response, err := s.replayOpenAIHTTPWS(req, proxyURL, account, replay)
+			return response, true, err
+		}
 		return nil, true, errors.New("ctx_pool generation already dispatched; refusing to replay")
+	}
+	if attempt.clientCtx != nil && attempt.clientCtx.Err() != nil {
+		return nil, true, attempt.clientCtx.Err()
 	}
 	if attempt.fallback.Load() {
 		return nil, false, nil
 	}
-	maxConnectionAttempts := 4
+	maxConnectionAttempts := 1 + account.OpenAIWSConnectRetryCount()
 	apiKeyFallback := openAIOAuth429APIKeyFallbackFromContext(req.Context())
 	if apiKeyFallback {
 		maxConnectionAttempts = 1
 	}
+	reason := "ws_connection_exhausted"
+	attempts := 0
 	for i := 0; i < maxConnectionAttempts; i++ {
 		resp, err := s.doOpenAIHTTPWSPool(req, proxyURL, account)
+		attempts++
 		// Keep 429/5xx rejection within the handler's two-account budget.
 		// Only a connection failure before dispatch may use the HTTP transport.
 		if apiKeyFallback && resp != nil && resp.StatusCode >= 400 && !attempt.sent.Load() {
@@ -268,9 +303,24 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 		if req.Context().Err() != nil {
 			return nil, true, req.Context().Err()
 		}
-		logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] ws_connection_failed account=%d connection_attempt=%d status=%d", account.ID, i+1, status)
+		if attempt.clientCtx != nil && attempt.clientCtx.Err() != nil {
+			return nil, true, attempt.clientCtx.Err()
+		}
+		switch {
+		case errors.Is(err, errOpenAIWSUnsupportedCached):
+			reason = "ws_unsupported_cached"
+			attempts--
+		case errors.Is(err, errOpenAIWSConnQueueFull):
+			reason = "ws_pool_busy"
+		case openAIHTTPWSUnsupported(status):
+			reason = "ws_unsupported"
+		default:
+			logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] ws_connection_failed account=%d connection_attempt=%d status=%d", account.ID, i+1, status)
+			continue
+		}
+		break
 	}
 	attempt.fallback.Store(true)
-	logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] upstream=http fallback=ws_connection_exhausted account=%d retries=%d timeout_seconds=5", account.ID, maxConnectionAttempts-1)
+	logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] upstream=http fallback=%s account=%d attempts=%d timeout_ms=%d", reason, account.ID, attempts, account.OpenAIWSConnectTimeout().Milliseconds())
 	return nil, false, nil
 }

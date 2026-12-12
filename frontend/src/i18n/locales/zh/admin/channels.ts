@@ -405,6 +405,11 @@ export default {
       selectedGroups: '指定分组',
       searchGroups: '搜索分组名称或平台',
       noGroups: '暂无可用分组',
+      userScope: '指定用户',
+      userScopeHint: '留空表示全部用户。选择后，只有所选用户的请求同时符合分组、模型和上游账号范围时才会审计。',
+      userScopeAll: '全部用户',
+      userScopeSelected: '已选 {count} 个用户',
+      userScopeClear: '清空指定用户',
       accountPlanScope: '账号套餐范围',
       // 2026-11-20：说明 PRO 按套餐家族匹配，避免用户将 pro20 等档位误认为不在审核范围内。
       accountPlanScopeHint: '仅对调度到所选上游套餐类型账号的请求执行风控；留空表示所有套餐类型。PRO 包含 pro、pro20、pro100、pro200、pro500、prolite、promax 和 chatgptpro。',

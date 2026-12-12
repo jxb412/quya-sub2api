@@ -796,7 +796,7 @@ type UpstreamFailoverError struct {
 	ResponseHeaders              http.Header   // 上游响应头，用于透传 cf-ray/cf-mitigated/content-type 等诊断信息
 	ForceCacheBilling            bool          // Antigravity 粘性会话切换时设为 true
 	RetryableOnSameAccount       bool          // 临时性错误（如 Google 间歇性 400、空响应），应在同一账号上重试 N 次再切换
-	SameAccountRetryDelay        time.Duration // 同账号重试的最小间隔；零值使用 handler 默认值
+	SameAccountRetryDelay        time.Duration // 同账号重试的最小间隔，普通 OAuth 429 允许 0 表示立即重试，其他错误零值沿用 handler 默认值
 	UpstreamRetryAfter           time.Duration // 上游原始 Retry-After 建议时长（未截断），用于决策与可观测日志
 	SameAccountRetryDeadline     time.Time     // 同账号重试截止时间；零值表示仅受 retryLimit 限制
 	SameAccountRetryMax          int           // 可选的错误级同账号重试上限，低于 handler 默认预算时优先采用
@@ -833,7 +833,7 @@ func (e *UpstreamFailoverError) ShouldRetryNextAccount() bool {
 	return e != nil && e.NextAccountAction != NextAccountStop
 }
 
-// IsOpenAIOAuth429Retry identifies the fixed three-retry OAuth policy without
+// IsOpenAIOAuth429Retry identifies the per-account OAuth retry policy without
 // changing API-key pool, Grok, or generic capacity retry behavior.
 func (e *UpstreamFailoverError) IsOpenAIOAuth429Retry() bool {
 	return e != nil && e.StatusCode == http.StatusTooManyRequests && e.openAIOAuth429RetryAccountID > 0

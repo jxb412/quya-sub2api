@@ -1989,6 +1989,13 @@ func (s *OpenAIGatewayService) handleNonStreamingResponseWithEncryptedRecovery(c
 		}
 	}
 	usageValue, usageOK := extractOpenAIUsageFromJSONBytes(body)
+	// A background submission can return its job ID before usage exists.
+	// Keep the ordinary missing-usage checks for all other JSON responses.
+	pending := !usageOK && len(requestBody) > 0 && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+		isOpenAIPendingBackgroundResponse(requestBody[0], body)
+	if pending {
+		usageOK = true
+	}
 	if isEventStreamResponse(resp.Header) {
 		if output, complete := openAICompletedJSONOutput(body); complete {
 			if !openAIResponsesOutputHasVisibleProduct(output) {
@@ -2006,7 +2013,9 @@ func (s *OpenAIGatewayService) handleNonStreamingResponseWithEncryptedRecovery(c
 		return nil, fmt.Errorf("parse response: invalid json response")
 	}
 	usage := &usageValue
-	logOpenAISuccessMissingUsage(ctx, c, account, resp, usage, "json", false)
+	if !pending {
+		logOpenAISuccessMissingUsage(ctx, c, account, resp, usage, "json", false)
+	}
 
 	// Replace model in response if needed
 	if originalModel != mappedModel {
@@ -2059,6 +2068,22 @@ func (s *OpenAIGatewayService) handleNonStreamingResponseWithEncryptedRecovery(c
 		imageOutputSizes: collectOpenAIResponseImageOutputSizesFromJSONBytes(body),
 		searchCount:      countGrokNativeSearchCallsFromJSONBytes(body),
 	}, nil
+}
+
+func isOpenAIPendingBackgroundResponse(request, body []byte) bool {
+	if gjson.GetBytes(request, "background").Type != gjson.True || !gjson.ValidBytes(body) {
+		return false
+	}
+	doc := gjson.ParseBytes(body)
+	if id := doc.Get("id"); id.Type != gjson.String || strings.TrimSpace(id.Str) == "" {
+		return false
+	}
+	if object := doc.Get("object"); object.Exists() && object.String() != "response" {
+		return false
+	}
+	status := doc.Get("status").String()
+	return (status == "queued" || status == "in_progress") &&
+		doc.Get("error").Type == gjson.Null && doc.Get("usage").Type == gjson.Null
 }
 
 // Some relays return a complete Responses object under a text/event-stream

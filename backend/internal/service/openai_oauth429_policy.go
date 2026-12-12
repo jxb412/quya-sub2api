@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
@@ -11,12 +12,14 @@ import (
 const (
 	OpenAIOAuth429RetryEnabledExtraKey          = "openai_oauth_429_retry_enabled"
 	OpenAIOAuth429RetryCountExtraKey            = "openai_oauth_429_retry_count"
+	OpenAIOAuth429RetryIntervalMSExtraKey       = "openai_oauth_429_retry_interval_ms"
 	OpenAIOAuth429APIKeyFallbackEnabledExtraKey = "openai_oauth_429_api_key_fallback_enabled"
 )
 
 var openAIOAuth429PolicyExtraKeys = [...]string{
 	OpenAIOAuth429RetryEnabledExtraKey,
 	OpenAIOAuth429RetryCountExtraKey,
+	OpenAIOAuth429RetryIntervalMSExtraKey,
 	OpenAIOAuth429APIKeyFallbackEnabledExtraKey,
 }
 
@@ -36,6 +39,15 @@ func (a *Account) OpenAIOAuth429RetryLimit() int {
 	return openAIOAuth429MaxSameAccountRetries
 }
 
+func (a *Account) OpenAIOAuth429RetryInterval() time.Duration {
+	if a.IsOpenAIOAuthLike() {
+		if ms, ok := openAIRetryPolicyInt(a.Extra[OpenAIOAuth429RetryIntervalMSExtraKey], 0, 60000); ok {
+			return time.Duration(ms) * time.Millisecond
+		}
+	}
+	return openAIOAuth429SameAccountRetryDelay
+}
+
 func (a *Account) OpenAIOAuth429APIKeyFallbackEnabled() bool {
 	if !a.IsOpenAIOAuthLike() {
 		return false
@@ -44,10 +56,14 @@ func (a *Account) OpenAIOAuth429APIKeyFallbackEnabled() bool {
 	return enabled
 }
 
+func openAIOAuth429RetryCount(raw any) (int, bool) {
+	return openAIRetryPolicyInt(raw, 1, 10)
+}
+
 // Accept integral JSON numbers and the native integer forms used by internal
 // callers. Reject fractional, string, nonfinite and out-of-range values rather
 // than truncating/clamping them into a different operator policy.
-func openAIOAuth429RetryCount(raw any) (int, bool) {
+func openAIRetryPolicyInt(raw any, minValue, maxValue int) (int, bool) {
 	var value float64
 	switch v := raw.(type) {
 	case int:
@@ -65,7 +81,7 @@ func openAIOAuth429RetryCount(raw any) (int, bool) {
 	default:
 		return 0, false
 	}
-	if math.IsNaN(value) || value < 1 || value > 10 || math.Trunc(value) != value {
+	if math.IsNaN(value) || value < float64(minValue) || value > float64(maxValue) || math.Trunc(value) != value {
 		return 0, false
 	}
 	return int(value), true
@@ -96,6 +112,11 @@ func ValidateOpenAIOAuth429Extra(platform, accountType string, extra map[string]
 			}
 		}
 	}
+	if raw, exists := extra[OpenAIOAuth429RetryIntervalMSExtraKey]; exists {
+		if _, ok := openAIRetryPolicyInt(raw, 0, 60000); !ok {
+			return infraerrors.BadRequest("OPENAI_OAUTH_429_POLICY_INVALID", OpenAIOAuth429RetryIntervalMSExtraKey+" must be an integer from 0 to 60000")
+		}
+	}
 	if raw, exists := extra[OpenAIOAuth429RetryCountExtraKey]; exists {
 		if _, ok := openAIOAuth429RetryCount(raw); !ok {
 			return infraerrors.BadRequest("OPENAI_OAUTH_429_POLICY_INVALID", OpenAIOAuth429RetryCountExtraKey+" must be an integer from 1 to 10")
@@ -104,8 +125,8 @@ func ValidateOpenAIOAuth429Extra(platform, accountType string, extra map[string]
 	return nil
 }
 
-func preserveOpenAIOAuth429PolicyExtra(current, incoming map[string]any) {
-	for _, key := range openAIOAuth429PolicyExtraKeys {
+func preserveOpenAIRetryPolicyExtra(current, incoming map[string]any, keys []string) {
+	for _, key := range keys {
 		if _, provided := incoming[key]; !provided {
 			if value, exists := current[key]; exists {
 				incoming[key] = value

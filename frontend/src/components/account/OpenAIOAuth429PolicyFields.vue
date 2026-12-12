@@ -29,6 +29,17 @@
     </div>
     <div>
       <div class="flex items-center justify-between gap-4">
+        <label class="input-label mb-0" :for="idPrefix + '-retry-interval'">{{ t('admin.accounts.openai.oauth429RetryInterval') }}</label>
+        <input v-if="bulk" v-model="applyRetryInterval" :id="idPrefix + '-apply-interval'" type="checkbox"
+          :aria-label="t('admin.accounts.openai.oauth429ApplyInterval')" class="rounded border-gray-300 text-primary-600" />
+      </div>
+      <input :id="idPrefix + '-retry-interval'" v-model.number="retryIntervalMs" data-testid="openai-oauth429-retry-interval"
+        class="input mt-2 w-28" type="number" min="0" max="60000" step="1" required
+        :disabled="bulk ? !applyRetryInterval : !retryEnabled" />
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.openai.oauth429RetryIntervalDesc') }}</p>
+    </div>
+    <div>
+      <div class="flex items-center justify-between gap-4">
         <label class="input-label mb-0" :for="idPrefix + '-fallback-toggle'">{{ t('admin.accounts.openai.oauth429ApiKeyFallback') }}</label>
         <input v-if="bulk" v-model="applyApiKeyFallback" :id="idPrefix + '-apply-fallback'" type="checkbox"
           :aria-label="t('admin.accounts.openai.oauth429ApplyFallback')" class="rounded border-gray-300 text-primary-600" />
@@ -47,22 +58,24 @@
 <script setup lang="ts">
 import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { validOpenAIOAuth429RetryCount } from '@/utils/openaiOAuth429Policy'
+import { validOpenAIOAuth429RetryCount, validOpenAIOAuth429RetryInterval } from '@/utils/openaiOAuth429Policy'
 
 const props = withDefaults(defineProps<{ bulk?: boolean; idPrefix: string }>(), { bulk: false })
 const retryEnabled = defineModel<boolean>('retryEnabled', { required: true })
-const retryCount = defineModel<number>('retryCount', { required: true })
+const retryCount = defineModel<number | ''>('retryCount', { required: true })
+const retryIntervalMs = defineModel<number | ''>('retryIntervalMs', { required: true })
 const apiKeyFallbackEnabled = defineModel<boolean>('apiKeyFallbackEnabled', { required: true })
 const applyRetryEnabled = defineModel<boolean>('applyRetryEnabled', { default: false })
 const applyRetryCount = defineModel<boolean>('applyRetryCount', { default: false })
+const applyRetryInterval = defineModel<boolean>('applyRetryInterval', { default: false })
 const applyApiKeyFallback = defineModel<boolean>('applyApiKeyFallback', { default: false })
 const { t } = useI18n()
 
 // A disabled field must not trap a single-account form after an incomplete edit.
 // Bulk count changes remain independent and must still pass their own validation.
 watch(retryEnabled, (enabled) => {
-  if (!props.bulk && !enabled && !validOpenAIOAuth429RetryCount(retryCount.value)) {
-    retryCount.value = 3
-  }
+  if (props.bulk || enabled) return
+  if (!validOpenAIOAuth429RetryCount(retryCount.value)) retryCount.value = 3
+  if (!validOpenAIOAuth429RetryInterval(retryIntervalMs.value)) retryIntervalMs.value = 500
 })
 </script>

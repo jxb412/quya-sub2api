@@ -71,6 +71,21 @@ func TestOpenAIOAuth429PolicyFailoverMetadataWithoutCooldown(t *testing.T) {
 			require.Equal(t, limit > 0, err.RetryableOnSameAccount)
 			require.Equal(t, limit, err.SameAccountRetryMax)
 			require.Equal(t, 500*time.Millisecond, err.SameAccountRetryDelay)
+			for _, ms := range []int{0, 150, 60000} {
+				account.Extra[OpenAIOAuth429RetryIntervalMSExtraKey] = ms
+				retry := svc.newOpenAIAccountFailoverError(account, 429, http.Header{"Retry-After": {"120"}}, body, "retry later", disabled, false)
+				require.True(t, retry.IsOpenAIOAuth429Retry())
+				want := time.Duration(ms) * time.Millisecond
+				require.Equal(t, want, retry.SameAccountRetryDelay)
+
+				ws := svc.newOpenAIWSRateLimitFailoverError(account, nil, body, "retry later")
+				require.True(t, ws.IsOpenAIOAuth429Retry())
+				require.Equal(t, want, ws.SameAccountRetryDelay)
+				dial := &openAIWSDialError{StatusCode: http.StatusTooManyRequests, ResponseBody: body}
+				handshake := svc.openAIWSHandshakeRateLimit(t.Context(), account, dial, "gpt-5.2")
+				require.True(t, handshake.IsOpenAIOAuth429Retry())
+				require.Equal(t, want, handshake.SameAccountRetryDelay)
+			}
 			svc.RecordOpenAIOAuth429RetriesExhausted(account, err)
 			require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 			require.Zero(t, repo.setRateLimitedCalls+repo.setRateLimitedIfLaterCalls)

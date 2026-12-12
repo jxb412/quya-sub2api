@@ -47,6 +47,7 @@ export interface ContentModerationConfig {
   sample_rate: number
   all_groups: boolean
   group_ids: number[]
+  user_ids?: number[]
   account_plan_types: string[]
   account_types: string[]
   account_ids: number[]
@@ -137,6 +138,7 @@ export interface UpdateContentModerationConfig {
   sample_rate?: number
   all_groups?: boolean
   group_ids?: number[]
+  user_ids?: number[]
   account_plan_types?: string[]
   account_types?: string[]
   account_ids?: number[]

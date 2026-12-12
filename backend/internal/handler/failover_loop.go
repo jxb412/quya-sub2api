@@ -66,7 +66,8 @@ func sameAccountRetryDelayFor(failoverErr *service.UpstreamFailoverError, retryC
 	if failoverErr == nil {
 		return sameAccountRetryDelay
 	}
-	if failoverErr.SameAccountRetryDelay > 0 {
+	// Ordinary OAuth 429 policies allow an explicit zero interval.
+	if failoverErr.SameAccountRetryDelay > 0 || failoverErr.IsOpenAIOAuth429Retry() {
 		return failoverErr.SameAccountRetryDelay
 	}
 	if !failoverErr.RequestScopedTransient || retryCount <= 1 {

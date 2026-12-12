@@ -98,7 +98,7 @@ type openAIOAuth429RetryOptions struct {
 
 // forwardWithOpenAIOAuth429Retries runs inside the caller's account-slot scope.
 // 2026-12-02: ordinary OpenAI OAuth 429 uses the account's bounded retry count
-// (default three), 500 ms apart,
+// and interval (default three retries, 500 ms apart),
 // on the same account. A quota signal, changed admission, partial result,
 // semantic client output or cancellation never enters this replay path.
 func (h *OpenAIGatewayHandler) forwardWithOpenAIOAuth429Retries(
@@ -135,7 +135,8 @@ func (h *OpenAIGatewayHandler) forwardWithOpenAIOAuth429Retries(
 			h.gatewayService.RecordOpenAIOAuth429RetriesExhausted(*account, failoverErr)
 			return result, err
 		}
-		if !waitOpenAIOAuth429Retry(opts.ctx) || !openAIRequestAllowsFailoverReplay(c) {
+		retryDelay := failoverErr.SameAccountRetryDelay
+		if !waitOpenAIOAuth429Retry(opts.ctx, retryDelay) || !openAIRequestAllowsFailoverReplay(c) {
 			return result, err
 		}
 		latest := h.gatewayService.RecheckOpenAIOAuth429RetryAccount(opts.ctx, *account, opts.groupID,
@@ -164,16 +165,19 @@ func (h *OpenAIGatewayHandler) forwardWithOpenAIOAuth429Retries(
 		retries++
 		if opts.log != nil {
 			opts.log.Warn("openai.oauth429_same_account_retry", zap.Int64("account_id", latest.ID),
-				zap.Int("retry_count", retries), zap.Int("retry_limit", latest.OpenAIOAuth429RetryLimit()), zap.Duration("retry_delay", sameAccountRetryDelay))
+				zap.Int("retry_count", retries), zap.Int("retry_limit", latest.OpenAIOAuth429RetryLimit()), zap.Duration("retry_delay", retryDelay))
 		}
 	}
 }
 
-func waitOpenAIOAuth429Retry(ctx context.Context) bool {
+func waitOpenAIOAuth429Retry(ctx context.Context, delay time.Duration) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	timer := time.NewTimer(sameAccountRetryDelay)
+	if delay == 0 {
+		return true
+	}
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

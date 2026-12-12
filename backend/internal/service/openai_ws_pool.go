@@ -85,6 +85,8 @@ type openAIWSAcquireRequest struct {
 	ForceNewConn bool
 	// ForcePreferredConn: 强制本次只使用 PreferredConnID，禁止漂移到其它连接。
 	ForcePreferredConn bool
+	// HTTP requests with a fallback transport can decline capacity waits.
+	NoQueue bool
 }
 
 type openAIWSHandshakeCompatibilityKey struct {
@@ -818,6 +820,7 @@ type openAIWSAccountPool struct {
 	prewarmUntil  time.Time
 	prewarmFails  int
 	prewarmFailAt time.Time
+	unsupported   map[[sha256.Size]byte]time.Time
 }
 
 func (ap *openAIWSAccountPool) changeChannelLocked() chan struct{} {
@@ -1370,6 +1373,13 @@ retryAcquire:
 			delete(ap.conns, idle.id)
 			evicted = append(evicted, idle)
 			p.metrics.scaleDownTotal.Add(1)
+		} else if req.NoQueue {
+			// A matching connection is busy, or all slots are reserved by
+			// other identities or in-flight dials. Do not wait for a release.
+			p.recordConnPickDuration(time.Since(pickStartedAt))
+			ap.mu.Unlock()
+			closeOpenAIWSConns(evicted)
+			return nil, errOpenAIWSConnQueueFull
 		} else if affine == nil {
 			compatible := p.pickLeastBusyConnLocked(ap, "", compatibility)
 			if compatible != nil {
@@ -2020,6 +2030,7 @@ func (p *openAIWSConnPool) ClearAccount(accountID int64) {
 	}
 	ap.mu.Lock()
 	ap.generation++
+	ap.unsupported = nil
 	conns := make([]*openAIWSConn, 0, len(ap.conns))
 	for id, conn := range ap.conns {
 		delete(ap.conns, id)

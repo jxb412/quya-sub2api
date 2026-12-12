@@ -153,6 +153,7 @@ type ContentModerationConfig struct {
 	SampleRate       int      `json:"sample_rate"`
 	AllGroups        bool     `json:"all_groups"`
 	GroupIDs         []int64  `json:"group_ids"`
+	UserIDs          []int64  `json:"user_ids"`
 	AccountPlanTypes []string `json:"account_plan_types"`
 	// AccountTypes 按上游账号类型（oauth / setup-token / apikey）纳入风控范围，
 	// 与 account_plan_types、account_ids 是并集关系：任一命中即纳入审计。
@@ -201,6 +202,7 @@ type ContentModerationConfigView struct {
 	SampleRate                     int                                     `json:"sample_rate"`
 	AllGroups                      bool                                    `json:"all_groups"`
 	GroupIDs                       []int64                                 `json:"group_ids"`
+	UserIDs                        []int64                                 `json:"user_ids"`
 	AccountPlanTypes               []string                                `json:"account_plan_types"`
 	AccountTypes                   []string                                `json:"account_types"`
 	AccountIDs                     []int64                                 `json:"account_ids"`
@@ -303,6 +305,7 @@ type UpdateContentModerationConfigInput struct {
 	SampleRate                     *int                          `json:"sample_rate"`
 	AllGroups                      *bool                         `json:"all_groups"`
 	GroupIDs                       *[]int64                      `json:"group_ids"`
+	UserIDs                        *[]int64                      `json:"user_ids"`
 	AccountPlanTypes               *[]string                     `json:"account_plan_types"`
 	AccountTypes                   *[]string                     `json:"account_types"`
 	AccountIDs                     *[]int64                      `json:"account_ids"`
@@ -858,6 +861,14 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 	if input.GroupIDs != nil {
 		cfg.GroupIDs = normalizeInt64IDs(*input.GroupIDs)
 	}
+	if input.UserIDs != nil {
+		for _, id := range *input.UserIDs {
+			if id <= 0 {
+				return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_USER", "指定用户 ID 必须为正整数")
+			}
+		}
+		cfg.UserIDs = normalizeInt64IDs(*input.UserIDs)
+	}
 	if input.AccountPlanTypes != nil {
 		cfg.AccountPlanTypes = normalizeContentModerationAccountPlanTypes(*input.AccountPlanTypes)
 	}
@@ -1057,6 +1068,9 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 			"group_id", contentModerationLogGroupID(input.GroupID),
 			"endpoint", input.Endpoint,
 			"protocol", input.Protocol)
+		return allow, nil
+	}
+	if !runtimeSnapshot.includesUser(input.UserID) {
 		return allow, nil
 	}
 	if !runtimeSnapshot.includesGroup(input.GroupID) {
@@ -1633,13 +1647,19 @@ func (s *ContentModerationService) worker(id int) {
 				s.asyncProcessed.Add(1)
 				return
 			}
+			// The scope may have changed while this worker was waiting for a task.
+			// Completed decisions above retain their own configuration.
+			if latest := s.runtimeSnapshot.Load(); latest != nil && latest.config != nil {
+				runtimeSnapshot = latest
+				cfg = latest.config
+			}
 			if runtimeSnapshot.isAccountExcluded(task.input.AccountID) {
 				return
 			}
 			if !cfg.Enabled || cfg.Mode == ContentModerationModeOff || len(cfg.apiKeys()) == 0 {
 				return
 			}
-			if !runtimeSnapshot.includesGroup(task.input.GroupID) {
+			if !runtimeSnapshot.includesUser(task.input.UserID) || !runtimeSnapshot.includesGroup(task.input.GroupID) {
 				return
 			}
 			if !runtimeSnapshot.includesModel(task.input.Model) {
@@ -2560,6 +2580,7 @@ func defaultContentModerationConfig() *ContentModerationConfig {
 		SampleRate:           100,
 		AllGroups:            true,
 		GroupIDs:             []int64{},
+		UserIDs:              []int64{},
 		ExcludedAccountIDs:   []int64{},
 		RecordNonHits:        false,
 		Thresholds:           ContentModerationDefaultThresholds(),
@@ -2599,6 +2620,7 @@ func cloneContentModerationConfig(cfg *ContentModerationConfig) *ContentModerati
 	clone.ProxyID = cloneInt64Ptr(cfg.ProxyID)
 	clone.APIKeys = append([]string(nil), cfg.APIKeys...)
 	clone.GroupIDs = append([]int64(nil), cfg.GroupIDs...)
+	clone.UserIDs = append([]int64(nil), cfg.UserIDs...)
 	clone.AccountPlanTypes = append([]string(nil), cfg.AccountPlanTypes...)
 	clone.AccountTypes = append([]string(nil), cfg.AccountTypes...)
 	clone.AccountIDs = append([]int64(nil), cfg.AccountIDs...)
@@ -2690,6 +2712,7 @@ func (cfg *ContentModerationConfig) normalize() {
 		cfg.NonHitRetentionDays = maxContentModerationNonHitRetentionDays
 	}
 	cfg.GroupIDs = normalizeInt64IDs(cfg.GroupIDs)
+	cfg.UserIDs = normalizeInt64IDs(cfg.UserIDs)
 	cfg.AccountPlanTypes = normalizeContentModerationAccountPlanTypes(cfg.AccountPlanTypes)
 	cfg.AccountTypes = normalizeContentModerationAccountTypes(cfg.AccountTypes)
 	cfg.AccountIDs = normalizeContentModerationAccountIDs(cfg.AccountIDs)
@@ -3004,6 +3027,7 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		SampleRate:                     cfg.SampleRate,
 		AllGroups:                      cfg.AllGroups,
 		GroupIDs:                       append([]int64(nil), cfg.GroupIDs...),
+		UserIDs:                        append([]int64{}, cfg.UserIDs...),
 		AccountPlanTypes:               append([]string(nil), cfg.AccountPlanTypes...),
 		AccountTypes:                   append([]string(nil), cfg.AccountTypes...),
 		AccountIDs:                     append([]int64(nil), cfg.AccountIDs...),
@@ -3655,7 +3679,7 @@ type CyberPolicyRecordInput struct {
 
 // RecordCyberPolicyEvent 把一次 cyber_policy 硬阻断写入风控中心日志、计入违规计数、
 // 并给用户发邮件。当前请求已由 gateway 透传给用户；本方法仅做事后记录/通知/计数。
-// 受 risk_control_enabled 总开关和内容审核 group/model scope 约束，
+// 受 risk_control_enabled 总开关和内容审核用户、分组、模型及账号范围约束，
 // 不受内容审核 Enabled/Mode/sample 约束。
 func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, in CyberPolicyRecordInput) {
 	if s == nil || s.repo == nil {
@@ -3670,7 +3694,8 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 		return
 	}
 	cfg := runtimeSnapshot.config
-	if !runtimeSnapshot.includesGroup(in.GroupID) || !runtimeSnapshot.includesModel(in.Model) || !cfg.includesAccount(in.AccountPlanType, in.AccountType, in.AccountID) {
+	if !runtimeSnapshot.includesUser(in.UserID) || !runtimeSnapshot.includesGroup(in.GroupID) ||
+		!runtimeSnapshot.includesModel(in.Model) || !cfg.includesAccount(in.AccountPlanType, in.AccountType, in.AccountID) {
 		return
 	}
 	var userID *int64

@@ -1731,6 +1731,12 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		// selecting from a compact snapshot or a freshly loaded account.
 		service.OpenAIOAuth429RetryEnabledExtraKey,
 		service.OpenAIOAuth429RetryCountExtraKey,
+		service.OpenAIOAuth429RetryIntervalMSExtraKey,
+		service.OpenAIWSConnectTimeoutMSExtraKey,
+		service.OpenAIWSConnectRetryCountExtraKey,
+		service.OpenAIWSHTTPReplayEnabledExtraKey,
+		service.OpenAIWSUnsupportedCacheEnabledExtraKey,
+		service.OpenAIWSUnsupportedCacheTTLSecondsExtraKey,
 		service.OpenAIOAuth429APIKeyFallbackEnabledExtraKey,
 		"codex_cli_only",
 		"codex_cli_only_allow_app_server",

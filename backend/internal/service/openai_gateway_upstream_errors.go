@@ -429,7 +429,7 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 	}
 	if statusCode == http.StatusTooManyRequests && isOpenAIOAuthAccount(account) && !failoverErr.RequestScopedTransient {
 		// 2026-12-02: ordinary OAuth 429 uses the account's bounded retry
-		// policy, 500ms apart. Quota/model cooldowns still skip retries.
+		// policy and interval. Quota/model cooldowns still skip retries.
 		failoverErr.RetryableOnSameAccount = false
 		failoverErr.SameAccountRetryDelay = 0
 		if !shouldDisable && !failoverErr.IsCredentialFailure() &&
@@ -439,7 +439,7 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 			isOrdinaryOpenAIOAuth429(account, classificationHeaders, responseBody) {
 			retryLimit := account.OpenAIOAuth429RetryLimit()
 			failoverErr.RetryableOnSameAccount = retryLimit > 0
-			failoverErr.SameAccountRetryDelay = openAIOAuth429SameAccountRetryDelay
+			failoverErr.SameAccountRetryDelay = account.OpenAIOAuth429RetryInterval()
 			failoverErr.SameAccountRetryMax = retryLimit
 			// Retain classification even when retries are disabled: the handler
 			// may still activate the explicitly enabled API Key fallback.

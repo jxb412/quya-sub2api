@@ -5,6 +5,7 @@ package repository
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
@@ -28,6 +29,12 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 				Extra: map[string]any{
 					service.OpenAIOAuth429RetryEnabledExtraKey:          true,
 					service.OpenAIOAuth429RetryCountExtraKey:            10,
+					service.OpenAIOAuth429RetryIntervalMSExtraKey:       321,
+					service.OpenAIWSConnectTimeoutMSExtraKey:            250,
+					service.OpenAIWSConnectRetryCountExtraKey:           2,
+					service.OpenAIWSHTTPReplayEnabledExtraKey:           true,
+					service.OpenAIWSUnsupportedCacheEnabledExtraKey:     true,
+					service.OpenAIWSUnsupportedCacheTTLSecondsExtraKey:  120,
 					service.OpenAIOAuth429APIKeyFallbackEnabledExtraKey: true,
 					"openai_responses_only":                             true,
 					"openai_disable_sync":                               true,
@@ -64,8 +71,13 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 			}
 
 			before := read()
+			require.Equal(t, 250*time.Millisecond, before.OpenAIWSConnectTimeout())
+			require.Equal(t, 2, before.OpenAIWSConnectRetryCount())
+			require.True(t, before.OpenAIWSHTTPReplayEnabled())
+			require.Equal(t, 120*time.Second, before.OpenAIWSUnsupportedCacheTTL())
 			if before.IsOpenAIOAuthLike() {
 				require.Equal(t, 10, before.OpenAIOAuth429RetryLimit())
+				require.Equal(t, 321*time.Millisecond, before.OpenAIOAuth429RetryInterval())
 				require.True(t, before.OpenAIOAuth429APIKeyFallbackEnabled())
 			} else {
 				require.Zero(t, before.OpenAIOAuth429RetryLimit())
@@ -84,6 +96,12 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 			account.Extra = map[string]any{
 				service.OpenAIOAuth429RetryEnabledExtraKey:          false,
 				service.OpenAIOAuth429RetryCountExtraKey:            1,
+				service.OpenAIOAuth429RetryIntervalMSExtraKey:       0,
+				service.OpenAIWSConnectTimeoutMSExtraKey:            700,
+				service.OpenAIWSConnectRetryCountExtraKey:           0,
+				service.OpenAIWSHTTPReplayEnabledExtraKey:           false,
+				service.OpenAIWSUnsupportedCacheEnabledExtraKey:     false,
+				service.OpenAIWSUnsupportedCacheTTLSecondsExtraKey:  180,
 				service.OpenAIOAuth429APIKeyFallbackEnabledExtraKey: false,
 				"openai_inbound_capabilities":                       []string{"chat_completions"},
 				"openai_responses_only":                             false,
@@ -97,6 +115,15 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 			}
 			require.NoError(t, cache.SetAccount(ctx, &account))
 			after := read()
+			require.Equal(t, 700*time.Millisecond, after.OpenAIWSConnectTimeout())
+			require.Zero(t, after.OpenAIWSConnectRetryCount())
+			require.Equal(t, false, after.Extra[service.OpenAIWSHTTPReplayEnabledExtraKey])
+			require.True(t, before.OpenAIWSHTTPReplayEnabled())
+			require.Zero(t, after.OpenAIWSUnsupportedCacheTTL())
+			require.Equal(t, float64(180), after.Extra[service.OpenAIWSUnsupportedCacheTTLSecondsExtraKey])
+			if after.IsOpenAIOAuthLike() {
+				require.Zero(t, after.OpenAIOAuth429RetryInterval())
+			}
 			require.Zero(t, after.OpenAIOAuth429RetryLimit())
 			require.Equal(t, false, after.Extra[service.OpenAIOAuth429RetryEnabledExtraKey])
 			require.Equal(t, float64(1), after.Extra[service.OpenAIOAuth429RetryCountExtraKey])

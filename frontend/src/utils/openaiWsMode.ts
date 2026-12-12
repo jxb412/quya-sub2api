@@ -16,6 +16,62 @@ const OPENAI_WS_MODES = new Set<OpenAIWSMode>([
   OPENAI_WS_MODE_HTTP_BRIDGE
 ])
 
+export interface OpenAIWSConnectionPolicy {
+  timeoutMs: number | ''
+  retryCount: number | ''
+  httpReplayEnabled: boolean
+  unsupportedCacheEnabled: boolean
+  unsupportedCacheTTL: number | ''
+}
+
+export type OpenAIWSConnectionSelection = Record<keyof OpenAIWSConnectionPolicy, boolean>
+
+function validConnectionTimeout(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 60000
+}
+
+function validConnectionRetries(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 10
+}
+
+export function validWSUnsupportedCacheTTL(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 86400
+}
+
+export function readOpenAIWSConnectionPolicy(extra?: Record<string, unknown> | null): OpenAIWSConnectionPolicy {
+  return {
+    timeoutMs: validConnectionTimeout(extra?.openai_ws_connect_timeout_ms) ? extra.openai_ws_connect_timeout_ms : 5000,
+    retryCount: validConnectionRetries(extra?.openai_ws_connect_retry_count) ? extra.openai_ws_connect_retry_count : 3,
+    httpReplayEnabled: extra?.openai_ws_http_replay_enabled === true,
+    unsupportedCacheEnabled: extra?.openai_ws_unsupported_cache_enabled !== false,
+    unsupportedCacheTTL: validWSUnsupportedCacheTTL(extra?.openai_ws_unsupported_cache_ttl_seconds)
+      ? extra.openai_ws_unsupported_cache_ttl_seconds : 60
+  }
+}
+
+export function openAIWSConnectionError(policy: OpenAIWSConnectionPolicy, apply?: OpenAIWSConnectionSelection) {
+  if ((!apply || apply.timeoutMs) && !validConnectionTimeout(policy.timeoutMs)) {
+    return 'admin.accounts.openai.wsConnectTimeoutInvalid'
+  }
+  if ((!apply || apply.retryCount) && !validConnectionRetries(policy.retryCount)) {
+    return 'admin.accounts.openai.wsConnectRetryCountInvalid'
+  }
+  if ((!apply || apply.unsupportedCacheTTL) && !validWSUnsupportedCacheTTL(policy.unsupportedCacheTTL)) {
+    return 'admin.accounts.openai.wsUnsupportedCacheTTLInvalid'
+  }
+  return null
+}
+
+export function openAIWSConnectionExtra(policy: OpenAIWSConnectionPolicy, apply?: OpenAIWSConnectionSelection) {
+  const extra: Record<string, unknown> = {}
+  if (!apply || apply.timeoutMs) extra.openai_ws_connect_timeout_ms = policy.timeoutMs
+  if (!apply || apply.retryCount) extra.openai_ws_connect_retry_count = policy.retryCount
+  if (!apply || apply.httpReplayEnabled) extra.openai_ws_http_replay_enabled = policy.httpReplayEnabled
+  if (!apply || apply.unsupportedCacheEnabled) extra.openai_ws_unsupported_cache_enabled = policy.unsupportedCacheEnabled
+  if (!apply || apply.unsupportedCacheTTL) extra.openai_ws_unsupported_cache_ttl_seconds = policy.unsupportedCacheTTL
+  return extra
+}
+
 export interface ResolveOpenAIWSModeOptions {
   modeKey: string
   enabledKey: string
