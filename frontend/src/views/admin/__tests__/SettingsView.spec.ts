@@ -1293,6 +1293,42 @@ describe("admin SettingsView payment visible method controls", () => {
     );
   });
 
+  it("loads and saves separate downstream write limits, including zero", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      downstream_write_timeout_seconds: 0,
+      image_downstream_write_timeout_seconds: 901,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    const ordinary = wrapper.get<HTMLInputElement>("#downstream-write-timeout");
+    const images = wrapper.get<HTMLInputElement>("#image-downstream-write-timeout");
+    expect(ordinary.element.value).toBe("0");
+    expect(images.element.value).toBe("901");
+    await ordinary.setValue("121");
+    await images.setValue("0");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      downstream_write_timeout_seconds: 121,
+      image_downstream_write_timeout_seconds: 0,
+    }));
+  });
+
+  it("defaults write limits independently and rejects invalid image timeouts", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    expect(wrapper.get<HTMLInputElement>("#downstream-write-timeout").element.value).toBe("120");
+    const images = wrapper.get<HTMLInputElement>("#image-downstream-write-timeout");
+    expect(images.element.value).toBe("600");
+    for (const invalid of ["", "-1", "0.5", "3601"]) {
+      await images.setValue(invalid);
+      await wrapper.find("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(updateSettings).not.toHaveBeenCalled();
+    }
+  });
+
   it("submits Claude OAuth system prompt injection gateway settings", async () => {
     const blocks = `[{"type":"text","text":"custom block","cache_control":true}]`;
     getSettings.mockResolvedValueOnce({

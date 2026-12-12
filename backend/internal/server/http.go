@@ -111,7 +111,7 @@ func configureTrustedProxies(r *gin.Engine, cfg config.ServerConfig) {
 }
 
 // ProvideHTTPServer 提供 HTTP 服务器
-func ProvideHTTPServer(cfg *config.Config, router *gin.Engine) *http.Server {
+func ProvideHTTPServer(cfg *config.Config, router *gin.Engine, settings *service.SettingService) *http.Server {
 	httpHandler := http.Handler(router)
 	server := &http.Server{
 		Addr:           cfg.Server.Address(),
@@ -161,8 +161,26 @@ func ProvideHTTPServer(cfg *config.Config, router *gin.Engine) *http.Server {
 	}
 
 	httpHandler = pkghttputil.WithBodyReadTimeout(httpHandler, time.Duration(cfg.Gateway.RequestBodyReadTimeoutSeconds)*time.Second)
-	server.Handler = pkghttputil.WithWriteTimeout(httpHandler, time.Duration(cfg.Gateway.DownstreamWriteTimeoutSeconds)*time.Second)
+	if settings == nil {
+		server.Handler = pkghttputil.WithWriteTimeout(httpHandler, time.Duration(cfg.Gateway.DownstreamWriteTimeoutSeconds)*time.Second)
+	} else {
+		server.Handler = withGatewayWriteTimeout(httpHandler, settings.GatewayWriteTimeouts)
+	}
 	return server
+}
+
+// Pin the policy before Gin rewrites the path and keep it for the whole request.
+func withGatewayWriteTimeout(next http.Handler, timeouts func(context.Context) (int, int)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seconds, imageSeconds := timeouts(r.Context())
+		if r.Method == http.MethodPost {
+			switch r.URL.Path {
+			case "/v1/images/generations", "/v1/images/edits":
+				seconds = imageSeconds
+			}
+		}
+		pkghttputil.WithWriteTimeout(next, time.Duration(seconds)*time.Second).ServeHTTP(w, r)
+	})
 }
 
 func derefInt64(p *int64) int64 {

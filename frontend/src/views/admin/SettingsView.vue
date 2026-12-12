@@ -5249,6 +5249,27 @@
               </p>
             </div>
             <div class="space-y-5 p-6">
+              <div class="grid gap-4 border-b border-gray-100 pb-5 dark:border-dark-700 sm:grid-cols-2">
+                <div>
+                  <label for="downstream-write-timeout" class="input-label">
+                    {{ t("admin.settings.gatewayForwarding.downstreamWriteTimeout") }}
+                  </label>
+                  <input id="downstream-write-timeout" v-model.number="form.downstream_write_timeout_seconds"
+                    type="number" min="0" max="3600" step="1" required class="input"
+                    aria-describedby="downstream-write-timeout-hint" />
+                </div>
+                <div>
+                  <label for="image-downstream-write-timeout" class="input-label">
+                    {{ t("admin.settings.gatewayForwarding.imageDownstreamWriteTimeout") }}
+                  </label>
+                  <input id="image-downstream-write-timeout" v-model.number="form.image_downstream_write_timeout_seconds"
+                    type="number" min="0" max="3600" step="1" required class="input"
+                    aria-describedby="downstream-write-timeout-hint" />
+                </div>
+                <p id="downstream-write-timeout-hint" class="text-sm text-gray-500 dark:text-gray-400 sm:col-span-2">
+                  {{ t("admin.settings.gatewayForwarding.downstreamWriteTimeoutHint") }}
+                </p>
+              </div>
               <div class="grid gap-5 border-b border-gray-100 pb-5 dark:border-dark-700 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
                 <div>
                   <label
@@ -9997,6 +10018,8 @@ const form = reactive<SettingsForm>({
   openai_advanced_scheduler_weight_previous_response: "",
   openai_advanced_scheduler_weight_session_sticky: "",
   // Gateway forwarding behavior
+  downstream_write_timeout_seconds: 120,
+  image_downstream_write_timeout_seconds: 600,
   openai_ttft_mode: "semantic",
   enable_fingerprint_unification: true,
   enable_metadata_passthrough: false,
@@ -11302,6 +11325,12 @@ const siteBillingModeHint = computed(() =>
 async function saveSettings() {
   saving.value = true;
   try {
+    if ([form.downstream_write_timeout_seconds, form.image_downstream_write_timeout_seconds]
+      .some((value) => !Number.isInteger(value) || value < 0 || value > 3600)) {
+      appStore.showError(t("admin.settings.gatewayForwarding.downstreamWriteTimeoutRangeError"));
+      return;
+    }
+
     const normalizedTableDefaultPageSize = Math.floor(
       Number(form.table_default_page_size),
     );
@@ -11642,6 +11671,8 @@ async function saveSettings() {
       min_claude_code_version: form.min_claude_code_version,
       max_claude_code_version: form.max_claude_code_version,
       allow_ungrouped_key_scheduling: form.allow_ungrouped_key_scheduling,
+      downstream_write_timeout_seconds: form.downstream_write_timeout_seconds,
+      image_downstream_write_timeout_seconds: form.image_downstream_write_timeout_seconds,
       openai_ttft_mode:
         form.openai_ttft_mode === "visible" ? "visible" : "semantic",
       enable_fingerprint_unification: form.enable_fingerprint_unification,

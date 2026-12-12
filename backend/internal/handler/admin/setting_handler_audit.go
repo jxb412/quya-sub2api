@@ -410,6 +410,12 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.MaxClaudeCodeVersion != after.MaxClaudeCodeVersion {
 		changed = append(changed, "max_claude_code_version")
 	}
+	if before.DownstreamWriteTimeoutSeconds != after.DownstreamWriteTimeoutSeconds {
+		changed = append(changed, "downstream_write_timeout_seconds")
+	}
+	if before.ImageDownstreamWriteTimeoutSeconds != after.ImageDownstreamWriteTimeoutSeconds {
+		changed = append(changed, "image_downstream_write_timeout_seconds")
+	}
 	if before.MinCodexVersion != after.MinCodexVersion {
 		changed = append(changed, "min_codex_version")
 	}

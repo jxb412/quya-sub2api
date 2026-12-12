@@ -222,6 +222,10 @@ type SystemSettings struct {
 	ClaudeCodeClientVersionSynced          string `json:"claude_code_client_version_synced"`
 	ClaudeCodeVersionAutoSyncEnabled       bool   `json:"claude_code_version_auto_sync_enabled"`
 
+	// 网关下游写入超时
+	DownstreamWriteTimeoutSeconds      int `json:"downstream_write_timeout_seconds"`
+	ImageDownstreamWriteTimeoutSeconds int `json:"image_downstream_write_timeout_seconds"`
+
 	// codex_cli_only 加固
 	MinCodexVersion                      string `json:"min_codex_version"`
 	MaxCodexVersion                      string `json:"max_codex_version"`

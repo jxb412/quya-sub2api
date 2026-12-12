@@ -86,6 +86,11 @@ func (s *SettingService) UpdateSettingsWithAuthSourceDefaultsOmitting(ctx contex
 // it omitted, so in that case the caches are rebuilt from storage rather than
 // from the request struct.
 func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, settings *SystemSettings, omitted OmittedSettingKeys) {
+	_, skipNormal := omitted[SettingKeyDownstreamWriteTimeoutSeconds]
+	_, skipImage := omitted[SettingKeyImageDownstreamWriteTimeoutSeconds]
+	if !skipNormal || !skipImage {
+		s.invalidateGatewayWriteTimeouts()
+	}
 	if len(omitted) == 0 {
 		s.refreshCachedSettings(settings)
 		return
@@ -99,6 +104,9 @@ func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, se
 }
 
 func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, settings *SystemSettings) (map[string]string, error) {
+	if !validGatewayWriteTimeout(settings.DownstreamWriteTimeoutSeconds) || !validGatewayWriteTimeout(settings.ImageDownstreamWriteTimeoutSeconds) {
+		return nil, infraerrors.BadRequest("INVALID_GATEWAY_WRITE_TIMEOUT", "Gateway write timeouts must be integers between 0 and 3600 seconds")
+	}
 	if err := s.validateDefaultSubscriptionGroups(ctx, settings.DefaultSubscriptions); err != nil {
 		return nil, err
 	}
@@ -497,6 +505,8 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	// SettingKeyClaudeCodeClientVersionSynced 由自动同步任务独占写入，此处不得覆盖，
 	// 否则面板保存会把同步结果清空。
 	// codex_cli_only 加固
+	updates[SettingKeyDownstreamWriteTimeoutSeconds] = strconv.Itoa(settings.DownstreamWriteTimeoutSeconds)
+	updates[SettingKeyImageDownstreamWriteTimeoutSeconds] = strconv.Itoa(settings.ImageDownstreamWriteTimeoutSeconds)
 	updates[SettingKeyMinCodexVersion] = strings.TrimSpace(settings.MinCodexVersion)
 	updates[SettingKeyMaxCodexVersion] = strings.TrimSpace(settings.MaxCodexVersion)
 	updates[SettingKeyCodexCLIOnlyBlacklist] = strings.TrimSpace(settings.CodexCLIOnlyBlacklist)

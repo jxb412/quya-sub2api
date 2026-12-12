@@ -261,6 +261,10 @@ type UpdateSettingsRequest struct {
 	ClaudeCodeClientVersion                *string `json:"claude_code_client_version"`
 	ClaudeCodeVersionAutoSyncEnabled       *bool   `json:"claude_code_version_auto_sync_enabled"`
 
+	// 网关下游写入超时
+	DownstreamWriteTimeoutSeconds      int `json:"downstream_write_timeout_seconds" binding:"min=0,max=3600"`
+	ImageDownstreamWriteTimeoutSeconds int `json:"image_downstream_write_timeout_seconds" binding:"min=0,max=3600"`
+
 	// codex_cli_only 加固（global-only）
 	MinCodexVersion                      string `json:"min_codex_version"`
 	MaxCodexVersion                      string `json:"max_codex_version"`
@@ -501,6 +505,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
+	}
+	for _, key := range []string{service.SettingKeyDownstreamWriteTimeoutSeconds, service.SettingKeyImageDownstreamWriteTimeoutSeconds} {
+		if string(sentFields[key]) == "null" {
+			response.BadRequest(c, key+" must be an integer between 0 and 3600")
+			return
+		}
 	}
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
@@ -1807,10 +1817,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ClaudeCodeVersionAutoSyncEnabled
 		}(),
-		MinCodexVersion:       strings.TrimSpace(req.MinCodexVersion),
-		MaxCodexVersion:       strings.TrimSpace(req.MaxCodexVersion),
-		CodexCLIOnlyBlacklist: strings.TrimSpace(req.CodexCLIOnlyBlacklist),
-		CodexCLIOnlyWhitelist: strings.TrimSpace(req.CodexCLIOnlyWhitelist),
+		DownstreamWriteTimeoutSeconds:      req.DownstreamWriteTimeoutSeconds,
+		ImageDownstreamWriteTimeoutSeconds: req.ImageDownstreamWriteTimeoutSeconds,
+		MinCodexVersion:                    strings.TrimSpace(req.MinCodexVersion),
+		MaxCodexVersion:                    strings.TrimSpace(req.MaxCodexVersion),
+		CodexCLIOnlyBlacklist:              strings.TrimSpace(req.CodexCLIOnlyBlacklist),
+		CodexCLIOnlyWhitelist:              strings.TrimSpace(req.CodexCLIOnlyWhitelist),
 		CodexCLIOnlyAllowAppServerClients: func() bool {
 			if req.CodexCLIOnlyAllowAppServerClients != nil {
 				return *req.CodexCLIOnlyAllowAppServerClients
@@ -2363,6 +2375,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		ClaudeCodeClientVersion:                                updatedSettings.ClaudeCodeClientVersion,
 		ClaudeCodeClientVersionSynced:                          updatedSettings.ClaudeCodeClientVersionSynced,
 		ClaudeCodeVersionAutoSyncEnabled:                       updatedSettings.ClaudeCodeVersionAutoSyncEnabled,
+		DownstreamWriteTimeoutSeconds:                          updatedSettings.DownstreamWriteTimeoutSeconds,
+		ImageDownstreamWriteTimeoutSeconds:                     updatedSettings.ImageDownstreamWriteTimeoutSeconds,
 		MinCodexVersion:                                        updatedSettings.MinCodexVersion,
 		MaxCodexVersion:                                        updatedSettings.MaxCodexVersion,
 		CodexCLIOnlyBlacklist:                                  updatedSettings.CodexCLIOnlyBlacklist,

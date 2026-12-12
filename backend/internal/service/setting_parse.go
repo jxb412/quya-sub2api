@@ -907,6 +907,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 		result.ClaudeCodeVersionAutoSyncEnabled = true
 	}
 	// codex_cli_only 加固
+	result.DownstreamWriteTimeoutSeconds, result.ImageDownstreamWriteTimeoutSeconds = s.parseGatewayWriteTimeouts(settings)
 	result.MinCodexVersion = settings[SettingKeyMinCodexVersion]
 	result.MaxCodexVersion = settings[SettingKeyMaxCodexVersion]
 	result.CodexCLIOnlyBlacklist = settings[SettingKeyCodexCLIOnlyBlacklist]
