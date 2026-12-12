@@ -145,6 +145,19 @@ func openAIMeteredRateLimitResult(ctx context.Context, c *gin.Context, resp *htt
 	if resp == nil || !eligibleForOpenAIConcurrencyPolicy(policyAccount) || openAIConcurrencyPolicyStatus(policyAccount, resp.StatusCode, payload) != http.StatusTooManyRequests {
 		return nil, false
 	}
+	if !openAIRateLimitHasOutputOrUsage(payload) {
+		return nil, false
+	}
+	if c != nil {
+		setOpsUpstreamError(c, resp.StatusCode, "upstream rate limit after output or usage", "")
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{Platform: account.Platform, AccountID: account.ID,
+			UpstreamStatusCode: resp.StatusCode, UpstreamRequestID: resp.Header.Get("x-request-id"),
+			Kind: "rate_limit_after_generation", Message: "upstream reported output or usage before rate limiting"})
+	}
+	return openAIEncryptedHTTPFailureResult(c, resp, payload, model, upstreamModel, stream, started), true
+}
+
+func openAIRateLimitHasOutputOrUsage(payload []byte) bool {
 	emitted := openAIEncryptedErrorHasOutput(payload)
 	if !emitted {
 		for _, path := range []string{"choices", "data.choices", "response.choices"} {
@@ -159,16 +172,7 @@ func openAIMeteredRateLimitResult(ctx context.Context, c *gin.Context, resp *htt
 			}
 		}
 	}
-	if !emitted && !openAIEncryptedErrorHasReportedUsage(payload) {
-		return nil, false
-	}
-	if c != nil {
-		setOpsUpstreamError(c, resp.StatusCode, "upstream rate limit after output or usage", "")
-		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{Platform: account.Platform, AccountID: account.ID,
-			UpstreamStatusCode: resp.StatusCode, UpstreamRequestID: resp.Header.Get("x-request-id"),
-			Kind: "rate_limit_after_generation", Message: "upstream reported output or usage before rate limiting"})
-	}
-	return openAIEncryptedHTTPFailureResult(c, resp, payload, model, upstreamModel, stream, started), true
+	return emitted || openAIEncryptedErrorHasReportedUsage(payload)
 }
 
 func finishOpenAIMeteredRateLimit(c *gin.Context, result *OpenAIForwardResult, billingModel string, write func(*gin.Context, int, string, string)) (*OpenAIForwardResult, error) {

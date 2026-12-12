@@ -19,20 +19,23 @@ import (
 
 type openAIHTTPWSAttemptContextKey struct{}
 
+// Gin survives the handler's account reloads but is scoped to this client request.
+const openAIHTTPWSRetryAccountKey = "openai_http_ws_429_http_retry_account_id"
+
 // One generation attempt, shared by nested protocol conversions and retries.
 // sent stays latched even during the explicitly authorized single HTTP recovery.
 // It prevents generic retries and account failover after a generation write.
 type openAIHTTPWSAttempt struct {
-	scope                string
-	groupID              int64
-	clientCtx            context.Context
-	sent                 atomic.Bool
-	used                 atomic.Bool
-	fallback             atomic.Bool
-	replay               *openAIHTTPWSReplay
-	handshakeRateLimited atomic.Bool // classified handshake; the HTTP response keeps its original status for Ops
-	responseID           atomic.Value
-	terminalEvent        atomic.Value
+	scope                   string
+	groupID                 int64
+	clientCtx               context.Context
+	sent                    atomic.Bool
+	used                    atomic.Bool
+	fallback                atomic.Bool
+	replay                  *openAIHTTPWSReplay
+	propagateHandshakeLimit bool // non-transient limit, classified before discarding the handshake body
+	responseID              atomic.Value
+	terminalEvent           atomic.Value
 }
 
 func openAIHTTPWSAttemptFromContext(ctx context.Context) *openAIHTTPWSAttempt {
@@ -82,6 +85,10 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 		return forward(ctx)
 	}
 	if openAIHTTPWSAttemptFromContext(ctx) != nil || GetOpenAIClientTransport(c) != OpenAIClientTransportHTTP || !explicitOpenAIHTTPWSCtxPool(account) || isOpenAIResponsesCompactPath(c) {
+		return forward(ctx)
+	}
+	// The HTTP 429 loop must not open another set of WS connections.
+	if c != nil && account.ID > 0 && c.GetInt64(openAIHTTPWSRetryAccountKey) == account.ID && isOpenAIOAuthAccount(account) {
 		return forward(ctx)
 	}
 	// Background jobs require the Responses HTTP submission and its job ID.
@@ -154,11 +161,16 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 			result.UpstreamTerminalEvent = terminal
 		}
 	}
+	if err != nil && attempt.fallback.Load() && c != nil && isOpenAIOAuthAccount(account) {
+		var limit *UpstreamFailoverError
+		if errors.As(err, &limit) && limit.IsOpenAIOAuth429Retry() && limit.RetryableOnSameAccount {
+			c.Set(openAIHTTPWSRetryAccountKey, account.ID)
+		}
+	}
 	if err != nil && attempt.used.Load() && !attempt.fallback.Load() {
 		var failover *UpstreamFailoverError
 		if errors.As(err, &failover) {
-			// 2026-12-01: an OAuth handshake 429 has not submitted generation.
-			// Its retries belong to the handler's fixed budget, including quota failover.
+			// Quota and protected handshake errors retain their original failover policy.
 			if isOpenAIOAuthAccount(account) && failover.StatusCode == http.StatusTooManyRequests && !attempt.sent.Load() {
 				return result, err
 			}
@@ -280,9 +292,8 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 		if apiKeyFallback && resp != nil && resp.StatusCode >= 400 && !attempt.sent.Load() {
 			return resp, true, err
 		}
-		if resp != nil && attempt.handshakeRateLimited.Load() && isOpenAIOAuthAccount(account) && !attempt.sent.Load() {
-			// A rate-limit response is not a connection failure: do not multiply
-			// the handler's three retries or fall back to HTTP on the same account.
+		if resp != nil && attempt.propagateHandshakeLimit && !attempt.sent.Load() {
+			// A quota, model or metered rejection is not a transient dial failure.
 			return resp, true, err
 		}
 		if attempt.sent.Load() {
