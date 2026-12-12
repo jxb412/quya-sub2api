@@ -374,6 +374,7 @@ func TestHTTPWSPolicyOAuthHandshakeLimitUsesWSBudgetThenHTTP(t *testing.T) {
 		{"no extra dials", 429, 0, ordinary},
 		{"two extra dials", 429, 2, ordinary},
 		{"concurrency 503", 503, 1, `{"error":{"message":"Too many concurrent requests"}}`},
+		{"concurrency overrides unsupported status", 400, 1, `{"error":{"message":"503: Too many concurrent requests"}}`},
 		{"wrapped concurrency", 401, 1, `{"error":{"type":"authentication_error","message":"Authentication failed: status 503: TOO MANY pending operations"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

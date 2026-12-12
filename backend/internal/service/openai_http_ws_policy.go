@@ -19,6 +19,16 @@ import (
 
 type openAIHTTPWSAttemptContextKey struct{}
 
+// Classify the handshake once so fallback and capability caching agree, even
+// when a proxy wraps a rate limit in a status such as 400.
+type openAIHTTPWSHandshakeAction uint8
+
+const (
+	openAIHTTPWSRetryDial openAIHTTPWSHandshakeAction = iota
+	openAIHTTPWSPropagateLimit
+	openAIHTTPWSBypassUnsupported
+)
+
 // Gin survives the handler's account reloads but is scoped to this client request.
 const openAIHTTPWSRetryAccountKey = "openai_http_ws_429_http_retry_account_id"
 
@@ -26,16 +36,16 @@ const openAIHTTPWSRetryAccountKey = "openai_http_ws_429_http_retry_account_id"
 // sent stays latched even during the explicitly authorized single HTTP recovery.
 // It prevents generic retries and account failover after a generation write.
 type openAIHTTPWSAttempt struct {
-	scope                   string
-	groupID                 int64
-	clientCtx               context.Context
-	sent                    atomic.Bool
-	used                    atomic.Bool
-	fallback                atomic.Bool
-	replay                  *openAIHTTPWSReplay
-	propagateHandshakeLimit bool // non-transient limit, classified before discarding the handshake body
-	responseID              atomic.Value
-	terminalEvent           atomic.Value
+	scope           string
+	groupID         int64
+	clientCtx       context.Context
+	sent            atomic.Bool
+	used            atomic.Bool
+	fallback        atomic.Bool
+	replay          *openAIHTTPWSReplay
+	handshakeAction openAIHTTPWSHandshakeAction
+	responseID      atomic.Value
+	terminalEvent   atomic.Value
 }
 
 func openAIHTTPWSAttemptFromContext(ctx context.Context) *openAIHTTPWSAttempt {
@@ -292,7 +302,7 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 		if apiKeyFallback && resp != nil && resp.StatusCode >= 400 && !attempt.sent.Load() {
 			return resp, true, err
 		}
-		if resp != nil && attempt.propagateHandshakeLimit && !attempt.sent.Load() {
+		if resp != nil && attempt.handshakeAction == openAIHTTPWSPropagateLimit && !attempt.sent.Load() {
 			// A quota, model or metered rejection is not a transient dial failure.
 			return resp, true, err
 		}
@@ -323,7 +333,7 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 			attempts--
 		case errors.Is(err, errOpenAIWSConnQueueFull):
 			reason = "ws_pool_busy"
-		case openAIHTTPWSUnsupported(status):
+		case resp != nil && attempt.handshakeAction == openAIHTTPWSBypassUnsupported:
 			reason = "ws_unsupported"
 		default:
 			logger.LegacyPrintf("service.openai_gateway", "[OpenAI ctx_pool] ws_connection_failed account=%d connection_attempt=%d status=%d", account.ID, i+1, status)

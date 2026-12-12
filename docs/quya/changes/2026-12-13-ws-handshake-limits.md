@@ -12,6 +12,8 @@ Q07、Q10 随 `0.4.34-quya.1` 代码提交。开发基线 `01744960a`，上版�
 
 原生 WS、已经派发的生成、明确额度耗尽、已产生输出或用量、模型专用限流和专用 API Key 兜底各自沿用原保护。原有账号配置直接生效，无新增字段、表或迁移，无需重写账号设置。
 
+补充回归发现，若上游以 400 包装并发错误，单看状态码会提前回退 HTTP。握手重试与“不支持 WS”缓存现共用同一判定。优先识别并发错误，只有未命中限流规则的 400、404、405、426、501 才按不支持 WS 处理。
+
 ## 源码及验证
 
 - [传输及握手分类](../../../backend/internal/service/openai_http_ws_transport.go)、[连接预算和 HTTP 重试](../../../backend/internal/service/openai_http_ws_policy.go)、[已计量判断](../../../backend/internal/service/openai_nonstream_encrypted_recovery.go) 和 [回归用例](../../../backend/internal/service/openai_http_ws_policy_test.go)。

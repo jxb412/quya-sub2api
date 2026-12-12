@@ -142,15 +142,20 @@ func (s *OpenAIGatewayService) doOpenAIHTTPWSPool(req *http.Request, proxyURL st
 		if errors.As(err, &dialErr) && dialErr.StatusCode >= 400 && dialErr.StatusCode <= 599 {
 			policyAccount := openAIRejectionPolicyAccount(req.Context(), account)
 			limited := openAIConcurrencyPolicyStatus(policyAccount, dialErr.StatusCode, dialErr.ResponseBody) == http.StatusTooManyRequests
+			attempt.handshakeAction = openAIHTTPWSRetryDial
 			if limited && isOpenAIOAuthAccount(account) {
 				// The handshake did not send response.create. Ordinary limits, including
 				// wrapped "too many" errors, consume only the configured dial budget.
 				limit := s.newOpenAIAccountFailoverError(policyAccount, dialErr.StatusCode, dialErr.ResponseHeaders,
 					dialErr.ResponseBody, extractUpstreamErrorMessage(dialErr.ResponseBody), false, false, gjson.GetBytes(body, "model").String())
-				attempt.propagateHandshakeLimit = !limit.IsOpenAIOAuth429Retry() || openAIRateLimitHasOutputOrUsage(dialErr.ResponseBody)
-			}
-			if allowSkip && ttl > 0 && !limited && openAIHTTPWSUnsupported(dialErr.StatusCode) {
-				pool.getOrCreateAccountPool(account.ID).rememberUnsupported(capability, time.Now())
+				if !limit.IsOpenAIOAuth429Retry() || openAIRateLimitHasOutputOrUsage(dialErr.ResponseBody) {
+					attempt.handshakeAction = openAIHTTPWSPropagateLimit
+				}
+			} else if !limited && openAIHTTPWSUnsupported(dialErr.StatusCode) {
+				attempt.handshakeAction = openAIHTTPWSBypassUnsupported
+				if allowSkip && ttl > 0 {
+					pool.getOrCreateAccountPool(account.ID).rememberUnsupported(capability, time.Now())
+				}
 			}
 			return &http.Response{StatusCode: dialErr.StatusCode, Status: fmt.Sprintf("%d %s", dialErr.StatusCode, http.StatusText(dialErr.StatusCode)), Header: cloneHeader(dialErr.ResponseHeaders), Body: io.NopCloser(bytes.NewReader(dialErr.ResponseBody)), ContentLength: int64(len(dialErr.ResponseBody)), Request: req}, nil
 		}
