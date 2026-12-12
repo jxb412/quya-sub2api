@@ -701,6 +701,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	var obsoleteRetryKeys []string
 	if account.IsOpenAIOAuthLike() && effectiveType != AccountTypeOAuth && effectiveType != AccountTypeSetupToken {
 		obsoleteRetryKeys = append(obsoleteRetryKeys, openAIOAuth429PolicyExtraKeys[:]...)
+		obsoleteRetryKeys = append(obsoleteRetryKeys, openAIWS403PolicyExtraKeys[:]...)
 	}
 	if supportsOpenAIWSConnectPolicy(account.Platform, account.Type) && !supportsOpenAIWSConnectPolicy(account.Platform, effectiveType) {
 		obsoleteRetryKeys = append(obsoleteRetryKeys, openAIWSConnectPolicyExtraKeys[:]...)
@@ -742,6 +743,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		// explicit opt-outs and counts instead of silently restoring defaults.
 		if account.Platform == PlatformOpenAI && (effectiveType == AccountTypeOAuth || effectiveType == AccountTypeSetupToken) {
 			preserveOpenAIRetryPolicyExtra(account.Extra, normalizedExtra, openAIOAuth429PolicyExtraKeys[:])
+			preserveOpenAIRetryPolicyExtra(account.Extra, normalizedExtra, openAIWS403PolicyExtraKeys[:])
 		}
 		if supportsOpenAIWSConnectPolicy(account.Platform, effectiveType) {
 			preserveOpenAIRetryPolicyExtra(account.Extra, normalizedExtra, openAIWSConnectPolicyExtraKeys[:])

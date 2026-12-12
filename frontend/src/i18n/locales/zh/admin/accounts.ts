@@ -818,6 +818,15 @@ export default {
         responsesWebsocketsV2: 'Responses WebSocket v2',
         responsesWebsocketsV2Desc:
           '默认关闭。开启后可启用 responses_websockets_v2 协议能力（受网关全局开关与账号类型开关约束）。',
+        ws403Enabled: '连续握手 403 后暂停新建 WS 连接（仅 ctx_pool 生效）',
+        ws403Desc: '默认开启。同一账号、同一路由在统计窗口内连续收到普通握手 403 达到阈值后，立即停止 WS 重试，用原账号和代理回退 HTTP 一次。暂停期间仍可复用可用连接。关闭后按 WS 建连次数重试，耗尽后仍回退 HTTP。普通 429 按单独设置处理。',
+        ws403Threshold: '连续 403 次数',
+        ws403Window: '统计窗口（毫秒）',
+        ws403Backoff: '暂停新建（毫秒）',
+        ws403Range: '1–{max}，默认 {initial}',
+        ws403Apply: '修改{field}',
+        ws403ThresholdInvalid: '连续 403 次数必须是 1–100 的整数。',
+        ws403TimeInvalid: '403 统计窗口和暂停时长必须是 1–600000 毫秒的整数。',
         wsMode: 'WS mode',
         wsModeDesc:
           '仅对当前 OpenAI 账号类型生效，并受网关全局 WS 与账号类型开关约束。选择“关闭”可禁用 WS；透传和 HTTP 桥接需开启网关模式路由，未开启时沿用上下文池。',

@@ -2182,6 +2182,12 @@
         </div>
       </div>
 
+      <OpenAIWS403Fields
+        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token')"
+        id-prefix="edit-openai-ws-403"
+        v-model="ws403Policy"
+      />
+
       <!-- OpenAI WS Mode 三态（off/ctx_pool/passthrough） -->
       <div
         v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token' || account?.type === 'apikey')"
@@ -3641,6 +3647,7 @@
 import OpenAIOAuth429PolicyFields from './OpenAIOAuth429PolicyFields.vue'
 import { readOpenAIOAuth429Policy, openAIOAuth429PolicyExtra, validOpenAIOAuth429RetryCount, validOpenAIOAuth429RetryInterval } from '@/utils/openaiOAuth429Policy'
 import OpenAIWSConnectionFields from './OpenAIWSConnectionFields.vue'
+import OpenAIWS403Fields from './OpenAIWS403Fields.vue'
 
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -3763,6 +3770,9 @@ import {
   readOpenAIWSConnectionPolicy,
   openAIWSConnectionError,
   openAIWSConnectionExtra,
+  readWS403Policy,
+  ws403PolicyError,
+  ws403PolicyExtra,
   resolveOpenAIWSModeHintKey,
   type OpenAIWSMode,
   resolveOpenAIWSModeFromExtra
@@ -4476,6 +4486,7 @@ const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OF
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
 // 2026-12-02: legacy OAuth accounts keep three retries; explicit false survives saves.
+const ws403Policy = ref(readWS403Policy())
 const openAIWSConnection = reactive(readOpenAIWSConnectionPolicy())
 const openAIOAuth429Policy = reactive(readOpenAIOAuth429Policy())
 const openAIResponsesOnlyEnabled = ref(false)
@@ -5050,6 +5061,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       codexImageToolMode.value = 'disabled'
     }
     Object.assign(openAIWSConnection, readOpenAIWSConnectionPolicy(extra))
+    ws403Policy.value = readWS403Policy(extra)
     openaiOAuthResponsesWebSocketV2Mode.value = resolveOpenAIWSModeFromExtra(extra, {
       modeKey: 'openai_oauth_responses_websockets_v2_mode',
       enabledKey: 'openai_oauth_responses_websockets_v2_enabled',
@@ -6038,6 +6050,11 @@ const handleSubmit = async () => {
     }
   }
   if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token')) {
+    const error = ws403PolicyError(ws403Policy.value)
+    if (error) {
+      appStore.showError(t(error))
+      return
+    }
     if (!validOpenAIOAuth429RetryCount(openAIOAuth429Policy.retryCount)) {
       appStore.showError(t('admin.accounts.openai.oauth429RetryCountInvalid'))
       return
@@ -6647,6 +6664,7 @@ const handleSubmit = async () => {
       const hadCodexCLIOnlyEnabled = currentExtra.codex_cli_only === true
       const hadCodexRequestCompression = currentExtra.codex_request_compression === true
       if (props.account.type === 'oauth' || props.account.type === 'setup-token') {
+        Object.assign(newExtra, ws403PolicyExtra(ws403Policy.value))
         newExtra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
         newExtra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
       } else if (props.account.type === 'apikey') {

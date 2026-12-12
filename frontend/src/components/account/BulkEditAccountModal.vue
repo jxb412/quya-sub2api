@@ -988,6 +988,13 @@
         </div>
       </div>
 
+      <OpenAIWS403Fields
+        v-if="allOpenAIOAuth"
+        id-prefix="bulk-openai-ws-403"
+        v-model="ws403Policy"
+        v-model:apply="applyWS403"
+      />
+
       <!-- OpenAI OAuth WS mode -->
       <div v-if="allOpenAIOAuth" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1786,6 +1793,7 @@
 import OpenAIOAuth429PolicyFields from './OpenAIOAuth429PolicyFields.vue'
 import { readOpenAIOAuth429Policy, validOpenAIOAuth429RetryCount, validOpenAIOAuth429RetryInterval } from '@/utils/openaiOAuth429Policy'
 import OpenAIWSConnectionFields from './OpenAIWSConnectionFields.vue'
+import OpenAIWS403Fields from './OpenAIWS403Fields.vue'
 
 import { ref, watch, computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -1838,6 +1846,9 @@ import {
   readOpenAIWSConnectionPolicy,
   openAIWSConnectionError,
   openAIWSConnectionExtra,
+  readWS403Policy,
+  ws403PolicyError,
+  ws403PolicyExtra,
   resolveOpenAIWSModeHintKey
 } from '@/utils/openaiWsMode'
 import type { OpenAIWSMode } from '@/utils/openaiWsMode'
@@ -2056,7 +2067,11 @@ const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
 const enableOpenAIResponsesOnly = ref(false)
 // 2026-12-02: legacy OAuth accounts keep three retries; explicit false survives saves.
+const ws403Policy = ref(readWS403Policy())
 const openAIWSConnection = reactive(readOpenAIWSConnectionPolicy())
+const emptyWS403Selection = { enabled: false, threshold: false, window: false, backoff: false }
+const applyWS403 = ref({ ...emptyWS403Selection })
+const hasWS403Updates = computed(() => allOpenAIOAuth.value && Object.values(applyWS403.value).some(Boolean))
 const emptyWSConnectionSelection = {
   timeoutMs: false, retryCount: false, httpReplayEnabled: false,
   unsupportedCacheEnabled: false, unsupportedCacheTTL: false
@@ -2456,6 +2471,9 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   if (hasWSConnectionUpdates.value) {
     Object.assign(ensureExtra(), openAIWSConnectionExtra(openAIWSConnection, applyOpenAIWSConnection))
   }
+  if (hasWS403Updates.value) {
+    Object.assign(ensureExtra(), ws403PolicyExtra(ws403Policy.value, applyWS403.value))
+  }
   if (enableOpenAIWSMode.value) {
     const extra = ensureExtra()
     extra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
@@ -2649,7 +2667,16 @@ const handleSubmit = async () => {
     }
   }
 
+  if (hasWS403Updates.value) {
+    const error = ws403PolicyError(ws403Policy.value, applyWS403.value)
+    if (error) {
+      appStore.showError(t(error))
+      return
+    }
+  }
+
   const hasAnyFieldEnabled =
+    hasWS403Updates.value ||
     hasWSConnectionUpdates.value ||
     (allOpenAIOAuth.value && (enableOpenAIOAuth429Retry.value || enableOpenAIOAuth429RetryCount.value ||
       enableOpenAIOAuth429RetryInterval.value || enableOpenAIOAuth429ApiKeyFallback.value)) ||
@@ -2873,6 +2900,8 @@ watch(
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
       enableOpenAIOAuth429Retry.value = false
+      ws403Policy.value = readWS403Policy()
+      applyWS403.value = { ...emptyWS403Selection }
       Object.assign(openAIWSConnection, readOpenAIWSConnectionPolicy())
       Object.assign(applyOpenAIWSConnection, emptyWSConnectionSelection)
       enableOpenAIOAuth429RetryCount.value = false

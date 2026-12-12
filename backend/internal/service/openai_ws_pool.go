@@ -1373,8 +1373,8 @@ retryAcquire:
 
 	// Reuse remains eligible. Before displacing an idle socket or opening
 	// a new one, respect recent refusals on this route. An admitted request
-	// always keeps its configured retry budget.
-	if !req.httpWSRetry && ap.httpWSDialPausedLocked(req.httpWSRoute, now) {
+	// can retry until its own 403 threshold or configured budget is reached.
+	if !req.httpWSRetry && ap.httpWSDialPausedLocked(req, now) {
 		p.recordConnPickDuration(time.Since(pickStartedAt))
 		ap.mu.Unlock()
 		closeOpenAIWSConns(evicted)
@@ -1456,7 +1456,9 @@ retryAcquire:
 			}
 			return nil, errOpenAIWSConnClosed
 		}
-		ap.recordHTTPWSDialLocked(req, dialErr, time.Now())
+		if ap.recordHTTPWSDialLocked(req, dialErr, time.Now()) {
+			dialErr = errOpenAIHTTPWSForbiddenThreshold
+		}
 		if dialErr != nil {
 			ap.prewarmFails++
 			ap.prewarmFailAt = time.Now()
@@ -1894,7 +1896,7 @@ func (p *openAIWSConnPool) ensureTargetIdleAsync(accountID int64) {
 	if !ap.prewarmUntil.IsZero() && now.Before(ap.prewarmUntil) {
 		return
 	}
-	if p.shouldSuppressPrewarmLocked(ap, now) || ap.httpWSDialPausedLocked(ap.lastAcquire.httpWSRoute, now) {
+	if p.shouldSuppressPrewarmLocked(ap, now) || ap.httpWSDialPausedLocked(*ap.lastAcquire, now) {
 		return
 	}
 	effectiveMaxConns := p.maxConnsHardCap()
@@ -1992,7 +1994,7 @@ func (p *openAIWSConnPool) prewarmConns(accountID int64, req openAIWSAcquireRequ
 				return
 			}
 			ap.mu.Lock()
-			if ap.httpWSDialPausedLocked(req.httpWSRoute, time.Now()) {
+			if ap.httpWSDialPausedLocked(req, time.Now()) {
 				ap.creating = max(0, ap.creating-(total-i))
 				ap.signalChangedLocked()
 				ap.mu.Unlock()

@@ -330,6 +330,8 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 			return nil, true, attempt.clientCtx.Err()
 		}
 		switch {
+		case errors.Is(err, errOpenAIHTTPWSForbiddenThreshold):
+			reason = "ws_403_threshold"
 		case errors.Is(err, errOpenAIHTTPWSForbiddenPause):
 			reason = "ws_403_backoff"
 			attempts--

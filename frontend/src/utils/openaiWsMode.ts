@@ -72,6 +72,45 @@ export function openAIWSConnectionExtra(policy: OpenAIWSConnectionPolicy, apply?
   return extra
 }
 
+export const ws403NumericFields = [
+  { key: 'threshold', extra: 'openai_ws_403_threshold', max: 100, initial: 2, label: 'admin.accounts.openai.ws403Threshold' },
+  { key: 'window', extra: 'openai_ws_403_window_ms', max: 600000, initial: 5000, label: 'admin.accounts.openai.ws403Window' },
+  { key: 'backoff', extra: 'openai_ws_403_backoff_ms', max: 600000, initial: 3000, label: 'admin.accounts.openai.ws403Backoff' }
+] as const
+
+export type WS403Policy = { enabled: boolean } & Record<typeof ws403NumericFields[number]['key'], number | ''>
+export type WS403Selection = Record<keyof WS403Policy, boolean>
+
+export function validWS403Value(value: unknown, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max
+}
+
+export function readWS403Policy(extra?: Record<string, unknown> | null): WS403Policy {
+  const policy = { enabled: extra?.openai_ws_403_backoff_enabled !== false } as WS403Policy
+  for (const field of ws403NumericFields) {
+    const value = extra?.[field.extra]
+    policy[field.key] = validWS403Value(value, field.max) ? value : field.initial
+  }
+  return policy
+}
+
+export function ws403PolicyError(policy: WS403Policy, apply?: WS403Selection) {
+  const invalid = ws403NumericFields.find(field =>
+    (!apply || apply[field.key]) && !validWS403Value(policy[field.key], field.max)
+  )
+  if (!invalid) return null
+  return invalid.key === 'threshold' ? 'admin.accounts.openai.ws403ThresholdInvalid' : 'admin.accounts.openai.ws403TimeInvalid'
+}
+
+export function ws403PolicyExtra(policy: WS403Policy, apply?: WS403Selection) {
+  const extra: Record<string, unknown> = {}
+  if (!apply || apply.enabled) extra.openai_ws_403_backoff_enabled = policy.enabled
+  for (const field of ws403NumericFields) {
+    if (!apply || apply[field.key]) extra[field.extra] = policy[field.key]
+  }
+  return extra
+}
+
 export interface ResolveOpenAIWSModeOptions {
   modeKey: string
   enabledKey: string

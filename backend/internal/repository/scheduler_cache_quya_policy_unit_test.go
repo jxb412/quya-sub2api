@@ -11,6 +11,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSchedulerCacheSnapshotPreservesQuyaWS403Policy(t *testing.T) {
+	ctx := t.Context()
+	cache := newSchedulerCacheUnit(t)
+	bucket := service.SchedulerBucket{GroupID: 26, Platform: service.PlatformOpenAI, Mode: service.SchedulerModeSingle}
+	account := service.Account{ID: 2601, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth}
+	token, err := cache.CaptureBucketWriteToken(ctx, bucket)
+	require.NoError(t, err)
+	require.NoError(t, cache.SetSnapshot(ctx, bucket, token, []service.Account{account}))
+
+	read := func() service.Account {
+		t.Helper()
+		accounts, hit, err := cache.GetSnapshotValues(ctx, bucket)
+		require.NoError(t, err)
+		require.True(t, hit)
+		require.Len(t, accounts, 1)
+		return accounts[0]
+	}
+	before := read()
+	account.Extra = map[string]any{
+		service.OpenAIWS403BackoffEnabledExtraKey: false,
+		service.OpenAIWS403ThresholdExtraKey:      6,
+		service.OpenAIWS403WindowMSExtraKey:       4100,
+		service.OpenAIWS403BackoffMSExtraKey:      1500,
+	}
+	for key, value := range account.Extra {
+		require.True(t, shouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{key: value}), "%s", key)
+	}
+	require.NoError(t, cache.SetAccount(ctx, &account))
+	after := read()
+	require.False(t, after.OpenAIWS403BackoffEnabled())
+	require.Equal(t, 6, after.OpenAIWS403Threshold())
+	require.Equal(t, 4100*time.Millisecond, after.OpenAIWS403Window())
+	require.Equal(t, 1500*time.Millisecond, after.OpenAIWS403Backoff())
+	require.True(t, before.OpenAIWS403BackoffEnabled(), "refresh must not mutate a previous snapshot")
+}
+
 func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T) {
 	for _, accountType := range []string{service.AccountTypeOAuth, service.AccountTypeSetupToken, service.AccountTypeAPIKey} {
 		t.Run(accountType, func(t *testing.T) {

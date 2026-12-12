@@ -140,8 +140,34 @@ describe('BulkEditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it('changes only the selected WS 403 fields for OpenAI OAuth accounts', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'setup-token'] })
+    const section = wrapper.get('[data-testid="openai-ws-403-settings"]')
+    expect(section.element.nextElementSibling?.contains(wrapper.get('#bulk-edit-openai-ws-mode-enabled').element)).toBe(true)
+    await section.get('#bulk-openai-ws-403-apply-window').setValue(true)
+    await section.get('#bulk-openai-ws-403-window').setValue(0)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
+    await section.get('#bulk-openai-ws-403-apply-window').setValue(false)
+    await section.get('#bulk-openai-ws-403-apply-enabled').setValue(true)
+    await section.get('#bulk-openai-ws-403-enabled').trigger('click')
+    await section.get('#bulk-openai-ws-403-apply-backoff').setValue(true)
+    await section.get('#bulk-openai-ws-403-backoff').setValue(357)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_ws_403_backoff_enabled: false, openai_ws_403_backoff_ms: 357 }
+    })
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect(wrapper.get<HTMLInputElement>('#bulk-openai-ws-403-apply-enabled').element.checked).toBe(false)
+    wrapper.unmount()
+  })
+
   it('can change WS unsupported caching and duration independently', async () => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
+    expect(wrapper.find('[data-testid="openai-ws-403-settings"]').exists()).toBe(false)
     await wrapper.get('#bulk-openai-ws-apply-cache').setValue(true)
     await wrapper.get('#bulk-openai-ws-cache').trigger('click')
     await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')

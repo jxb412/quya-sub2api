@@ -7,62 +7,97 @@ import (
 	"time"
 )
 
-const (
-	httpWSForbiddenWindow = 5 * time.Second
-	httpWSForbiddenPause  = 3 * time.Second
-	httpWSForbiddenRoutes = 32
+const httpWSForbiddenRoutes = 32
+
+var (
+	errOpenAIHTTPWSForbiddenPause     = errors.New("ctx_pool new dial paused after repeated HTTP 403")
+	errOpenAIHTTPWSForbiddenThreshold = errors.New("ctx_pool reached HTTP 403 threshold")
 )
 
-var errOpenAIHTTPWSForbiddenPause = errors.New("ctx_pool new dial paused after repeated HTTP 403")
+type openAIHTTPWSForbiddenPolicy struct {
+	threshold     int
+	window, pause time.Duration
+}
 
-// This is a temporary rejection of new handshakes, not evidence that the
-// endpoint lacks WebSocket support. Callers hold the account pool mutex.
+func (req openAIWSAcquireRequest) forbiddenPolicy() openAIHTTPWSForbiddenPolicy {
+	if req.httpWSRoute == ([sha256.Size]byte{}) || !req.Account.OpenAIWS403BackoffEnabled() {
+		return openAIHTTPWSForbiddenPolicy{}
+	}
+	return openAIHTTPWSForbiddenPolicy{
+		threshold: req.Account.OpenAIWS403Threshold(),
+		window:    req.Account.OpenAIWS403Window(),
+		pause:     req.Account.OpenAIWS403Backoff(),
+	}
+}
+
+// Only new handshakes participate. All state is protected by the pool's
+// account mutex. The recent timestamps are bounded by the configured count.
 type openAIHTTPWSForbidden struct {
-	first time.Time
-	until time.Time
+	policy openAIHTTPWSForbiddenPolicy
+	recent []time.Time
+	until  time.Time
 }
 
-func (ap *openAIWSAccountPool) httpWSDialPausedLocked(key [sha256.Size]byte, now time.Time) bool {
-	return now.Before(ap.forbidden[key].until)
+func (ap *openAIWSAccountPool) httpWSDialPausedLocked(req openAIWSAcquireRequest, now time.Time) bool {
+	state, ok := ap.forbidden[req.httpWSRoute]
+	if !ok {
+		return false
+	}
+	if state.policy != req.forbiddenPolicy() {
+		delete(ap.forbidden, req.httpWSRoute)
+		return false
+	}
+	return now.Before(state.until)
 }
 
-func (ap *openAIWSAccountPool) recordHTTPWSDialLocked(req openAIWSAcquireRequest, err error, now time.Time) {
+// Return true only when an actual ordinary 403 must end this request's
+// dial loop. A 403 wrapping a concurrency rejection retains the 429 budget.
+func (ap *openAIWSAccountPool) recordHTTPWSDialLocked(req openAIWSAcquireRequest, err error, now time.Time) bool {
 	key := req.httpWSRoute
 	if key == ([sha256.Size]byte{}) {
-		return
+		return false
 	}
-
-	// Reusing an existing connection doesn't prove admission has recovered.
-	// Only fresh dial results reach this method. Keep wrapped concurrency
-	// rejections on the ordinary 429 policy.
+	policy := req.forbiddenPolicy()
+	if policy.threshold == 0 || err == nil {
+		delete(ap.forbidden, key)
+		return false
+	}
 	state := ap.forbidden[key]
-	if err != nil && now.Before(state.until) {
-		return // in-flight errors neither extend nor lift the pause
+	if state.policy != policy {
+		state = openAIHTTPWSForbidden{policy: policy}
 	}
 	var dial *openAIWSDialError
-	if !errors.As(err, &dial) || dial.StatusCode != http.StatusForbidden ||
-		openAIConcurrencyPolicyStatus(req.Account, dial.StatusCode, dial.ResponseBody) == http.StatusTooManyRequests {
-		delete(ap.forbidden, key)
-		return
+	ordinary := errors.As(err, &dial) && dial.StatusCode == http.StatusForbidden &&
+		openAIConcurrencyPolicyStatus(req.Account, dial.StatusCode, dial.ResponseBody) != http.StatusTooManyRequests
+	if now.Before(state.until) {
+		return ordinary // in-flight errors neither extend nor lift a pause
 	}
-	if state.first.IsZero() || now.Sub(state.first) > httpWSForbiddenWindow {
-		state = openAIHTTPWSForbidden{first: now}
-	} else {
-		state = openAIHTTPWSForbidden{until: now.Add(httpWSForbiddenPause)}
+	if !ordinary {
+		delete(ap.forbidden, key)
+		return false
+	}
+	for len(state.recent) > 0 && now.Sub(state.recent[0]) > policy.window {
+		state.recent = state.recent[1:]
+	}
+	state.recent = append(state.recent, now)
+	reached := len(state.recent) >= policy.threshold
+	if reached {
+		state.recent = nil
+		state.until = now.Add(policy.pause)
 	}
 	if ap.forbidden == nil {
 		ap.forbidden = make(map[[sha256.Size]byte]openAIHTTPWSForbidden)
 	}
-	if _, ok := ap.forbidden[key]; !ok && len(ap.forbidden) >= httpWSForbiddenRoutes {
-		// Never evict a live pause just because unrelated routes rotate.
-		for k, record := range ap.forbidden {
-			if !now.Before(record.until) && now.Sub(record.first) > httpWSForbiddenWindow {
+	if _, exists := ap.forbidden[key]; !exists && len(ap.forbidden) >= httpWSForbiddenRoutes {
+		for k, v := range ap.forbidden {
+			if !now.Before(v.until) && (len(v.recent) == 0 || now.Sub(v.recent[len(v.recent)-1]) > v.policy.window) {
 				delete(ap.forbidden, k)
 			}
 		}
 		if len(ap.forbidden) >= httpWSForbiddenRoutes {
-			return
+			return reached
 		}
 	}
 	ap.forbidden[key] = state
+	return reached
 }

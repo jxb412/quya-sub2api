@@ -443,12 +443,41 @@ describe('EditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it.each(['oauth', 'setup-token'])('can set the WS 403 threshold, window, pause and explicit false on %s', async type => {
+    const account = { ...buildAccount(), type, extra: { openai_oauth_responses_websockets_v2_mode: 'ctx_pool' } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const section = wrapper.get('[data-testid="openai-ws-403-settings"]')
+    expect(section.element.nextElementSibling?.contains(wrapper.get('[data-testid="edit-openai-ws-mode-select"]').element)).toBe(true)
+    expect(section.get('#edit-openai-ws-403-enabled').attributes('aria-checked')).toBe('true')
+    expect(section.get<HTMLInputElement>('#edit-openai-ws-403-threshold').element.value).toBe('2')
+    await section.get('#edit-openai-ws-403-threshold').setValue(100)
+    await section.get('#edit-openai-ws-403-window').setValue(600000)
+    await section.get('#edit-openai-ws-403-backoff').setValue(1)
+    await section.get('#edit-openai-ws-403-enabled').trigger('click')
+    await wrapper.get('#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra).toMatchObject({
+      openai_ws_403_backoff_enabled: false, openai_ws_403_threshold: 100,
+      openai_ws_403_window_ms: 600000, openai_ws_403_backoff_ms: 1
+    })
+    wrapper.unmount()
+    const reloaded = mountModal({ ...account, extra })
+    expect(reloaded.get('#edit-openai-ws-403-enabled').attributes('aria-checked')).toBe('false')
+    expect(reloaded.get<HTMLInputElement>('#edit-openai-ws-403-backoff').element.disabled).toBe(true)
+    expect(reloaded.get<HTMLInputElement>('#edit-openai-ws-403-window').element.value).toBe('600000')
+    reloaded.unmount()
+  })
+
   it.each(['oauth', 'setup-token', 'apikey'])('edits and reloads WS settings for %s', async (type) => {
     const key = type === 'apikey' ? 'openai_apikey_responses_websockets_v2_mode' : 'openai_oauth_responses_websockets_v2_mode'
     const account = { ...buildAccount(), type, extra: { [key]: 'ctx_pool', other: true } }
     updateAccountMock.mockReset().mockResolvedValue(account)
     checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
     const wrapper = mountModal(account)
+    expect(wrapper.find('[data-testid="openai-ws-403-settings"]').exists()).toBe(type !== 'apikey')
     expect(wrapper.get<HTMLInputElement>('[data-testid="openai-ws-connect-timeout"]').element.value).toBe('5000')
     expect(wrapper.get<HTMLInputElement>('[data-testid="openai-ws-connect-retries"]').element.value).toBe('3')
     expect(wrapper.get('[data-testid="openai-ws-http-replay"]').attributes('aria-checked')).toBe('false')
@@ -478,6 +507,7 @@ describe('EditAccountModal', () => {
   })
 
   it.each([
+    ['ws-403-threshold', 101], ['ws-403-threshold', 0], ['ws-403-window', 600001], ['ws-403-backoff', 0.5],
     ['ws-connect-timeout', 0], ['ws-connect-timeout', 60001], ['ws-connect-retries', -1],
     ['ws-unsupported-cache-ttl', 0], ['ws-unsupported-cache-ttl', 86401], ['ws-unsupported-cache-ttl', 0.5],
     ['ws-connect-retries', 11], ['oauth429-retry-interval', 60001], ['oauth429-retry-interval', 0.5]

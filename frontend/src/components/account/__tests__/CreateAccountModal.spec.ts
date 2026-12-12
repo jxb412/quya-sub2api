@@ -273,6 +273,10 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').attributes('aria-checked')).toBe('true')
     await wrapper.get('[data-testid="openai-oauth429-retry-count"]').setValue(7)
     await wrapper.get('[data-testid="openai-oauth429-retry-interval"]').setValue(150)
+    expect(wrapper.get('[data-testid="openai-ws-403-settings"]').element.nextElementSibling)
+      .toBe(wrapper.get('[data-testid="create-openai-ws-mode"]').element)
+    await wrapper.get('#create-openai-ws-403-threshold').setValue(8)
+    await wrapper.get('#create-openai-ws-403-enabled').trigger('click')
     await wrapper.get('[data-testid="openai-oauth429-retry-toggle"]').trigger('click')
     await wrapper.get('[data-testid="openai-oauth429-fallback-toggle"]').trigger('click')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('OAuth retry policy')
@@ -283,6 +287,10 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       openai_oauth_429_retry_enabled: false,
       openai_oauth_429_retry_count: 7,
       openai_oauth_429_retry_interval_ms: 150,
+      openai_ws_403_backoff_enabled: false,
+      openai_ws_403_threshold: 8,
+      openai_ws_403_window_ms: 5000,
+      openai_ws_403_backoff_ms: 3000,
       openai_oauth_429_api_key_fallback_enabled: true
     })
     wrapper.unmount()
@@ -311,6 +319,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(wrapper.find('[data-testid="openai-ws-connect-timeout"]').exists()).toBe(false)
     wrapper.getComponent('[data-testid="create-openai-ws-mode"] select-stub').vm.$emit('update:modelValue', 'ctx_pool')
     await flushPromises()
+    expect(wrapper.find('[data-testid="openai-ws-403-settings"]').exists()).toBe(false)
     await wrapper.get('[data-testid="openai-ws-connect-timeout"]').setValue(1200)
     await wrapper.get('[data-testid="openai-ws-connect-retries"]').setValue(0)
     await wrapper.get('form#create-account-form input[type="text"]').setValue('WS policy')
@@ -327,6 +336,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       openai_ws_http_replay_enabled: false
     })
     expect(extra).not.toHaveProperty('openai_oauth_429_retry_interval_ms')
+    expect(Object.keys(extra).some(key => key.startsWith('openai_ws_403_'))).toBe(false)
     wrapper.unmount()
   })
 
