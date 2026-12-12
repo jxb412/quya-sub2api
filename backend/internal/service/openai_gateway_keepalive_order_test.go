@@ -61,7 +61,7 @@ func TestOpenAIResponseFlush_KeepaliveAfterSlowBufferedWrite(t *testing.T) {
 				output = append(output, item)
 				data = fmt.Sprintf(`{"type":%q,"output_index":%d,"item":%s}`, kind, i, item)
 			} else {
-				deltas.WriteString(value)
+				_, _ = deltas.WriteString(value)
 			}
 			events = append(events, "event: "+kind+"\ndata: "+data)
 		}
