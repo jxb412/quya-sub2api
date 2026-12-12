@@ -111,7 +111,11 @@ func sanitizeQuyaPoolExtra(extra map[string]any) (map[string]any, error) {
 	if err != nil || pool.Enabled || len(pool.URLs) != 0 {
 		return nil, invalidQuyaPool("configure the proxy pool in account credentials")
 	}
-	if count, present := raw.(map[string]any)["url_count"]; present && count != 0 && count != float64(0) {
+	metadata, ok := raw.(map[string]any)
+	if !ok {
+		return nil, invalidQuyaPool("configure the proxy pool in account credentials")
+	}
+	if count, present := metadata["url_count"]; present && count != 0 && count != float64(0) {
 		return nil, invalidQuyaPool("configure the proxy pool in account credentials")
 	}
 	if len(extra) == 1 {
