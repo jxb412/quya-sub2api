@@ -59,6 +59,7 @@ func TestGPT63AstraPersistentReasoningRequiresNativeResponses(t *testing.T) {
 	for _, fields := range []string{
 		`"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}`,
 		`"tools":[{"type":"clock"}]`,
+		`"reasoning":{"effort":"disabled"}`,
 	} {
 		body := `{"model":"gpt-6.3-astra","input":"hello",` + fields + `}`
 		upstream := &httpUpstreamRecorder{}
@@ -84,6 +85,22 @@ func TestGPT63AstraPersistentReasoningRequiresNativeResponses(t *testing.T) {
 		require.Equal(t, OpenAIResponsesPersistentReasoningUnsupportedReason, failover.Reason)
 		require.False(t, c.Writer.Written())
 		require.Empty(t, upstream.requests)
+	}
+}
+
+func TestGPT63PersistentBridgeUsesLatestConfiguration(t *testing.T) {
+	svc := &OpenAIGatewayService{accountRepo: &accountRepoStub{}}
+	const persistent = `{"type":"configuration_update","reasoning":{"effort":"disabled"}}`
+	const fixed = `{"type":"configuration_update","reasoning":{"effort":"low"}}`
+	for _, tc := range []struct {
+		first, last string
+		blocked     bool
+	}{{fixed, persistent, true}, {persistent, fixed, false}} {
+		body := fmt.Sprintf(`{"model":"public-alias","input":[%s,%s]}`, tc.first, tc.last)
+		c, _ := newSolToolsFallbackContext(body)
+		err := svc.checkPersistentReasoningBridge(c, []byte(body), "gpt-6.3-astra")
+		require.Equal(t, tc.blocked, err != nil)
+		require.False(t, c.Writer.Written())
 	}
 }
 

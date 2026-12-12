@@ -8,20 +8,19 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/stretchr/testify/require"
 )
 
 func TestGPT63AstraCharges(t *testing.T) {
 	bundled := gpt62CatalogForTest(t)
-	require.NotNil(t, bundled.GetIdentifiedModelPricing(openai.GPT63AstraModel))
+	require.NotNil(t, bundled.GetIdentifiedModelPricing("gpt-6.3-astra"))
 	stale := &PricingService{pricingData: map[string]*LiteLLMModelPricing{
 		"gpt-6.3": {InputCostPerToken: 1}, "gpt-6.2-astra": {OutputCostPerToken: 1},
 	}}
 	for source, catalog := range map[string]*PricingService{"bundled": bundled, "stale": stale, "no_catalog": nil} {
 		t.Run(source, func(t *testing.T) {
 			billing := NewBillingService(&config.Config{}, catalog)
-			require.True(t, billing.HasIdentifiedPositiveTokenPricing(openai.GPT63AstraModel))
+			require.True(t, billing.HasIdentifiedPositiveTokenPricing("gpt-6.3-astra"))
 			require.False(t, billing.HasIdentifiedTokenPricing("gpt-6.3-astra-preview"))
 			for _, input := range []int{270_000, 270_001} {
 				long := input > 270_000 // Including the 1,000 cached and 1,000 written tokens.
@@ -30,7 +29,7 @@ func TestGPT63AstraCharges(t *testing.T) {
 					inputScale, outputScale = 2, 1.5
 				}
 				for tier, scale := range map[string]float64{"default": 1, "priority": 2} {
-					cost, err := billing.CalculateCostWithServiceTier(openai.GPT63AstraModel, UsageTokens{
+					cost, err := billing.CalculateCostWithServiceTier("gpt-6.3-astra", UsageTokens{
 						InputTokens: input, OutputTokens: 500, CacheReadTokens: 1000,
 						CacheCreationTokens: 1000, CacheCreation30mTokens: 250, CacheCreation12hTokens: 750,
 					}, 1, tier)
@@ -65,15 +64,27 @@ func TestGPT63AstraUsesExactRemoteAndCustomPrices(t *testing.T) {
 	require.NoError(t, err)
 	billing := NewBillingService(cfg, s)
 	usage := UsageTokens{InputTokens: 1000, OutputTokens: 100, CacheReadTokens: 250, CacheCreationTokens: 1000, CacheCreation12hTokens: 1000}
-	for _, model := range []string{openai.GPT63AstraModel, openai.GPT63AstraModel + "-high"} {
-		cost, err := billing.CalculateCostWithServiceTier(model, usage, 1, "priority")
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.3-astra-high", "gpt-6.3-astra-2026-12-11"} {
+		cost, err := billing.CalculateCost(model, usage, 1)
 		require.NoError(t, err)
-		require.InDelta(t, .012, cost.InputCost, 1e-12)
+		require.InDelta(t, .009, cost.InputCost, 1e-12)
+		require.InDelta(t, .023, cost.CacheCreationCost, 1e-12)
+		// Official Fast policy enforces 2x input, even with a stale priority input rate.
+		cost, err = billing.CalculateCostWithServiceTier(model, usage, 1, "priority")
+		require.NoError(t, err)
+		require.InDelta(t, .018, cost.InputCost, 1e-12)
 		require.InDelta(t, .051, cost.CacheCreationCost, 1e-12)
 		require.Zero(t, cost.CacheReadCost)
 		// An explicit operator rate owns the 12h price, including zero.
 		cost, err = billing.calculateCostInternal(model, usage, 1, "priority", &ChannelModelPricing{CacheWrite12hPrice: new(0.0)})
 		require.NoError(t, err)
 		require.Zero(t, cost.CacheCreationCost)
+
+		base, err := billing.GetModelPricing(model)
+		require.NoError(t, err)
+		scaled := intervalToModelPricing(&PricingInterval{CacheWriteMultiplier: new(0.5)}, base, nil)
+		require.InDelta(t, .0255, billing.computeTokenBreakdown(scaled, usage, 1, "priority", false).CacheCreationCost, 1e-12)
+		free := intervalToModelPricing(&PricingInterval{CacheWritePrice: new(0.0)}, base, nil)
+		require.Zero(t, billing.computeTokenBreakdown(free, usage, 1, "priority", false).CacheCreationCost)
 	}
 }
