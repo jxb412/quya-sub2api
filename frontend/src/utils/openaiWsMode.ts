@@ -19,6 +19,9 @@ const OPENAI_WS_MODES = new Set<OpenAIWSMode>([
 export interface OpenAIWSConnectionPolicy {
   timeoutMs: number | ''
   retryCount: number | ''
+  dialRate: number | ''
+  dialBurst: number | ''
+  dialConcurrent: number | ''
   httpReplayEnabled: boolean
   unsupportedCacheEnabled: boolean
   unsupportedCacheTTL: number | ''
@@ -34,6 +37,14 @@ function validConnectionRetries(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 10
 }
 
+function validDialRate(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0.1 && value <= 100
+}
+
+function validDialCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100
+}
+
 export function validWSUnsupportedCacheTTL(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 86400
 }
@@ -42,6 +53,9 @@ export function readOpenAIWSConnectionPolicy(extra?: Record<string, unknown> | n
   return {
     timeoutMs: validConnectionTimeout(extra?.openai_ws_connect_timeout_ms) ? extra.openai_ws_connect_timeout_ms : 5000,
     retryCount: validConnectionRetries(extra?.openai_ws_connect_retry_count) ? extra.openai_ws_connect_retry_count : 3,
+    dialRate: validDialRate(extra?.openai_ws_dial_rate) ? extra.openai_ws_dial_rate : 0.9,
+    dialBurst: validDialCount(extra?.openai_ws_dial_burst) ? extra.openai_ws_dial_burst : 2,
+    dialConcurrent: validDialCount(extra?.openai_ws_dial_concurrent) ? extra.openai_ws_dial_concurrent : 2,
     httpReplayEnabled: extra?.openai_ws_http_replay_enabled === true,
     unsupportedCacheEnabled: extra?.openai_ws_unsupported_cache_enabled !== false,
     unsupportedCacheTTL: validWSUnsupportedCacheTTL(extra?.openai_ws_unsupported_cache_ttl_seconds)
@@ -50,6 +64,15 @@ export function readOpenAIWSConnectionPolicy(extra?: Record<string, unknown> | n
 }
 
 export function openAIWSConnectionError(policy: OpenAIWSConnectionPolicy, apply?: OpenAIWSConnectionSelection) {
+  if ((!apply || apply.dialRate) && !validDialRate(policy.dialRate)) {
+    return 'admin.accounts.openai.wsDialRateInvalid'
+  }
+  if ((!apply || apply.dialBurst) && !validDialCount(policy.dialBurst)) {
+    return 'admin.accounts.openai.wsDialBurstInvalid'
+  }
+  if ((!apply || apply.dialConcurrent) && !validDialCount(policy.dialConcurrent)) {
+    return 'admin.accounts.openai.wsDialConcurrentInvalid'
+  }
   if ((!apply || apply.timeoutMs) && !validConnectionTimeout(policy.timeoutMs)) {
     return 'admin.accounts.openai.wsConnectTimeoutInvalid'
   }
@@ -66,6 +89,9 @@ export function openAIWSConnectionExtra(policy: OpenAIWSConnectionPolicy, apply?
   const extra: Record<string, unknown> = {}
   if (!apply || apply.timeoutMs) extra.openai_ws_connect_timeout_ms = policy.timeoutMs
   if (!apply || apply.retryCount) extra.openai_ws_connect_retry_count = policy.retryCount
+  if (!apply || apply.dialRate) extra.openai_ws_dial_rate = policy.dialRate
+  if (!apply || apply.dialBurst) extra.openai_ws_dial_burst = policy.dialBurst
+  if (!apply || apply.dialConcurrent) extra.openai_ws_dial_concurrent = policy.dialConcurrent
   if (!apply || apply.httpReplayEnabled) extra.openai_ws_http_replay_enabled = policy.httpReplayEnabled
   if (!apply || apply.unsupportedCacheEnabled) extra.openai_ws_unsupported_cache_enabled = policy.unsupportedCacheEnabled
   if (!apply || apply.unsupportedCacheTTL) extra.openai_ws_unsupported_cache_ttl_seconds = policy.unsupportedCacheTTL

@@ -94,6 +94,7 @@ func TestOpenAIHTTPWSHeaderOverridesSeparateReportedUsers(t *testing.T) {
 func TestHTTPWSPolicyHeaderOverridesPreserveHTTPFallbackIdentity(t *testing.T) {
 	svc, account, upstream := newHTTPWSPolicyTestService(t, "https://unused.example")
 	configureHTTPWSHeaderOverrides(account)
+	account.Extra[OpenAIWSDialBurstExtraKey] = 4
 	dialer := &httpWSTestDialer{dialErr: errors.New("connection refused")}
 	svc.getOpenAIWSConnPool().setClientDialerForTest(dialer)
 	c, _ := newHTTPWSPolicyTestContext("/v1/responses")

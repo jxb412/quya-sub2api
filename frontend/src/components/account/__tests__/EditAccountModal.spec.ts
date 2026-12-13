@@ -478,6 +478,12 @@ describe('EditAccountModal', () => {
     checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
     const wrapper = mountModal(account)
     expect(wrapper.find('[data-testid="openai-ws-403-settings"]').exists()).toBe(type !== 'apikey')
+    expect(wrapper.get<HTMLInputElement>('#edit-openai-ws-dial-rate').element.value).toBe('0.9')
+    expect(wrapper.get<HTMLInputElement>('#edit-openai-ws-dial-burst').element.value).toBe('2')
+    expect(wrapper.get<HTMLInputElement>('#edit-openai-ws-dial-concurrent').element.value).toBe('2')
+    await wrapper.get('#edit-openai-ws-dial-rate').setValue(0.1)
+    await wrapper.get('#edit-openai-ws-dial-burst').setValue(100)
+    await wrapper.get('#edit-openai-ws-dial-concurrent').setValue(1)
     expect(wrapper.get<HTMLInputElement>('[data-testid="openai-ws-connect-timeout"]').element.value).toBe('5000')
     expect(wrapper.get<HTMLInputElement>('[data-testid="openai-ws-connect-retries"]').element.value).toBe('3')
     expect(wrapper.get('[data-testid="openai-ws-http-replay"]').attributes('aria-checked')).toBe('false')
@@ -494,10 +500,14 @@ describe('EditAccountModal', () => {
     const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
     expect(extra).toMatchObject({
       other: true, openai_ws_connect_timeout_ms: 60000, openai_ws_connect_retry_count: 0, openai_ws_http_replay_enabled: true,
+      openai_ws_dial_rate: 0.1, openai_ws_dial_burst: 100, openai_ws_dial_concurrent: 1,
       openai_ws_unsupported_cache_enabled: false, openai_ws_unsupported_cache_ttl_seconds: 86400
     })
     wrapper.unmount()
     const reloaded = mountModal({ ...account, extra })
+    expect(reloaded.get<HTMLInputElement>('#edit-openai-ws-dial-rate').element.value).toBe('0.1')
+    expect(reloaded.get<HTMLInputElement>('#edit-openai-ws-dial-burst').element.value).toBe('100')
+    expect(reloaded.get<HTMLInputElement>('#edit-openai-ws-dial-concurrent').element.value).toBe('1')
     expect(reloaded.get<HTMLInputElement>('[data-testid="openai-ws-connect-timeout"]').element.value).toBe('60000')
     expect(reloaded.get<HTMLInputElement>('[data-testid="openai-ws-connect-retries"]').element.value).toBe('0')
     expect(reloaded.get('[data-testid="openai-ws-http-replay"]').attributes('aria-checked')).toBe('true')
@@ -508,6 +518,8 @@ describe('EditAccountModal', () => {
 
   it.each([
     ['ws-403-threshold', 101], ['ws-403-threshold', 0], ['ws-403-window', 600001], ['ws-403-backoff', 0.5],
+    ['ws-dial-rate', 0.09], ['ws-dial-rate', 100.1], ['ws-dial-burst', 0],
+    ['ws-dial-burst', 1.5], ['ws-dial-concurrent', 101], ['ws-dial-concurrent', 2.5],
     ['ws-connect-timeout', 0], ['ws-connect-timeout', 60001], ['ws-connect-retries', -1],
     ['ws-unsupported-cache-ttl', 0], ['ws-unsupported-cache-ttl', 86401], ['ws-unsupported-cache-ttl', 0.5],
     ['ws-connect-retries', 11], ['oauth429-retry-interval', 60001], ['oauth429-retry-interval', 0.5]

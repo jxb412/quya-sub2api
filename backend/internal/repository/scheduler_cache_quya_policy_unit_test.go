@@ -68,6 +68,9 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 					service.OpenAIOAuth429RetryIntervalMSExtraKey:       321,
 					service.OpenAIWSConnectTimeoutMSExtraKey:            250,
 					service.OpenAIWSConnectRetryCountExtraKey:           2,
+					service.OpenAIWSDialRateExtraKey:                    0.75,
+					service.OpenAIWSDialBurstExtraKey:                   4,
+					service.OpenAIWSDialConcurrentExtraKey:              3,
 					service.OpenAIWSHTTPReplayEnabledExtraKey:           true,
 					service.OpenAIWSUnsupportedCacheEnabledExtraKey:     true,
 					service.OpenAIWSUnsupportedCacheTTLSecondsExtraKey:  120,
@@ -109,6 +112,9 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 			before := read()
 			require.Equal(t, 250*time.Millisecond, before.OpenAIWSConnectTimeout())
 			require.Equal(t, 2, before.OpenAIWSConnectRetryCount())
+			require.Equal(t, 0.75, before.OpenAIWSDialRate())
+			require.Equal(t, 4, before.OpenAIWSDialBurst())
+			require.Equal(t, 3, before.OpenAIWSDialConcurrent())
 			require.True(t, before.OpenAIWSHTTPReplayEnabled())
 			require.Equal(t, 120*time.Second, before.OpenAIWSUnsupportedCacheTTL())
 			if before.IsOpenAIOAuthLike() {
@@ -135,6 +141,9 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 				service.OpenAIOAuth429RetryIntervalMSExtraKey:       0,
 				service.OpenAIWSConnectTimeoutMSExtraKey:            700,
 				service.OpenAIWSConnectRetryCountExtraKey:           0,
+				service.OpenAIWSDialRateExtraKey:                    1.25,
+				service.OpenAIWSDialBurstExtraKey:                   1,
+				service.OpenAIWSDialConcurrentExtraKey:              5,
 				service.OpenAIWSHTTPReplayEnabledExtraKey:           false,
 				service.OpenAIWSUnsupportedCacheEnabledExtraKey:     false,
 				service.OpenAIWSUnsupportedCacheTTLSecondsExtraKey:  180,
@@ -149,10 +158,16 @@ func TestSchedulerCacheSnapshotPreservesQuyaInboundAndCodexPolicies(t *testing.T
 				"openai_oauth_passthrough":                          true,
 				"openai_passthrough_model_filter":                   true,
 			}
+			for _, key := range []string{service.OpenAIWSDialRateExtraKey, service.OpenAIWSDialBurstExtraKey, service.OpenAIWSDialConcurrentExtraKey} {
+				require.True(t, shouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{key: account.Extra[key]}), "%s", key)
+			}
 			require.NoError(t, cache.SetAccount(ctx, &account))
 			after := read()
 			require.Equal(t, 700*time.Millisecond, after.OpenAIWSConnectTimeout())
 			require.Zero(t, after.OpenAIWSConnectRetryCount())
+			require.Equal(t, 1.25, after.OpenAIWSDialRate())
+			require.Equal(t, 1, after.OpenAIWSDialBurst())
+			require.Equal(t, 5, after.OpenAIWSDialConcurrent())
 			require.Equal(t, false, after.Extra[service.OpenAIWSHTTPReplayEnabledExtraKey])
 			require.True(t, before.OpenAIWSHTTPReplayEnabled())
 			require.Zero(t, after.OpenAIWSUnsupportedCacheTTL())

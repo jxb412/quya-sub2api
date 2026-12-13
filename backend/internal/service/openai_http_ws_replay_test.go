@@ -16,7 +16,7 @@ func TestHTTPWSConfiguredAcquireBudget(t *testing.T) {
 	for _, retries := range []int{0, 2} {
 		dialer := &httpWSTestDialer{dialErr: errors.New("unavailable")}
 		svc, account := newHTTPWSTestService(t, dialer)
-		account.Extra = map[string]any{OpenAIWSConnectTimeoutMSExtraKey: 250, OpenAIWSConnectRetryCountExtraKey: retries}
+		account.Extra = map[string]any{OpenAIWSConnectTimeoutMSExtraKey: 250, OpenAIWSConnectRetryCountExtraKey: retries, OpenAIWSDialBurstExtraKey: retries + 1}
 		req, attempt := newHTTPWSTestRequest(t, "key:1/session:1", `{"input":[]}`)
 		_, handled, err := svc.connectOpenAIHTTPWSPool(req, "", account, attempt)
 		require.NoError(t, err)

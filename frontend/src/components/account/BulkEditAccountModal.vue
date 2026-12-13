@@ -1075,11 +1075,17 @@
         bulk
         v-model:timeout-ms="openAIWSConnection.timeoutMs"
         v-model:retry-count="openAIWSConnection.retryCount"
+        v-model:dial-rate="openAIWSConnection.dialRate"
+        v-model:dial-burst="openAIWSConnection.dialBurst"
+        v-model:dial-concurrent="openAIWSConnection.dialConcurrent"
         v-model:unsupported-cache-enabled="openAIWSConnection.unsupportedCacheEnabled"
         v-model:unsupported-cache-ttl="openAIWSConnection.unsupportedCacheTTL"
         v-model:http-replay-enabled="openAIWSConnection.httpReplayEnabled"
         v-model:apply-timeout="applyOpenAIWSConnection.timeoutMs"
         v-model:apply-retries="applyOpenAIWSConnection.retryCount"
+        v-model:apply-dial-rate="applyOpenAIWSConnection.dialRate"
+        v-model:apply-dial-burst="applyOpenAIWSConnection.dialBurst"
+        v-model:apply-dial-concurrent="applyOpenAIWSConnection.dialConcurrent"
         v-model:apply-cache="applyOpenAIWSConnection.unsupportedCacheEnabled"
         v-model:apply-cache-ttl="applyOpenAIWSConnection.unsupportedCacheTTL"
         v-model:apply-replay="applyOpenAIWSConnection.httpReplayEnabled"
@@ -2073,6 +2079,7 @@ const emptyWS403Selection = { enabled: false, threshold: false, window: false, b
 const applyWS403 = ref({ ...emptyWS403Selection })
 const hasWS403Updates = computed(() => allOpenAIOAuth.value && Object.values(applyWS403.value).some(Boolean))
 const emptyWSConnectionSelection = {
+  dialRate: false, dialBurst: false, dialConcurrent: false,
   timeoutMs: false, retryCount: false, httpReplayEnabled: false,
   unsupportedCacheEnabled: false, unsupportedCacheTTL: false
 }

@@ -19,7 +19,7 @@ func TestHTTPWSHandshakeLogsJoinFallbackAndReuse(t *testing.T) {
 	const clientID = "e55a3873-c4cb-4b64-a643-a2155ac01dc9"
 	d := &httpWSTestDialer{status: 403, errorBody: `{"error":{"code":"permission_denied","message":"secret-example"}}`}
 	s, account := newHTTPWSTestService(t, d)
-	account.Extra = map[string]any{OpenAIWSConnectRetryCountExtraKey: 0}
+	account.Extra = map[string]any{OpenAIWSConnectRetryCountExtraKey: 0, OpenAIWSDialBurstExtraKey: 3}
 	call := func() *http.Response {
 		t.Helper()
 		req, attempt := newHTTPWSTestRequest(t, "test", `{"input":"secret-example"}`)

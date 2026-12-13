@@ -9,6 +9,9 @@ import (
 const (
 	OpenAIWSConnectTimeoutMSExtraKey           = "openai_ws_connect_timeout_ms"
 	OpenAIWSConnectRetryCountExtraKey          = "openai_ws_connect_retry_count"
+	OpenAIWSDialRateExtraKey                   = "openai_ws_dial_rate"
+	OpenAIWSDialBurstExtraKey                  = "openai_ws_dial_burst"
+	OpenAIWSDialConcurrentExtraKey             = "openai_ws_dial_concurrent"
 	OpenAIWSHTTPReplayEnabledExtraKey          = "openai_ws_http_replay_enabled"
 	OpenAIWSUnsupportedCacheEnabledExtraKey    = "openai_ws_unsupported_cache_enabled"
 	OpenAIWSUnsupportedCacheTTLSecondsExtraKey = "openai_ws_unsupported_cache_ttl_seconds"
@@ -21,6 +24,9 @@ const (
 var openAIWSConnectPolicyExtraKeys = [...]string{
 	OpenAIWSConnectTimeoutMSExtraKey,
 	OpenAIWSConnectRetryCountExtraKey,
+	OpenAIWSDialRateExtraKey,
+	OpenAIWSDialBurstExtraKey,
+	OpenAIWSDialConcurrentExtraKey,
 	OpenAIWSHTTPReplayEnabledExtraKey,
 	OpenAIWSUnsupportedCacheEnabledExtraKey,
 	OpenAIWSUnsupportedCacheTTLSecondsExtraKey,
@@ -90,6 +96,41 @@ func (a *Account) OpenAIWSConnectRetryCount() int {
 		}
 	}
 	return 3
+}
+
+func openAIWSDialRateValue(raw any) (float64, bool) {
+	// Keep fractional JSON numbers, but don't coerce numeric strings.
+	if _, isString := raw.(string); isString {
+		return 0, false
+	}
+	rate := parseExtraFloat64(raw)
+	return rate, rate >= 0.1 && rate <= 100
+}
+
+func (a *Account) OpenAIWSDialRate() float64 {
+	if a != nil && supportsOpenAIWSConnectPolicy(a.Platform, a.Type) {
+		if rate, ok := openAIWSDialRateValue(a.Extra[OpenAIWSDialRateExtraKey]); ok {
+			return rate
+		}
+	}
+	return 0.9
+}
+
+func (a *Account) openAIWSDialLimit(key string) int {
+	if a != nil && supportsOpenAIWSConnectPolicy(a.Platform, a.Type) {
+		if count, ok := openAIRetryPolicyInt(a.Extra[key], 1, 100); ok {
+			return count
+		}
+	}
+	return 2
+}
+
+func (a *Account) OpenAIWSDialBurst() int {
+	return a.openAIWSDialLimit(OpenAIWSDialBurstExtraKey)
+}
+
+func (a *Account) OpenAIWSDialConcurrent() int {
+	return a.openAIWSDialLimit(OpenAIWSDialConcurrentExtraKey)
 }
 
 func (a *Account) OpenAIWSHTTPReplayEnabled() bool {
@@ -172,6 +213,14 @@ func validateOpenAIRetryPolicyExtra(platform, accountType string, extra map[stri
 		case OpenAIWSConnectRetryCountExtraKey:
 			if _, ok := openAIRetryPolicyInt(raw, 0, 10); !ok {
 				return infraerrors.BadRequest("OPENAI_WS_POLICY_INVALID", key+" must be an integer from 0 to 10")
+			}
+		case OpenAIWSDialRateExtraKey:
+			if _, ok := openAIWSDialRateValue(raw); !ok {
+				return infraerrors.BadRequest("OPENAI_WS_POLICY_INVALID", key+" must be a number from 0.1 to 100")
+			}
+		case OpenAIWSDialBurstExtraKey, OpenAIWSDialConcurrentExtraKey:
+			if _, ok := openAIRetryPolicyInt(raw, 1, 100); !ok {
+				return infraerrors.BadRequest("OPENAI_WS_POLICY_INVALID", key+" must be an integer from 1 to 100")
 			}
 		case OpenAIWSUnsupportedCacheTTLSecondsExtraKey:
 			if _, ok := openAIRetryPolicyInt(raw, 1, 86400); !ok {

@@ -276,6 +276,7 @@ func TestHTTPWSPolicyConnectionRetriesThenHTTPFallback(t *testing.T) {
 	}))
 	defer server.Close()
 	svc, account, upstream := newHTTPWSPolicyTestService(t, server.URL)
+	account.Extra[OpenAIWSDialBurstExtraKey] = 4
 	c, rec := newHTTPWSPolicyTestContext("/v1/responses")
 	result, err := svc.Forward(context.Background(), c, account, []byte(`{"model":"gpt-6.1-sol","stream":false,"input":"hello"}`))
 	require.NoError(t, err)
@@ -385,6 +386,7 @@ func TestHTTPWSPolicyOAuthHandshakeLimitUsesWSBudgetThenHTTP(t *testing.T) {
 				"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeCtxPool,
 				OpenAIWSConnectRetryCountExtraKey:           tc.retries,
 				OpenAIWSConnectTimeoutMSExtraKey:            3000,
+				OpenAIWSDialBurstExtraKey:                   2 * (1 + tc.retries),
 				OpenAIOAuth429RetryCountExtraKey:            1,
 			}
 			d := &httpWSTestDialer{status: tc.status, errorBody: tc.body}

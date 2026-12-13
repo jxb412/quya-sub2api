@@ -2,6 +2,20 @@
   <section class="mt-4 space-y-4 rounded-lg border border-gray-200 p-4 dark:border-dark-600">
     <h4 v-if="bulk" class="input-label mb-0">{{ t('admin.accounts.openai.wsConnectPolicy') }}</h4>
     <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.openai.wsConnectFallbackDesc') }}</p>
+    <div class="grid gap-4 sm:grid-cols-3">
+      <div v-for="field in dialFields" :key="field.key">
+        <div class="flex items-center justify-between gap-2">
+          <label class="input-label mb-0" :for="idPrefix + '-dial-' + field.key">{{ t(field.label) }}</label>
+          <input v-if="bulk" :id="idPrefix + '-apply-dial-' + field.key" v-model="field.apply" type="checkbox"
+            :aria-label="t('admin.accounts.openai.wsDialApply', { field: t(field.label) })"
+            class="rounded border-gray-300 text-primary-600" />
+        </div>
+        <input :id="idPrefix + '-dial-' + field.key" v-model.number="field.value" :data-testid="'openai-ws-dial-' + field.key"
+          class="input mt-2 w-full" type="number" :min="field.min" max="100" :step="field.step" required
+          :disabled="bulk && !field.apply" />
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t(field.description) }}</p>
+      </div>
+    </div>
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
         <div class="flex items-center justify-between gap-2">
@@ -59,12 +73,32 @@
 </template>
 
 <script setup lang="ts">
-import { watch } from 'vue'
+import { reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { validWSUnsupportedCacheTTL } from '@/utils/openaiWsMode'
 import Toggle from '@/components/common/Toggle.vue'
 
 const props = defineProps<{ idPrefix: string; bulk?: boolean }>()
+const dialRate = defineModel<number | ''>('dialRate', { required: true })
+const dialBurst = defineModel<number | ''>('dialBurst', { required: true })
+const dialConcurrent = defineModel<number | ''>('dialConcurrent', { required: true })
+const applyDialRate = defineModel<boolean>('applyDialRate', { default: false })
+const applyDialBurst = defineModel<boolean>('applyDialBurst', { default: false })
+const applyDialConcurrent = defineModel<boolean>('applyDialConcurrent', { default: false })
+const dialFields = reactive([
+  {
+    key: 'rate', value: dialRate, apply: applyDialRate, min: 0.1, step: 'any',
+    label: 'admin.accounts.openai.wsDialRate', description: 'admin.accounts.openai.wsDialRateDesc'
+  },
+  {
+    key: 'burst', value: dialBurst, apply: applyDialBurst, min: 1, step: 1,
+    label: 'admin.accounts.openai.wsDialBurst', description: 'admin.accounts.openai.wsDialBurstDesc'
+  },
+  {
+    key: 'concurrent', value: dialConcurrent, apply: applyDialConcurrent, min: 1, step: 1,
+    label: 'admin.accounts.openai.wsDialConcurrent', description: 'admin.accounts.openai.wsDialConcurrentDesc'
+  }
+])
 const unsupportedCacheEnabled = defineModel<boolean>('unsupportedCacheEnabled', { required: true })
 const unsupportedCacheTTL = defineModel<number | ''>('unsupportedCacheTtl', { required: true })
 const applyCache = defineModel<boolean>('applyCache', { default: false })

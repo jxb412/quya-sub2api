@@ -335,6 +335,12 @@ func (s *OpenAIGatewayService) connectOpenAIHTTPWSPool(req *http.Request, proxyU
 		case errors.Is(err, errOpenAIHTTPWSForbiddenPause):
 			reason = "ws_403_backoff"
 			attempts--
+		case errors.Is(err, errOpenAIWSDialRate):
+			reason = "ws_dial_rate_limited"
+			attempts--
+		case errors.Is(err, errOpenAIWSDialConcurrent):
+			reason = "ws_dial_concurrency_limited"
+			attempts--
 		case errors.Is(err, errOpenAIWSUnsupportedCached):
 			reason = "ws_unsupported_cached"
 			attempts--

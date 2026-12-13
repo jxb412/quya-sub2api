@@ -117,7 +117,6 @@ func (s *OpenAIGatewayService) doOpenAIHTTPWSPool(req *http.Request, proxyURL st
 		// A pinned continuation still needs a route for any later pool prewarm.
 		if isOpenAIOAuthAccount(account) && eligibleForOpenAIConcurrencyPolicy(openAIRejectionPolicyAccount(req.Context(), account)) {
 			acquire.httpWSRoute = capability
-			acquire.httpWSRetry = attempt.connectionAttempt > 1
 		}
 	}
 	if allowSkip {

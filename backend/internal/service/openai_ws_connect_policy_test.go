@@ -4,6 +4,7 @@ package service
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -18,22 +19,34 @@ func TestOpenAIWSConnectAccountPolicy(t *testing.T) {
 			account := &Account{Platform: PlatformOpenAI, Type: accountType}
 			require.Equal(t, 5*time.Second, account.OpenAIWSConnectTimeout())
 			require.Equal(t, 3, account.OpenAIWSConnectRetryCount())
+			require.Equal(t, 0.9, account.OpenAIWSDialRate())
+			require.Equal(t, 2, account.OpenAIWSDialBurst())
+			require.Equal(t, 2, account.OpenAIWSDialConcurrent())
 			require.False(t, account.OpenAIWSHTTPReplayEnabled())
 			require.Equal(t, time.Minute, account.OpenAIWSUnsupportedCacheTTL())
 			account.Extra = map[string]any{
 				OpenAIWSConnectTimeoutMSExtraKey:           json.Number("1"),
 				OpenAIWSConnectRetryCountExtraKey:          float64(0),
+				OpenAIWSDialRateExtraKey:                   json.Number("0.1"),
+				OpenAIWSDialBurstExtraKey:                  float64(1),
+				OpenAIWSDialConcurrentExtraKey:             json.Number("100"),
 				OpenAIWSHTTPReplayEnabledExtraKey:          true,
 				OpenAIWSUnsupportedCacheTTLSecondsExtraKey: json.Number("1"),
 			}
 			require.NoError(t, validateOpenAIRetryPolicyExtra(account.Platform, account.Type, account.Extra))
 			require.Equal(t, time.Millisecond, account.OpenAIWSConnectTimeout())
 			require.Zero(t, account.OpenAIWSConnectRetryCount())
+			require.Equal(t, 0.1, account.OpenAIWSDialRate())
+			require.Equal(t, 1, account.OpenAIWSDialBurst())
+			require.Equal(t, 100, account.OpenAIWSDialConcurrent())
 			require.True(t, account.OpenAIWSHTTPReplayEnabled())
 			require.Equal(t, time.Second, account.OpenAIWSUnsupportedCacheTTL())
 			account.Extra = map[string]any{
 				OpenAIWSConnectTimeoutMSExtraKey:           60000,
 				OpenAIWSConnectRetryCountExtraKey:          10,
+				OpenAIWSDialRateExtraKey:                   100,
+				OpenAIWSDialBurstExtraKey:                  100,
+				OpenAIWSDialConcurrentExtraKey:             1,
 				OpenAIWSHTTPReplayEnabledExtraKey:          false,
 				OpenAIWSUnsupportedCacheEnabledExtraKey:    true,
 				OpenAIWSUnsupportedCacheTTLSecondsExtraKey: 86400,
@@ -41,6 +54,9 @@ func TestOpenAIWSConnectAccountPolicy(t *testing.T) {
 			require.NoError(t, validateOpenAIRetryPolicyExtra(account.Platform, account.Type, account.Extra))
 			require.Equal(t, time.Minute, account.OpenAIWSConnectTimeout())
 			require.Equal(t, 10, account.OpenAIWSConnectRetryCount())
+			require.Equal(t, 100.0, account.OpenAIWSDialRate())
+			require.Equal(t, 100, account.OpenAIWSDialBurst())
+			require.Equal(t, 1, account.OpenAIWSDialConcurrent())
 			require.False(t, account.OpenAIWSHTTPReplayEnabled())
 			require.Equal(t, 24*time.Hour, account.OpenAIWSUnsupportedCacheTTL())
 			account.Extra[OpenAIWSUnsupportedCacheEnabledExtraKey] = false
@@ -50,6 +66,9 @@ func TestOpenAIWSConnectAccountPolicy(t *testing.T) {
 	for key, invalid := range map[string][]any{
 		OpenAIWSConnectTimeoutMSExtraKey:           {nil, "5", false, 0, -1, 0.5, 60001},
 		OpenAIWSConnectRetryCountExtraKey:          {nil, "1", false, -1, 1.5, 11},
+		OpenAIWSDialRateExtraKey:                   {nil, "0.9", true, 0, 0.09, 100.1, math.NaN(), math.Inf(1), math.Inf(-1), json.Number("1e999")},
+		OpenAIWSDialBurstExtraKey:                  {nil, "1", true, 0, 1.5, 101},
+		OpenAIWSDialConcurrentExtraKey:             {nil, "1", false, 0, 2.1, 101},
 		OpenAIWSHTTPReplayEnabledExtraKey:          {nil, "true", 1},
 		OpenAIWSUnsupportedCacheEnabledExtraKey:    {nil, "true", 1},
 		OpenAIWSUnsupportedCacheTTLSecondsExtraKey: {nil, true, "5", -1, 0, 0.5, 86401},
@@ -65,6 +84,9 @@ func TestOpenAIWSConnectAccountPolicy(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, infraerrors.Code(err), "%s=%v", key, value)
 			require.Equal(t, 5*time.Second, account.OpenAIWSConnectTimeout())
 			require.Equal(t, 3, account.OpenAIWSConnectRetryCount())
+			require.Equal(t, 0.9, account.OpenAIWSDialRate())
+			require.Equal(t, 2, account.OpenAIWSDialBurst())
+			require.Equal(t, 2, account.OpenAIWSDialConcurrent())
 			require.False(t, account.OpenAIWSHTTPReplayEnabled())
 			require.Equal(t, time.Minute, account.OpenAIWSUnsupportedCacheTTL())
 			require.True(t, account.OpenAIWS403BackoffEnabled())
@@ -165,6 +187,50 @@ func TestOpenAIWSConnectPolicyAdminWrites(t *testing.T) {
 	_, err = svc.BulkUpdateAccounts(ctx, bulk)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{OpenAIWSConnectRetryCountExtraKey: 0}, bulk.Extra)
+}
+
+func TestOpenAIWSDialPolicyAdminWrites(t *testing.T) {
+	ctx := t.Context()
+	repo := &longContextBillingRepoStub{}
+	svc := &adminServiceImpl{accountRepo: repo}
+	input := &CreateAccountInput{
+		Platform:             PlatformOpenAI,
+		Type:                 AccountTypeAPIKey,
+		SkipDefaultGroupBind: true,
+		Extra: map[string]any{
+			OpenAIWSDialRateExtraKey:       0.75,
+			OpenAIWSDialBurstExtraKey:      4,
+			OpenAIWSDialConcurrentExtraKey: 0,
+		},
+	}
+	_, err := svc.CreateAccount(ctx, input)
+	require.Equal(t, http.StatusBadRequest, infraerrors.Code(err))
+	require.Nil(t, repo.createdAccount)
+	input.Extra[OpenAIWSDialConcurrentExtraKey] = 3
+	account, err := svc.CreateAccount(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, 0.75, account.OpenAIWSDialRate())
+
+	// A partial edit must not reset the two omitted limits or round the rate.
+	account, err = svc.UpdateAccount(ctx, account.ID, &UpdateAccountInput{Extra: map[string]any{OpenAIWSDialRateExtraKey: 1.25}})
+	require.NoError(t, err)
+	require.Equal(t, 1.25, account.OpenAIWSDialRate())
+	require.Equal(t, 4, account.OpenAIWSDialBurst())
+	require.Equal(t, 3, account.OpenAIWSDialConcurrent())
+	err = svc.UpdateAccountExtra(ctx, account.ID, map[string]any{OpenAIWSDialBurstExtraKey: 1.5})
+	require.Equal(t, http.StatusBadRequest, infraerrors.Code(err))
+	require.Zero(t, repo.updateExtraCalls)
+
+	repo.accounts = []*Account{account, {ID: 2, Platform: PlatformAnthropic, Type: AccountTypeOAuth}}
+	bulk := &BulkUpdateAccountsInput{AccountIDs: []int64{account.ID, 2}, Extra: map[string]any{OpenAIWSDialRateExtraKey: 0.65}}
+	_, err = svc.BulkUpdateAccounts(ctx, bulk)
+	require.Equal(t, http.StatusBadRequest, infraerrors.Code(err))
+	require.Zero(t, repo.bulkUpdateCalls)
+	repo.accounts[1].Platform = PlatformOpenAI
+	_, err = svc.BulkUpdateAccounts(ctx, bulk)
+	require.NoError(t, err)
+	require.Equal(t, 1, repo.bulkUpdateCalls)
+	require.Equal(t, map[string]any{OpenAIWSDialRateExtraKey: 0.65}, bulk.Extra)
 }
 
 func TestOpenAIWS403PolicyAdminPatches(t *testing.T) {

@@ -89,7 +89,6 @@ type openAIWSAcquireRequest struct {
 	NoQueue bool
 	// OAuth HTTP ctx_pool requests share a dial pause on this route.
 	httpWSRoute [sha256.Size]byte
-	httpWSRetry bool
 }
 
 type openAIWSHandshakeCompatibilityKey struct {
@@ -816,6 +815,7 @@ type openAIWSAccountPool struct {
 	pinnedConns   map[string]int
 	changedCh     chan struct{}
 	creating      int
+	dialBudget    openAIWSDialBudget
 	generation    uint64
 	lastCleanupAt time.Time
 	lastAcquire   *openAIWSAcquireRequest
@@ -1166,6 +1166,9 @@ func (p *openAIWSConnPool) acquire(ctx context.Context, req openAIWSAcquireReque
 	}
 
 retryAcquire:
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	accountID := req.Account.ID
 	compatibility := openAIWSAcquireCompatibility(req)
 	routingAffinity := normalizeOpenAIWSRoutingAffinity(req.Headers)
@@ -1186,6 +1189,8 @@ retryAcquire:
 	allowReuse := !req.ForceNewConn
 	preferredConnID := stringsTrim(req.PreferredConnID)
 	forcePreferredConn := allowReuse && req.ForcePreferredConn
+	var dialDelay time.Duration
+	var admissionErr error
 
 	if allowReuse {
 		if forcePreferredConn {
@@ -1340,7 +1345,8 @@ retryAcquire:
 		} else if best != nil {
 			p.dropDeadConnLocked(ap, best, &evicted)
 		}
-		if routingAffinity == "" || len(ap.conns)+ap.creating >= effectiveMaxConns {
+		dialDelay, admissionErr = ap.checkDialLocked(req, now)
+		if routingAffinity == "" || len(ap.conns)+ap.creating >= effectiveMaxConns || admissionErr != nil {
 			for _, conn := range ap.conns {
 				if conn == nil || conn == best || !conn.matchesHandshakeCompatibility(compatibility) {
 					continue
@@ -1369,16 +1375,45 @@ retryAcquire:
 				p.dropDeadConnLocked(ap, conn, &evicted)
 			}
 		}
+	} else {
+		dialDelay, admissionErr = ap.checkDialLocked(req, now)
 	}
 
-	// Reuse remains eligible. Before displacing an idle socket or opening
-	// a new one, respect recent refusals on this route. An admitted request
-	// can retry until its own 403 threshold or configured budget is reached.
-	if !req.httpWSRetry && ap.httpWSDialPausedLocked(req, now) {
+	// Every attempt, including retries, must pass admission before evicting
+	// an incompatible socket. An existing lease never consumes dial budget.
+	if admissionErr != nil {
+		if !req.NoQueue && len(ap.conns)+ap.creating >= effectiveMaxConns {
+			if !req.ForceNewConn && p.pickOldestIdleConnWithoutHandshakeCompatibilityLocked(ap, compatibility) == nil &&
+				p.pickLeastBusyConnLocked(ap, preferredConnID, compatibility) != nil {
+				goto acquireAtCapacity
+			}
+			if req.ForceNewConn && p.pickOldestIdleConnLocked(ap) == nil {
+				p.recordConnPickDuration(time.Since(pickStartedAt))
+				ap.mu.Unlock()
+				closeOpenAIWSConns(evicted)
+				return nil, errOpenAIWSConnQueueFull
+			}
+		}
 		p.recordConnPickDuration(time.Since(pickStartedAt))
+		if req.NoQueue || errors.Is(admissionErr, errOpenAIHTTPWSForbiddenPause) {
+			ap.mu.Unlock()
+			closeOpenAIWSConns(evicted)
+			return nil, admissionErr
+		}
+		changed := ap.changeChannelLocked()
 		ap.mu.Unlock()
 		closeOpenAIWSConns(evicted)
-		return nil, errOpenAIHTTPWSForbiddenPause
+		waitStart := time.Now()
+		if !queueWait.queued {
+			queueWait.queued = true
+			p.metrics.acquireQueueWaitTotal.Add(1)
+		}
+		if err := waitOpenAIWSDialBudget(ctx, changed, dialDelay); err != nil {
+			return nil, err
+		}
+		queueWait.total += time.Since(waitStart)
+		queueWait.rewoken = true
+		goto retryAcquire
 	}
 
 	if !req.ForceNewConn && len(ap.conns)+ap.creating >= effectiveMaxConns {
@@ -1436,7 +1471,7 @@ retryAcquire:
 	if len(ap.conns)+ap.creating < effectiveMaxConns {
 		connPick := time.Since(pickStartedAt)
 		p.recordConnPickDuration(connPick)
-		ap.creating++
+		ap.beginDialLocked()
 		ap.mu.Unlock()
 		closeOpenAIWSConns(evicted)
 
@@ -1719,7 +1754,7 @@ func (p *openAIWSConnPool) cleanupAccountLocked(ap *openAIWSAccountPool, now tim
 			p.metrics.scaleDownTotal.Add(1)
 			continue
 		}
-		if maxAge > 0 && !conn.isLeased() && conn.age(now) > maxAge {
+		if maxAge > 0 && !conn.isLeased() && conn.waiters.Load() == 0 && conn.age(now) > maxAge {
 			delete(ap.conns, id)
 			if len(ap.pinnedConns) > 0 {
 				delete(ap.pinnedConns, id)
@@ -1751,12 +1786,13 @@ func (p *openAIWSConnPool) cleanupAccountLocked(ap *openAIWSAccountPool, now tim
 			}
 			idleConns = append(idleConns, conn)
 		}
-		sort.SliceStable(idleConns, func(i, j int) bool {
-			return idleConns[i].lastUsedAt().Before(idleConns[j].lastUsedAt())
-		})
-		redundant := len(ap.conns) - maxIdle
-		if redundant > len(idleConns) {
-			redundant = len(idleConns)
+		// Only reclaim excess free sockets. An independent hard cap still
+		// applies if the account's configured connection limit was reduced.
+		redundant := min(len(idleConns), max(len(idleConns)-maxIdle, len(ap.conns)-maxConns))
+		if redundant > 0 {
+			sort.SliceStable(idleConns, func(i, j int) bool {
+				return idleConns[i].lastUsedAt().Before(idleConns[j].lastUsedAt())
+			})
 		}
 		for i := 0; i < redundant; i++ {
 			conn := idleConns[i]
@@ -1886,7 +1922,7 @@ func (p *openAIWSConnPool) ensureTargetIdleAsync(accountID int64) {
 	}
 	ap.mu.Lock()
 	defer ap.mu.Unlock()
-	if ap.lastAcquire == nil {
+	if ap.lastAcquire == nil || ap.lastAcquire.ForceNewConn {
 		return
 	}
 	if ap.prewarmActive {
@@ -1896,7 +1932,7 @@ func (p *openAIWSConnPool) ensureTargetIdleAsync(accountID int64) {
 	if !ap.prewarmUntil.IsZero() && now.Before(ap.prewarmUntil) {
 		return
 	}
-	if p.shouldSuppressPrewarmLocked(ap, now) || ap.httpWSDialPausedLocked(*ap.lastAcquire, now) {
+	if p.shouldSuppressPrewarmLocked(ap, now) {
 		return
 	}
 	effectiveMaxConns := p.maxConnsHardCap()
@@ -1906,6 +1942,9 @@ func (p *openAIWSConnPool) ensureTargetIdleAsync(accountID int64) {
 	target := p.targetConnCountLocked(ap, effectiveMaxConns)
 	current := len(ap.conns) + ap.creating
 	if current >= target {
+		return
+	}
+	if _, err := ap.checkDialLocked(*ap.lastAcquire, now); err != nil {
 		return
 	}
 	need = target - current
@@ -1918,9 +1957,6 @@ func (p *openAIWSConnPool) ensureTargetIdleAsync(accountID int64) {
 	if cooldown := p.prewarmCooldown(); cooldown > 0 {
 		ap.prewarmUntil = now.Add(cooldown)
 	}
-	ap.creating += need
-	p.metrics.scaleUpTotal.Add(int64(need))
-
 	go p.prewarmConns(accountID, req, need, generation)
 }
 
@@ -1958,10 +1994,9 @@ func (p *openAIWSConnPool) targetConnCountLocked(ap *openAIWSAccountPool, maxCon
 	if target < minIdle {
 		target = minIdle
 	}
-	if target > maxConns {
-		target = maxConns
-	}
-	return target
+	// Growing beyond what cleanup can retain causes a dial/evict loop.
+	// Give each queued turn a slot before applying the spare socket cap.
+	return min(target, maxConns, demand+p.maxIdlePerAccount())
 }
 
 func (p *openAIWSConnPool) prewarmConns(accountID int64, req openAIWSAcquireRequest, total int, generations ...uint64) {
@@ -1986,40 +2021,51 @@ func (p *openAIWSConnPool) prewarmConns(accountID int64, req openAIWSAcquireRequ
 	}()
 
 	for i := 0; i < total; i++ {
-		// An earlier prewarm or foreground dial may have paused this route
-		// since the batch was reserved. Release the unspent slots.
-		if req.httpWSRoute != ([sha256.Size]byte{}) {
-			ap, ok := p.getAccountPool(accountID)
-			if !ok {
-				return
-			}
-			ap.mu.Lock()
-			if ap.httpWSDialPausedLocked(req, time.Now()) {
-				ap.creating = max(0, ap.creating-(total-i))
-				ap.signalChangedLocked()
-				ap.mu.Unlock()
-				return
-			}
-			ap.mu.Unlock()
+		// Reserve one real handshake at a time. Foreground requests can
+		// still use free capacity while this worker is waiting for a dial.
+		ap, ok := p.getAccountPool(accountID)
+		if !ok {
+			return
 		}
+		ap.mu.Lock()
+		if ap.generation != generation || ap.lastAcquire == nil || ap.lastAcquire.ForceNewConn {
+			ap.mu.Unlock()
+			return
+		}
+		if !sameOpenAIWSPrewarmTarget(req, *ap.lastAcquire) {
+			staleTarget = true
+			ap.mu.Unlock()
+			return
+		}
+		req = *ap.lastAcquire
+		now := time.Now()
+		target := p.targetConnCountLocked(ap, p.effectiveMaxConnsByAccount(req.Account))
+		if len(ap.conns)+ap.creating >= target || p.shouldSuppressPrewarmLocked(ap, now) {
+			ap.mu.Unlock()
+			return
+		}
+		if _, err := ap.checkDialLocked(req, now); err != nil {
+			ap.mu.Unlock()
+			return
+		}
+		ap.beginDialLocked()
+		p.metrics.scaleUpTotal.Add(1)
+		ap.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), p.dialTimeout()+openAIWSConnPrewarmExtraDelay)
 		conn, err := p.dialConn(ctx, req)
 		cancel()
 
-		ap, ok := p.getAccountPool(accountID)
-		if !ok || ap == nil {
+		ap.mu.Lock()
+		ap.creating--
+		if ap.generation != generation || ap.lastAcquire == nil || ap.lastAcquire.ForceNewConn {
+			ap.signalChangedLocked()
+			ap.mu.Unlock()
 			if conn != nil {
 				conn.close()
 			}
 			return
 		}
-		ap.mu.Lock()
-		if ap.creating > 0 {
-			ap.creating--
-		}
-		if ap.generation == generation {
-			ap.recordHTTPWSDialLocked(req, err, time.Now())
-		}
+		ap.recordHTTPWSDialLocked(req, err, time.Now())
 		if err != nil {
 			ap.prewarmFails++
 			ap.prewarmFailAt = time.Now()
@@ -2027,17 +2073,12 @@ func (p *openAIWSConnPool) prewarmConns(accountID int64, req openAIWSAcquireRequ
 			ap.mu.Unlock()
 			continue
 		}
-		if ap.generation != generation || ap.lastAcquire == nil {
-			ap.mu.Unlock()
-			conn.close()
-			continue
-		}
 		if !sameOpenAIWSPrewarmTarget(req, *ap.lastAcquire) {
 			staleTarget = true
 			ap.signalChangedLocked()
 			ap.mu.Unlock()
 			conn.close()
-			continue
+			return
 		}
 		if len(ap.conns) >= p.effectiveMaxConnsByAccount(req.Account) {
 			ap.signalChangedLocked()

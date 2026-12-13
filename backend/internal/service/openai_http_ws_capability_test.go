@@ -37,6 +37,7 @@ func TestHTTPWSUnsupportedRoutesOnlyMatchingHandshakesToHTTP(t *testing.T) {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			d := &httpWSTestDialer{status: status}
 			svc, account := newHTTPWSTestService(t, d)
+			account.Extra = map[string]any{OpenAIWSDialBurstExtraKey: 5}
 			try := func(session, proxy, token string) {
 				t.Helper()
 				req, attempt := newHTTPWSTestRequest(t, session, `{"input":[]}`)
@@ -55,7 +56,7 @@ func TestHTTPWSUnsupportedRoutesOnlyMatchingHandshakesToHTTP(t *testing.T) {
 			try("two", "http://proxy.example", "Bearer test")
 			try("two", "", "Bearer changed")
 			require.Equal(t, 3, d.count)
-			account.Extra = map[string]any{OpenAIWSUnsupportedCacheEnabledExtraKey: false}
+			account.Extra[OpenAIWSUnsupportedCacheEnabledExtraKey] = false
 			try("one", "", "Bearer test")
 			try("one", "", "Bearer test")
 			require.Equal(t, 5, d.count, "disabled cache should try WS once per request")

@@ -323,7 +323,7 @@ func TestOpenAIWSConnPoolUsesRoutingHintAsSoftDialAffinity(t *testing.T) {
 	pool := newOpenAIWSConnPool(cfg)
 	dialer := &openAIWSCountingDialer{}
 	pool.setClientDialerForTest(dialer)
-	account := &Account{ID: 913, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	account := &Account{ID: 913, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{OpenAIWSDialBurstExtraKey: 4}}
 
 	acquire := func(t *testing.T, hint string) *openAIWSConnLease {
 		headers := make(http.Header)

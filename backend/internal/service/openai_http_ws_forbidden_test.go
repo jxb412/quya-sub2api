@@ -19,6 +19,7 @@ func TestHTTPWSForbiddenBurstFallsBackOncePerRequest(t *testing.T) {
 	account.Extra = map[string]any{
 		"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeCtxPool,
 		OpenAIWSConnectRetryCountExtraKey:           1,
+		OpenAIWSDialBurstExtraKey:                   42, // isolate 403 handling from dial admission
 	}
 	d := &httpWSTestDialer{status: http.StatusForbidden}
 	svc.getOpenAIWSConnPool().setClientDialerForTest(d)
@@ -39,11 +40,15 @@ func TestHTTPWSForbiddenBurstFallsBackOncePerRequest(t *testing.T) {
 func TestHTTPWSForbiddenPrewarmReleasesUnusedReservations(t *testing.T) {
 	d := &httpWSTestDialer{status: http.StatusForbidden}
 	svc, account := newHTTPWSTestService(t, d)
+	account.Extra = map[string]any{OpenAIWSDialBurstExtraKey: 6}
+	account.Concurrency = 6
+	svc.cfg.Gateway.OpenAIWS.MaxConnsPerAccount = 6
+	svc.cfg.Gateway.OpenAIWS.MinIdlePerAccount = 6
+	svc.cfg.Gateway.OpenAIWS.MaxIdlePerAccount = 6
 	p := svc.openaiWSPool
 	ap := p.getOrCreateAccountPool(account.ID)
 	req := openAIWSAcquireRequest{Account: account, StrictIdentity: "test", httpWSRoute: sha256.Sum256([]byte("test"))}
 	ap.mu.Lock()
-	ap.creating = 6
 	ap.prewarmActive = true
 	ap.lastAcquire = &req
 	ap.mu.Unlock()
@@ -53,12 +58,13 @@ func TestHTTPWSForbiddenPrewarmReleasesUnusedReservations(t *testing.T) {
 	require.False(t, ap.prewarmActive)
 	require.Zero(t, ap.creating)
 	require.Equal(t, 2, d.count)
+	require.True(t, ap.httpWSDialPausedLocked(req, time.Now()))
 }
 
 func TestHTTPWSForbiddenPauseKeepsCompatibleSockets(t *testing.T) {
 	d := &httpWSTestDialer{}
 	s, account := newHTTPWSTestService(t, d)
-	account.Extra = map[string]any{OpenAIWSConnectRetryCountExtraKey: 1}
+	account.Extra = map[string]any{OpenAIWSConnectRetryCountExtraKey: 1, OpenAIWSDialBurstExtraKey: 6}
 	account.Concurrency = 2
 	s.cfg.Gateway.OpenAIWS.MaxConnsPerAccount = 2
 	s.cfg.Gateway.OpenAIWS.MaxIdlePerAccount = 2
@@ -125,6 +131,59 @@ func TestHTTPWSForbiddenPauseExpiresAndResets(t *testing.T) {
 	require.False(t, ap.httpWSDialPausedLocked(req, now.Add(3*time.Second)))
 }
 
+func TestHTTPWSForbiddenBackoffEscalatesOnlyOnNewBursts(t *testing.T) {
+	req := openAIWSAcquireRequest{
+		Account:     &Account{ID: 45, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+		httpWSRoute: sha256.Sum256([]byte("route")),
+	}
+	ap := &openAIWSAccountPool{}
+	forbidden := &openAIWSDialError{StatusCode: http.StatusForbidden}
+	now := time.Unix(1000, 0)
+	burst := func(want time.Duration) {
+		t.Helper()
+		require.False(t, ap.recordHTTPWSDialLocked(req, forbidden, now))
+		now = now.Add(time.Second)
+		require.True(t, ap.recordHTTPWSDialLocked(req, forbidden, now))
+		// A second handshake already in flight must not extend this pause
+		// or count towards the next threshold.
+		require.True(t, ap.recordHTTPWSDialLocked(req, forbidden, now.Add(time.Millisecond)))
+		now = now.Add(want)
+		require.True(t, ap.httpWSDialPausedLocked(req, now.Add(-time.Millisecond)))
+		require.False(t, ap.httpWSDialPausedLocked(req, now))
+	}
+	for _, seconds := range []time.Duration{3, 6, 12, 24, 24} {
+		burst(seconds * time.Second)
+	}
+	now = now.Add(5 * time.Second) // next threshold falls outside the observation window
+	burst(3 * time.Second)
+	burst(6 * time.Second)
+	require.False(t, ap.recordHTTPWSDialLocked(req, nil, now))
+	burst(3 * time.Second)
+}
+
+func TestHTTPWSForbiddenBackoffAbsoluteCapAndEarlyRecovery(t *testing.T) {
+	account := &Account{ID: 45, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{
+		OpenAIWS403ThresholdExtraKey: 1, OpenAIWS403BackoffMSExtraKey: 400000,
+	}}
+	req := openAIWSAcquireRequest{Account: account, httpWSRoute: sha256.Sum256([]byte("route"))}
+	ap := &openAIWSAccountPool{}
+	forbidden := &openAIWSDialError{StatusCode: http.StatusForbidden}
+	now := time.Unix(1000, 0)
+	require.True(t, ap.recordHTTPWSDialLocked(req, forbidden, now))
+	now = now.Add(400 * time.Second)
+	require.False(t, ap.httpWSDialPausedLocked(req, now))
+	require.True(t, ap.recordHTTPWSDialLocked(req, forbidden, now))
+	require.True(t, ap.httpWSDialPausedLocked(req, now.Add(599*time.Second)))
+	require.False(t, ap.httpWSDialPausedLocked(req, now.Add(600*time.Second)))
+	now = now.Add(600 * time.Second)
+	require.True(t, ap.recordHTTPWSDialLocked(req, forbidden, now))
+	now = now.Add(time.Second)
+	require.False(t, ap.recordHTTPWSDialLocked(req, nil, now))
+	require.False(t, ap.httpWSDialPausedLocked(req, now))
+	require.True(t, ap.recordHTTPWSDialLocked(req, forbidden, now))
+	require.False(t, ap.httpWSDialPausedLocked(req, now.Add(400*time.Second)))
+}
+
 func TestHTTPWSForbiddenAccountChangesAndImmediateHTTP(t *testing.T) {
 	svc, account, upstream := newHTTPWSPolicyTestService(t, "https://unused.example")
 	account.Type = AccountTypeOAuth
@@ -132,6 +191,7 @@ func TestHTTPWSForbiddenAccountChangesAndImmediateHTTP(t *testing.T) {
 	account.Extra = map[string]any{
 		"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeCtxPool,
 		OpenAIWSConnectRetryCountExtraKey:           3,
+		OpenAIWSDialBurstExtraKey:                   13,
 		OpenAIWS403ThresholdExtraKey:                1,
 		OpenAIWS403BackoffMSExtraKey:                9000,
 	}
@@ -180,7 +240,7 @@ func TestHTTPWSForbiddenUsesRollingWindowAndAccountDuration(t *testing.T) {
 func TestHTTPWSForbiddenIsolatedFromWrappedConcurrency(t *testing.T) {
 	d := &httpWSTestDialer{status: 403, errorBody: `{"error":{"message":"Too many concurrent requests"}}`}
 	s, account := newHTTPWSTestService(t, d)
-	account.Extra = map[string]any{OpenAIWSConnectRetryCountExtraKey: 2}
+	account.Extra = map[string]any{OpenAIWSConnectRetryCountExtraKey: 2, OpenAIWSDialBurstExtraKey: 6}
 	for range 2 {
 		req, attempt := newHTTPWSTestRequest(t, "wrapped", `{"input":[]}`)
 		_, handled, err := s.connectOpenAIHTTPWSPool(req, "", account, attempt)

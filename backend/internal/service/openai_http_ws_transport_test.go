@@ -226,6 +226,7 @@ func TestOpenAIHTTPWSPoolReturnsOriginal429BeforeDispatch(t *testing.T) {
 func TestOpenAIHTTPWSPoolNetworkConnectRetriesBoundEachDial(t *testing.T) {
 	dialer := &httpWSTestDialer{dialErr: errors.New("network connection refused")}
 	svc, account := newHTTPWSTestService(t, dialer)
+	account.Extra = map[string]any{OpenAIWSDialBurstExtraKey: 4}
 	// A longer native WS timeout must not override the HTTP adapter's budget.
 	svc.cfg.Gateway.OpenAIWS.DialTimeoutSeconds = 60
 	req, attempt := newHTTPWSTestRequest(t, "key:1/session:1", `{"input":[]}`)
@@ -475,6 +476,7 @@ func TestOpenAIHTTPWSPoolAPIKey429KeepsConnectionFallbackPolicy(t *testing.T) {
 	dialer := &httpWSTestDialer{status: http.StatusTooManyRequests, errorBody: `{"error":{"type":"rate_limit_error"}}`}
 	svc, account := newHTTPWSTestService(t, dialer)
 	account.Type = AccountTypeAPIKey
+	account.Extra = map[string]any{OpenAIWSDialBurstExtraKey: 4}
 	req, attempt := newHTTPWSTestRequest(t, "key:1/session:1", `{"input":[]}`)
 	resp, handled, err := svc.connectOpenAIHTTPWSPool(req, "", account, attempt)
 	require.NoError(t, err)

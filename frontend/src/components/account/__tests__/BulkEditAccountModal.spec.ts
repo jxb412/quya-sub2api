@@ -182,6 +182,32 @@ describe('BulkEditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it('validates and applies only selected WS dial limits across OpenAI account types', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
+    const rate = wrapper.get<HTMLInputElement>('#bulk-openai-ws-dial-rate')
+    expect(rate.element.disabled).toBe(true)
+    await wrapper.get('#bulk-openai-ws-apply-dial-burst').setValue(true)
+    await wrapper.get('#bulk-openai-ws-dial-burst').setValue(1.2)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
+    await wrapper.get('#bulk-openai-ws-apply-dial-burst').setValue(false)
+    await wrapper.get('#bulk-openai-ws-apply-dial-rate').setValue(true)
+    await rate.setValue(0.75)
+    await wrapper.get('#bulk-openai-ws-apply-dial-concurrent').setValue(true)
+    await wrapper.get('#bulk-openai-ws-dial-concurrent').setValue(4)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_ws_dial_rate: 0.75, openai_ws_dial_concurrent: 4 }
+    })
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect(wrapper.get<HTMLInputElement>('#bulk-openai-ws-dial-rate').element.disabled).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('#bulk-openai-ws-dial-rate').element.value).toBe('0.9')
+    wrapper.unmount()
+  })
+
   it('updates only selected WS fields without touching the mode or retry policy', async () => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
     expect(wrapper.get('#bulk-openai-ws-replay').attributes('disabled')).toBeDefined()

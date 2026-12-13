@@ -33,9 +33,10 @@ func (req openAIWSAcquireRequest) forbiddenPolicy() openAIHTTPWSForbiddenPolicy 
 // Only new handshakes participate. All state is protected by the pool's
 // account mutex. The recent timestamps are bounded by the configured count.
 type openAIHTTPWSForbidden struct {
-	policy openAIHTTPWSForbiddenPolicy
-	recent []time.Time
-	until  time.Time
+	policy    openAIHTTPWSForbiddenPolicy
+	recent    []time.Time
+	until     time.Time
+	lastPause time.Duration
 }
 
 func (ap *openAIWSAccountPool) httpWSDialPausedLocked(req openAIWSAcquireRequest, now time.Time) bool {
@@ -83,14 +84,21 @@ func (ap *openAIWSAccountPool) recordHTTPWSDialLocked(req openAIWSAcquireRequest
 	reached := len(state.recent) >= policy.threshold
 	if reached {
 		state.recent = nil
-		state.until = now.Add(policy.pause)
+		// Escalate only if a full new burst arrives within one window
+		// after the previous pause ends. Sparse failures start over.
+		if state.lastPause > 0 && now.Sub(state.until) <= policy.window {
+			state.lastPause = min(2*state.lastPause, 8*policy.pause, 10*time.Minute)
+		} else {
+			state.lastPause = policy.pause
+		}
+		state.until = now.Add(state.lastPause)
 	}
 	if ap.forbidden == nil {
 		ap.forbidden = make(map[[sha256.Size]byte]openAIHTTPWSForbidden)
 	}
 	if _, exists := ap.forbidden[key]; !exists && len(ap.forbidden) >= httpWSForbiddenRoutes {
 		for k, v := range ap.forbidden {
-			if !now.Before(v.until) && (len(v.recent) == 0 || now.Sub(v.recent[len(v.recent)-1]) > v.policy.window) {
+			if now.Sub(v.until) > v.policy.window && (len(v.recent) == 0 || now.Sub(v.recent[len(v.recent)-1]) > v.policy.window) {
 				delete(ap.forbidden, k)
 			}
 		}

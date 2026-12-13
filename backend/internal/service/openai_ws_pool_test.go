@@ -97,6 +97,7 @@ func TestOpenAIWSConnPool_TargetConnCountAdaptive(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Gateway.OpenAIWS.MaxConnsPerAccount = 6
 	cfg.Gateway.OpenAIWS.MinIdlePerAccount = 1
+	cfg.Gateway.OpenAIWS.MaxIdlePerAccount = 2
 	cfg.Gateway.OpenAIWS.PoolTargetUtilization = 0.5
 
 	pool := newOpenAIWSConnPool(cfg)
@@ -114,6 +115,8 @@ func TestOpenAIWSConnPool_TargetConnCountAdaptive(t *testing.T) {
 
 	target := pool.targetConnCountLocked(ap, pool.maxConnsHardCap())
 	require.Equal(t, 6, target, "应按 inflight+waiters 与 target_utilization 自适应扩容到上限")
+	cfg.Gateway.OpenAIWS.MaxIdlePerAccount = 1
+	require.Equal(t, 5, pool.targetConnCountLocked(ap, 6), "预热不应制造下一轮清理必然回收的多余空闲连接")
 
 	conn1.release()
 	conn2.release()
@@ -185,7 +188,7 @@ func TestOpenAIWSConnPool_EnsureTargetIdleAsyncCooldown(t *testing.T) {
 	pool.setClientDialerForTest(dialer)
 
 	accountID := int64(178)
-	account := &Account{ID: accountID, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+	account := &Account{ID: accountID, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Extra: map[string]any{OpenAIWSDialBurstExtraKey: 4}}
 	ap := pool.getOrCreateAccountPool(accountID)
 	ap.mu.Lock()
 	ap.lastAcquire = &openAIWSAcquireRequest{
@@ -1401,7 +1404,7 @@ func TestOpenAIWSConnPool_AcquireRetainedSessionsUsesScaledCapacity(t *testing.T
 			pool.setClientDialerForTest(&openAIWSFakeDialer{})
 			t.Cleanup(pool.Close)
 			req := openAIWSAcquireRequest{
-				Account: &Account{ID: 902, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 2},
+				Account: &Account{ID: 902, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 2, Extra: map[string]any{OpenAIWSDialBurstExtraKey: 3}},
 				WSURL:   "wss://example.com/v1/responses",
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -2227,7 +2230,7 @@ func TestOpenAIWSConnPool_TargetConnCountAndPrewarmBranches(t *testing.T) {
 	target := pool.targetConnCountLocked(ap, 4)
 	require.GreaterOrEqual(t, target, len(ap.conns)+1)
 
-	// prewarm: account pool 缺失时，拨号后的连接应被关闭并提前返回
+	// prewarm: account pool 缺失时不应拨号
 	req := openAIWSAcquireRequest{
 		Account: &Account{ID: 999, Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
 		WSURL:   "wss://example.com/v1/responses",
@@ -2240,7 +2243,8 @@ func TestOpenAIWSConnPool_TargetConnCountAndPrewarmBranches(t *testing.T) {
 	failPool.setClientDialerForTest(&openAIWSAlwaysFailDialer{})
 	apFail := failPool.getOrCreateAccountPool(accountID)
 	apFail.mu.Lock()
-	apFail.creating = 1
+	cfg.Gateway.OpenAIWS.MinIdlePerAccount = 1
+	apFail.lastAcquire = &req
 	apFail.mu.Unlock()
 	req.Account.ID = accountID
 	failPool.prewarmConns(accountID, req, 1)

@@ -315,11 +315,15 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     wrapper.getComponent('[data-testid="create-openai-ws-mode"] select-stub').vm.$emit('update:modelValue', 'ctx_pool')
     await flushPromises()
     await wrapper.get('[data-testid="openai-ws-http-replay"]').trigger('click')
+    await wrapper.get('#create-openai-ws-dial-rate').setValue(5)
     await selectButtonByText(wrapper, 'API Key')
     expect(wrapper.find('[data-testid="openai-ws-connect-timeout"]').exists()).toBe(false)
+    expect(wrapper.find('#create-openai-ws-dial-rate').exists()).toBe(false)
     wrapper.getComponent('[data-testid="create-openai-ws-mode"] select-stub').vm.$emit('update:modelValue', 'ctx_pool')
     await flushPromises()
     expect(wrapper.find('[data-testid="openai-ws-403-settings"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('#create-openai-ws-dial-rate').element.value).toBe('0.9')
+    await wrapper.get('#create-openai-ws-dial-rate').setValue(1.25)
     await wrapper.get('[data-testid="openai-ws-connect-timeout"]').setValue(1200)
     await wrapper.get('[data-testid="openai-ws-connect-retries"]').setValue(0)
     await wrapper.get('form#create-account-form input[type="text"]').setValue('WS policy')
@@ -329,6 +333,9 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     const extra = createAccountMock.mock.calls[0]?.[0]?.extra
     expect(extra).toMatchObject({
       openai_apikey_responses_websockets_v2_mode: 'ctx_pool',
+      openai_ws_dial_rate: 1.25,
+      openai_ws_dial_burst: 2,
+      openai_ws_dial_concurrent: 2,
       openai_ws_connect_timeout_ms: 1200,
       openai_ws_unsupported_cache_enabled: true,
       openai_ws_unsupported_cache_ttl_seconds: 60,
