@@ -24,3 +24,17 @@ Windows 运行 `go test -tags=unit -count=1 -timeout=600s ./internal/service ./i
 [端到端测试](../../../backend/internal/handler/openai_oauth429_concurrency_test.go)覆盖本地 WS 校验失败后 HTTP 重试、503 与后续 429 共享一次额度、关闭同号重试和 API Key 兜底。[分类测试](../../../backend/internal/service/openai_concurrency_429_test.go)覆盖状态码、大小写、相近消息、请求回显和明确配额耗尽。[WS 边界测试](../../../backend/internal/service/openai_http_ws_transport_test.go)覆盖发送前的请求体限制。
 
 [转换入口测试](../../../backend/internal/handler/openai_oauth429_compat_replay_test.go)覆盖 Chat 和 Messages 的同步与流式请求。未交付的失败文本、先前帧的用量及报错中的用量均不阻断重试。已发出正文或调用工具的请求不重发。[握手与派发测试](../../../backend/internal/service/openai_http_ws_policy_test.go)验证握手普通过载先按 WS 建连配置处理，明确额度耗尽时停止建连，WS 返回指定失败事件后可按账号设置改走 HTTP。
+
+## 正式发布
+
+[功能提交](https://github.com/jxb412/quya-sub2api/commit/24835a00ea69985517eda6df51ded4323db33992)后，[正式应用提交](https://github.com/jxb412/quya-sub2api/commit/29a533ff803fcfff34700fbf55c9bc1ac7b858ef)将计量保护条件拆成两个命名判断，修正 QF1001。重新运行本地 OAuth 429、用量与防重放回归，均通过。[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/49143790329)、[CI](https://github.com/jxb412/quya-sub2api/actions/runs/49143772143) 和[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/49143772162)均通过。静态检查首次在三个与线上版本一致的文件中报告 G704，同一提交复跑通过，未更改检查规则。
+
+三个正式节点预拉并校验 Linux amd64 镜像 `ghcr.io/jxb412/sub2api@sha256:0f08969a674461373b11e5ffeecd7b143233a8b4344cd2cf9f47ddf04c34ec8b`，逐台备份并保留回滚镜像。应用由 `0.4.36-quya.1-ctxpool.b8f169e8099a` 升至 `0.4.37-quya.1-ctxpool.29a533ff803f`，三台均健康，容器重启计数均为零。无新增数据库迁移，主库启动时间未变。
+
+| 节点 | 本机验收 | 切换时本机探测到的不可用时长 |
+| --- | --- | --- |
+| 173 | HTTP 和前端资源返回 200。升级前本机 TLS 不可用，本次按 HTTP 验收 | 1.45 秒 |
+| 107 | HTTP 和 TLS 通过，Redis 正常，挂载、端口和环境配置与备份一致 | 1.315 秒 |
+| 142 | HTTP 和 TLS 通过，其他容器未变化 | 8.727 秒 |
+
+两个公网入口各采样 277 次。北京时间 02:19:43 至 02:19:49 切换 142 时，两个入口各有 5 次健康探测失败，02:19:51 均恢复，之后各连续通过 27 次。两处健康和公开设置接口均返回 HTTP 200，版本与目标一致。探测结果无法确定受影响的客户请求数。
