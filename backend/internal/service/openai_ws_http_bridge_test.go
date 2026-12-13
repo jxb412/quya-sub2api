@@ -1264,7 +1264,8 @@ func TestProxyOpenAIWSHTTPBridgeTurnStagesMetadataAndRelaysKeepaliveBeforeCapaci
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.True(t, failoverErr.RetryableOnSameAccount)
-	require.True(t, failoverErr.RequestScopedTransient)
+	require.True(t, failoverErr.IsOpenAIOAuth429Retry())
+	require.False(t, failoverErr.RequestScopedTransient)
 	require.Len(t, writes, 1)
 	require.JSONEq(t, `{"type":"keepalive"}`, string(writes[0]))
 }

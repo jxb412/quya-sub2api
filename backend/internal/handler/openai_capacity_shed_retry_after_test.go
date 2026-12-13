@@ -19,7 +19,7 @@ func capacityShedSSEOverloadResponse(retryAfterSec string) *http.Response {
 		"event: response.created\n"+
 			"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_shed\"}}\n\n"+
 			"event: error\n"+
-			"data: {\"type\":\"error\",\"error\":{\"type\":\"service_unavailable_error\",\"code\":\"server_is_overloaded\",\"message\":\"Our servers are currently overloaded. Please try again later.\",\"headers\":{\"retry-after\":%q}}}\n\n",
+			"data: {\"type\":\"error\",\"error\":{\"type\":\"service_unavailable_error\",\"code\":\"server_is_overloaded\",\"message\":\"The servers are currently overloaded. Please try again later.\",\"headers\":{\"retry-after\":%q}}}\n\n",
 		retryAfterSec,
 	)
 	return &http.Response{
@@ -38,7 +38,7 @@ func capacityShedHTTPOverloadResponse(retryAfterMs string) *http.Response {
 		StatusCode: http.StatusServiceUnavailable,
 		Header:     h,
 		Body: io.NopCloser(bytes.NewBufferString(
-			`{"error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."}}`,
+			`{"error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The servers are currently overloaded. Please try again later."}}`,
 		)),
 	}
 }

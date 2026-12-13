@@ -225,7 +225,7 @@ func TestOpenAIStreamCapacityShedLongRetryAfterSkipsSameAccountReplay(t *testing
 					`data: {"type":"response.created","response":{"id":"resp_1"}}`,
 					"",
 					"event: error",
-					fmt.Sprintf(`data: {"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later.","headers":{"retry-after":%q}}}`, tc.retryAfter),
+					fmt.Sprintf(`data: {"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"The servers are currently overloaded. Please try again later.","headers":{"retry-after":%q}}}`, tc.retryAfter),
 					"",
 				}, "\n")
 				resp := &http.Response{
@@ -325,7 +325,7 @@ func TestOpenAIStreamMetadataAndKeepaliveBeforeOverloadFailOver(t *testing.T) {
 		`data: {"type":"keepalive"}`,
 		"",
 		"event: error",
-		`data: {"type":"error","error":{"type":"service_unavailable_error","message":"Our servers are currently overloaded. Please try again later."}}`,
+		`data: {"type":"error","error":{"type":"service_unavailable_error","message":"The servers are currently overloaded. Please try again later."}}`,
 		"",
 	}, "\n")
 
@@ -420,7 +420,8 @@ func TestOpenAIStreamEmptyContentBeforeFailureCanFailOver(t *testing.T) {
 				}
 				var failoverErr *UpstreamFailoverError
 				require.ErrorAs(t, err, &failoverErr)
-				require.True(t, failoverErr.RequestScopedTransient)
+				require.True(t, failoverErr.IsOpenAIOAuth429Retry())
+				require.False(t, failoverErr.RequestScopedTransient)
 				require.Empty(t, rec.Body.String())
 			})
 		}
@@ -489,7 +490,8 @@ func TestOpenAIStreamKeepaliveOnlyFailureDoesNotRecordFirstToken(t *testing.T) {
 			var failoverErr *UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
 			require.True(t, failoverErr.RetryableOnSameAccount)
-			require.True(t, failoverErr.RequestScopedTransient)
+			require.True(t, failoverErr.IsOpenAIOAuth429Retry())
+			require.False(t, failoverErr.RequestScopedTransient)
 			if !passthrough {
 				// Only the upstream keepalive event reaches the client before first output.
 				require.Equal(t, "data: {\"type\":\"keepalive\"}\n\n", rec.Body.String())
@@ -538,7 +540,8 @@ func TestOpenAIStreamCapacityShedErrorFramePrecedingFailedStillFailsOver(t *test
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.True(t, failoverErr.RetryableOnSameAccount)
-	require.True(t, failoverErr.RequestScopedTransient)
+	require.True(t, failoverErr.IsOpenAIOAuth429Retry())
+	require.False(t, failoverErr.RequestScopedTransient)
 	require.False(t, c.Writer.Written())
 	require.Empty(t, rec.Body.String())
 }

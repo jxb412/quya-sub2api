@@ -44,7 +44,8 @@ func TestRelayStallsMetadataBeforeCapacityFailure(t *testing.T) {
 				var failover *UpstreamFailoverError
 				require.ErrorAs(t, err, &failover)
 				require.Empty(t, rec.Body.String(), "metadata must stay attempt-local until real output")
-				require.True(t, failover.RequestScopedTransient)
+				require.True(t, failover.IsOpenAIOAuth429Retry())
+				require.False(t, failover.RequestScopedTransient)
 			})
 		}
 	}

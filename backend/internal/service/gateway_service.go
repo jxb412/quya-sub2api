@@ -811,6 +811,7 @@ type UpstreamFailoverError struct {
 	ClientMessage                string
 	StreamFailedFrame            *OpenAIStreamFailedFrame // 触发本次 failover 的流内 failed/error 帧；耗尽时用于错误透传规则匹配
 	openAIOAuth429RetryAccountID int64                    // Request-local ordinary OAuth 429 retry policy; zero means absent.
+	openAIUnsentRetryFailure     bool                     // Explicit 502/503 rejection before downstream content.
 	// ConnectionResetBeforeOutput marks a connection reset/EOF observed after the
 	// upstream connection was established and before any byte reached the client.
 	// The request body is replayable, so it may be retried once on the same

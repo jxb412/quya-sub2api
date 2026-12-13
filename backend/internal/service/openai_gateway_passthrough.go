@@ -2050,6 +2050,9 @@ func openAIStreamErrorEventShouldFailover(payload []byte, message string, accoun
 	status := openAIStreamFailedEventSemanticStatus(payload, message)
 	if len(accounts) != 0 {
 		status = openAIConcurrencyPolicyStatus(accounts[0], status, payload)
+		if openAIOAuthRetryRejection(accounts[0], status, payload) {
+			return true
+		}
 	}
 	switch status {
 	case http.StatusForbidden:
@@ -2233,7 +2236,7 @@ func (s *OpenAIGatewayService) newOpenAIStreamFailoverErrorWithModel(
 	// 429 事件。仅在配额分类时忽略这些头；故障转移错误仍保留它们，使 Retry-After
 	// 和请求 ID 能继续传递给后续处理。
 	classificationHeaders := headers
-	if statusCode == http.StatusTooManyRequests {
+	if statusCode == http.StatusTooManyRequests || openAIOAuthRetryRejection(account, statusCode, payload) {
 		classificationHeaders = openAIWSSemantic429Headers(account, canonicalModel, headers)
 	}
 	failoverErr := s.newOpenAIAccountFailoverErrorWithClassificationHeaders(account, statusCode, headers, classificationHeaders, payload, message, shouldDisable, retryableOnSameAccount, canonicalModel)

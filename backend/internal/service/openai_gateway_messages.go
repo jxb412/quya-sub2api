@@ -684,7 +684,8 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 		}
 		message := openAICompatFailedResponseMessage(finalResponse)
 		if openAIStreamFailedEventShouldFailover(payload, message, openAIStreamPolicyAccount(c, account)) {
-			return nil, s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payload, message, upstreamModel, resp.Header)
+			fail := s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payload, message, upstreamModel, resp.Header)
+			return acc.replay.bufferedFailure(c, account, resp, fail, usage, originalModel, billingModel, upstreamModel, startTime)
 		}
 		message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "http_error", payload, message)
 		// 统一走语义状态推断 + body 归一化（与 /v1/responses 路径一致），
@@ -857,14 +858,128 @@ func (a openAICompatPriorModelAudit) apply(observer *upstreamResponseModelObserv
 	}
 }
 
+type openAICompatBufferedAccumulator struct {
+	*apicompat.BufferedResponseAccumulator
+	replay openAICompatRetryGuard
+}
+
+// Unsent text and token counters can be discarded for the two explicit
+// retry errors. A tool or media output cannot be safely repeated.
+type openAICompatRetryGuard struct {
+	toolOutput bool
+	reported   OpenAIUsage
+}
+
+// Inspect structured output only. A tool name in text, request metadata or
+// an error message is not evidence that the upstream executed a tool.
+func openAIRetryHasToolOutput(data []byte) bool {
+	if !bytes.Contains(data, []byte(`"item"`)) && !bytes.Contains(data, []byte(`"part"`)) &&
+		!bytes.Contains(data, []byte(`"output"`)) && !bytes.Contains(data, []byte(`"choices"`)) &&
+		!bytes.Contains(data, []byte("_call")) && !bytes.Contains(data, []byte("image_generation")) &&
+		!bytes.Contains(data, []byte("output_audio")) {
+		return false
+	}
+	obj := gjson.ParseBytes(data)
+	event := obj.Get("type").String()
+	if strings.HasPrefix(event, "response.") && (strings.Contains(event, "_call.") ||
+		strings.Contains(event, "_call_") || strings.Contains(event, "image_generation") ||
+		strings.HasPrefix(event, "response.output_audio.")) {
+		return true
+	}
+	nonText := func(item gjson.Result) bool {
+		if !item.IsObject() {
+			return false
+		}
+		switch item.Get("type").String() {
+		case "", "message", "reasoning", "text", "output_text", "reasoning_text", "summary_text", "refusal":
+		default:
+			return true
+		}
+		if item.Get("function_call").IsObject() || len(item.Get("tool_calls").Array()) > 0 || item.Get("audio").IsObject() {
+			return true
+		}
+		content := item.Get("content")
+		if content.IsArray() {
+			for _, part := range content.Array() {
+				switch part.Get("type").String() {
+				case "", "text", "output_text", "reasoning_text", "summary_text", "refusal":
+				default:
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if nonText(obj.Get("item")) || nonText(obj.Get("part")) {
+		return true
+	}
+	for _, path := range []string{"output", "response.output", "data.output", "data.response.output"} {
+		for _, item := range obj.Get(path).Array() {
+			if nonText(item) {
+				return true
+			}
+		}
+	}
+	for _, path := range []string{"choices", "response.choices", "data.choices"} {
+		for _, choice := range obj.Get(path).Array() {
+			if nonText(choice.Get("message")) || nonText(choice.Get("delta")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (g *openAICompatRetryGuard) observe(data []byte, usage *OpenAIUsage) {
+	if !g.toolOutput {
+		g.toolOutput = openAIRetryHasToolOutput(data)
+	}
+	if bytes.Contains(data, []byte(`"usage"`)) && openAIUsageHasTokens(usage) {
+		g.reported = *usage
+	}
+}
+
+func (g *openAICompatRetryGuard) stop(account *Account, fail *UpstreamFailoverError, usage *OpenAIUsage) bool {
+	if !g.toolOutput || fail == nil || fail.StreamFailedFrame == nil {
+		return false
+	}
+	frame := fail.StreamFailedFrame
+	status := openAIStreamFailureStatus(frame.Payload, frame.Message)
+	if !openAIOAuthRetryRejection(account, status, frame.Payload) {
+		return false
+	}
+	if !openAIUsageHasTokens(usage) {
+		*usage = g.reported
+	}
+	return true
+}
+
+func (g *openAICompatRetryGuard) bufferedFailure(c *gin.Context, account *Account, resp *http.Response, fail *UpstreamFailoverError, usage OpenAIUsage, originalModel, billingModel, upstreamModel string, startTime time.Time) (*OpenAIForwardResult, error) {
+	if !g.stop(openAIStreamPolicyAccount(c, account), fail, &usage) {
+		return nil, fail
+	}
+	err := stopOpenAIFailoverAfterUsage(fail)
+	if !openAIUsageHasTokens(&usage) {
+		return nil, err
+	}
+	return &OpenAIForwardResult{
+		RequestID: resp.Header.Get("x-request-id"), UpstreamHeaders: resp.Header,
+		Usage: usage, Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
+		UpstreamResponseModel:         observedUpstreamResponseModel(c),
+		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
+		Duration:                      time.Since(startTime),
+	}, err
+}
+
 func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 	resp *http.Response,
 	c *gin.Context,
 	account *Account,
 	logPrefix string,
 	requestID string,
-) (*apicompat.ResponsesResponse, OpenAIUsage, *apicompat.BufferedResponseAccumulator, openAICompatPriorModelAudit, error) {
-	acc := apicompat.NewBufferedResponseAccumulator()
+) (*apicompat.ResponsesResponse, OpenAIUsage, *openAICompatBufferedAccumulator, openAICompatPriorModelAudit, error) {
+	acc := &openAICompatBufferedAccumulator{BufferedResponseAccumulator: apicompat.NewBufferedResponseAccumulator()}
 	acc.XAIServerSideSearch = account != nil && account.IsGrok()
 	outputSlots := &openAICompatOutputSlots{xaiServerSideSearch: acc.XAIServerSideSearch}
 	var usage OpenAIUsage
@@ -959,6 +1074,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 					var event apicompat.ResponsesStreamEvent
 					if err := json.Unmarshal([]byte(payload), &event); err == nil {
 						s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
+						acc.replay.observe([]byte(payload), &usage)
 						acc.ProcessEvent(&event)
 						recordPrior(&event)
 						if response := openAICompatTerminalResponse(&event, []byte(payload)); isOpenAICompatResponsesTerminalEvent(event.Type) && response != nil {
@@ -1010,6 +1126,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 			}
 			s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
 
+			acc.replay.observe([]byte(payload), &usage)
 			acc.ProcessEvent(&event)
 			recordPrior(&event)
 
@@ -1065,6 +1182,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	clientDisconnected := false
 	clientOutputStarted := false
 	var streamFailoverErr error
+	var replay openAICompatRetryGuard
 	var streamNonFailoverErr error
 	terminalEventType := ""
 	searchCount := 0
@@ -1166,6 +1284,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		}
 		observer.ObserveOpenAI([]byte(payload), event.Type)
 		s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
+		replay.observe([]byte(payload), &usage)
 
 		eventType := strings.TrimSpace(event.Type)
 		isBareErrorEvent := eventType == "error"
@@ -1217,7 +1336,11 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 					shouldFailover = openAIStreamErrorEventShouldFailover(payloadBytes, message, openAIStreamPolicyAccount(c, account))
 				}
 				if !clientOutputStarted && shouldFailover {
-					streamFailoverErr = s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payloadBytes, message, upstreamModel, resp.Header)
+					fail := s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payloadBytes, message, upstreamModel, resp.Header)
+					streamFailoverErr = fail
+					if replay.stop(openAIStreamPolicyAccount(c, account), fail, &usage) {
+						streamFailoverErr = stopOpenAIFailoverAfterUsage(fail)
+					}
 					return true
 				}
 				s.handleOpenAIStreamTerminalAccountSideEffects(c, account, payloadBytes, message, resp.Header, upstreamModel)
@@ -1279,6 +1402,9 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	// finalizeStream sends any remaining Anthropic events and returns the result.
 	finalizeStream := func() (*OpenAIForwardResult, error) {
 		if streamFailoverErr != nil {
+			if !clientOutputStarted && !clientDisconnected && isOpenAIUnsentRetryFailure(streamFailoverErr) {
+				return nil, streamFailoverErr
+			}
 			return resultWithUsage(), streamFailoverErr
 		}
 		if streamNonFailoverErr != nil {

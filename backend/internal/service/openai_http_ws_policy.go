@@ -174,7 +174,28 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 			result.UpstreamTerminalEvent = terminal
 		}
 	}
-	if err != nil && attempt.fallback.Load() && c != nil && isOpenAIOAuthAccount(account) {
+	// A rejected WS payload never reached the upstream. Spend the handler's
+	// normal retry budget rebuilding the full HTTP request. Retrying the same
+	// WS body cannot fix the limit, and a bound continuation needs its socket.
+	payloadRejected := errors.Is(err, errOpenAIHTTPWSPayload) && !attempt.sent.Load()
+	if payloadRejected && c != nil && ctx.Err() == nil && isOpenAIOAuthAccount(account) &&
+		eligibleForOpenAIConcurrencyPolicy(openAIRejectionPolicyAccount(ctx, account)) &&
+		gjson.GetBytes(body, "previous_response_id").String() == "" {
+		message := errOpenAIHTTPWSPayload.Error()
+		err = s.newOpenAIAccountFailoverError(account, http.StatusBadGateway, nil, []byte(message), message,
+			false, false, upstreamRoutingModel(account, body, defaultModel))
+	}
+	// A definitive failure frame is distinct from an ambiguous disconnect.
+	// Only an undelivered, explicitly rejected turn may use the HTTP retry.
+	if isOpenAIUnsentRetryFailure(err) && attempt.sent.Load() && c != nil &&
+		!openAIStreamClientOutputStarted(c, false) && gjson.GetBytes(body, "previous_response_id").String() == "" {
+		terminal, _ := attempt.terminalEvent.Load().(string)
+		if terminal == "response.failed" || terminal == "error" {
+			c.Set(openAIHTTPWSRetryAccountKey, account.ID)
+			return result, err
+		}
+	}
+	if err != nil && (attempt.fallback.Load() || payloadRejected) && c != nil && isOpenAIOAuthAccount(account) {
 		var limit *UpstreamFailoverError
 		if errors.As(err, &limit) && limit.IsOpenAIOAuth429Retry() && limit.RetryableOnSameAccount {
 			c.Set(openAIHTTPWSRetryAccountKey, account.ID)

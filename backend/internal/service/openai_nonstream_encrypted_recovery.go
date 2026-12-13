@@ -142,7 +142,11 @@ func openAIEncryptedErrorOutput(body []byte) gjson.Result {
 // that boundary, including when a compatibility relay returns another status.
 func openAIMeteredRateLimitResult(ctx context.Context, c *gin.Context, resp *http.Response, account *Account, payload []byte, model, upstreamModel string, stream bool, started time.Time) (*OpenAIForwardResult, bool) {
 	policyAccount := openAIStreamPolicyAccount(c, openAIRejectionPolicyAccount(ctx, account))
-	if resp == nil || !eligibleForOpenAIConcurrencyPolicy(policyAccount) || openAIConcurrencyPolicyStatus(policyAccount, resp.StatusCode, payload) != http.StatusTooManyRequests {
+	if resp == nil || !eligibleForOpenAIConcurrencyPolicy(policyAccount) {
+		return nil, false
+	}
+	if openAIConcurrencyPolicyStatus(policyAccount, resp.StatusCode, payload) != http.StatusTooManyRequests &&
+		!(openAIOAuthRetryRejection(policyAccount, resp.StatusCode, payload) && openAIRetryHasToolOutput(payload)) {
 		return nil, false
 	}
 	if !openAIRateLimitHasOutputOrUsage(payload) {

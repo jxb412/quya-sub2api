@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -66,11 +67,36 @@ func openAIPolicyUsesCapacityShed(account *Account, effectiveStatus int, msg str
 // even embed a different status inside the message. Neither status nor the
 // generic authentication type alone is a signal; the provider must say "too many".
 func isOpenAIConcurrencyRejection(status int, body []byte) bool {
+	return openAIRejectionMessageContains(status, body, "too many")
+}
+
+// Only the two designated 5xx messages share the account's ordinary 429
+// budget. Keep the original status for Ops and explicit model cooldown rules.
+func openAIOAuthRetryRejection(account *Account, status int, body []byte) bool {
+	if !isOpenAIOAuthAccount(account) || !eligibleForOpenAIConcurrencyPolicy(account) {
+		return false
+	}
+	switch status {
+	case http.StatusBadGateway:
+		return openAIRejectionMessageContains(status, body, "websocket payload exceeds")
+	case http.StatusServiceUnavailable:
+		return openAIRejectionMessageContains(status, body, "our servers are currently overloaded")
+	default:
+		return false
+	}
+}
+
+func isOpenAIUnsentRetryFailure(err error) bool {
+	var failure *UpstreamFailoverError
+	return errors.As(err, &failure) && failure.ShouldRetryNextAccount() && failure.openAIUnsentRetryFailure
+}
+
+func openAIRejectionMessageContains(status int, body []byte, keyword string) bool {
 	body = bytes.TrimSpace(body)
 	if len(body) == 0 {
 		return false
 	}
-	match := func(s string) bool { return strings.Contains(strings.ToLower(s), "too many") }
+	match := func(s string) bool { return strings.Contains(strings.ToLower(s), keyword) }
 	switch body[0] {
 	case '{':
 		obj := gjson.ParseBytes(body)

@@ -267,6 +267,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	invalidEncryptedFailure := false
 	encryptedFailureRecorded := false
 	encryptedReplayUnsafeUsage := false
+	retryToolOutput := false
 	encryptedReplayOutputSeen := false
 	terminalFailureError := func() error {
 		if invalidEncryptedFailure {
@@ -592,6 +593,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			}
 			encryptedReplayUnsafeUsage = encryptedReplayUnsafeUsage || openAIEncryptedErrorHasReportedUsage(dataBytes)
 			encryptedReplayOutputSeen = encryptedReplayOutputSeen || openAIEncryptedErrorHasOutput(dataBytes)
+			if !clientOutputStarted && !retryToolOutput && eligibleForOpenAIConcurrencyPolicy(account) && isOpenAIOAuthAccount(account) {
+				retryToolOutput = openAIRetryHasToolOutput(dataBytes)
+			}
 			if codexFailureTerminal && sawBareError && !sawResponseFailed &&
 				(eventType == "response.completed" || eventType == "response.done") {
 				// A later successful terminal is authoritative over a pending bare
@@ -719,6 +723,15 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 					if shouldFailover {
 						sawFailedEvent = true
 						streamEarlyErr = s.newOpenAIStreamFailoverErrorWithModel(c, account, false, upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
+						if isOpenAIUnsentRetryFailure(streamEarlyErr) {
+							if retryToolOutput || imageCounter.Count() > 0 || searchCounter > 0 {
+								streamEarlyErr = stopOpenAIFailoverAfterUsage(streamEarlyErr)
+							} else {
+								// Staged text and the failed attempt's usage were never delivered.
+								// Keep them out of the successful retry's billing result.
+								*usage = OpenAIUsage{}
+							}
+						}
 						return
 					}
 					if !cyberHit && !sawBareError {
@@ -2162,6 +2175,18 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.
 			msg = "Upstream compact response failed"
 		}
 		if openAIBufferedFailureHasGeneration(bodyText, usage) {
+			if openAIOAuthRetryRejection(openAIStreamPolicyAccount(c, account), openAIStreamFailureStatus(terminalPayload, msg), terminalPayload) {
+				toolOutput := false
+				forEachOpenAISSEFrame(bodyText, func(_ string, frame []byte) {
+					toolOutput = toolOutput || openAIRetryHasToolOutput(frame)
+				})
+				if !toolOutput {
+					fail := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, mappedModel)
+					if fail != nil && isOpenAIUnsentRetryFailure(fail) {
+						return nil, fail
+					}
+				}
+			}
 			result := &openaiNonStreamingResult{OpenAIUsage: usage, usage: usage, imageCount: countOpenAIImageOutputsFromSSEBody(bodyText), imageOutputSizes: collectOpenAIImageOutputSizesFromSSEBody(bodyText), searchCount: countGrokNativeSearchCallsFromSSEBody(bodyText)}
 			return result, s.writeOpenAINonStreamingProtocolError(resp, c, msg)
 		}

@@ -854,7 +854,8 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponseWithRequest(
 		}
 		message := openAICompatFailedResponseMessage(finalResponse)
 		if openAIStreamFailedEventShouldFailover(payload, message, openAIStreamPolicyAccount(c, account)) {
-			return nil, s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payload, message, upstreamModel, resp.Header)
+			fail := s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payload, message, upstreamModel, resp.Header)
+			return acc.replay.bufferedFailure(c, account, resp, fail, usage, originalModel, billingModel, upstreamModel, startTime)
 		}
 		message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "http_error", payload, message)
 		// response.failed 到达在 HTTP 200 SSE 流上，无真实 HTTP 错误码；统一走语义
@@ -1013,6 +1014,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	pendingSSE := make([]string, 0, 4)
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var streamFailoverErr *UpstreamFailoverError
+	var replay openAICompatRetryGuard
 	var streamNonFailoverErr error
 	terminalEventType := ""
 	// Grok chat bridge reuses Responses SSE; count native search tools for surcharge.
@@ -1084,6 +1086,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 		observer.ObserveOpenAI([]byte(payload), event.Type)
 		refusalDetector.ObservePayload([]byte(payload))
 		s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
+		replay.observe([]byte(payload), &usage)
 
 		isTerminalEvent := isOpenAICompatResponsesTerminalEvent(event.Type)
 		if isTerminalEvent {
@@ -1225,6 +1228,12 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 
 	finalizeStream := func() (*OpenAIForwardResult, error) {
 		if streamFailoverErr != nil {
+			if replay.stop(openAIStreamPolicyAccount(c, account), streamFailoverErr, &usage) {
+				return resultWithUsage(), stopOpenAIFailoverAfterUsage(streamFailoverErr)
+			}
+			if !clientOutputStarted && !clientDisconnected && isOpenAIUnsentRetryFailure(streamFailoverErr) {
+				return nil, streamFailoverErr
+			}
 			if c == nil || c.Writer == nil || !c.Writer.Written() {
 				return nil, streamFailoverErr
 			}

@@ -420,8 +420,22 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 	canonicalModel ...string,
 ) *UpstreamFailoverError {
 	statusCode = openAIConcurrencyPolicyStatus(account, statusCode, responseBody)
-	failoverErr := openAIFailoverWithCapacity(statusCode, responseHeaders, responseBody, upstreamMsg, retryableOnSameAccount,
-		openAIPolicyUsesCapacityShed(account, statusCode, upstreamMsg, responseBody))
+	capacity := openAIPolicyUsesCapacityShed(account, statusCode, upstreamMsg, responseBody)
+	retryMessage := openAIOAuthRetryRejection(account, statusCode, responseBody)
+	if retryMessage {
+		// Failed text and usage snapshots alone do not establish delivery.
+		// A tool action cannot be undone by discarding the failed response.
+		if openAIRetryHasToolOutput(responseBody) {
+			stopped := openAIFailoverWithCapacity(statusCode, responseHeaders, responseBody, upstreamMsg, false, false)
+			stopped.NextAccountAction = NextAccountStop
+			return stopped
+		}
+		if !shouldDisable {
+			statusCode = http.StatusTooManyRequests
+			capacity = false
+		}
+	}
+	failoverErr := openAIFailoverWithCapacity(statusCode, responseHeaders, responseBody, upstreamMsg, retryableOnSameAccount, capacity)
 	account = accountForOpenAIState(account)
 	if shouldDisable && account != nil && account.Platform == PlatformOpenAI && failoverErr.RequestScopedTransient {
 		// A configured model cooldown takes precedence over capacity-shed replay.
@@ -446,6 +460,7 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 			failoverErr.openAIOAuth429RetryAccountID = account.ID
 		}
 	}
+	failoverErr.openAIUnsentRetryFailure = retryMessage && failoverErr.IsOpenAIOAuth429Retry()
 	return failoverErr
 }
 

@@ -375,6 +375,7 @@ func TestHTTPWSPolicyOAuthHandshakeLimitUsesWSBudgetThenHTTP(t *testing.T) {
 		{"no extra dials", 429, 0, ordinary},
 		{"two extra dials", 429, 2, ordinary},
 		{"concurrency 503", 503, 1, `{"error":{"message":"Too many concurrent requests"}}`},
+		{"overload 503", 503, 1, `{"error":{"message":"Our servers are currently overloaded. Please try again later."}}`},
 		{"concurrency overrides unsupported status", 400, 1, `{"error":{"message":"503: Too many concurrent requests"}}`},
 		{"wrapped concurrency", 401, 1, `{"error":{"type":"authentication_error","message":"Authentication failed: status 503: TOO MANY pending operations"}}`},
 	} {
@@ -425,16 +426,21 @@ func TestHTTPWSPolicyOAuthHandshakeLimitUsesWSBudgetThenHTTP(t *testing.T) {
 }
 
 func TestHTTPWSPolicyOAuthHandshakeRejectsQuotaOrMeasuredGeneration(t *testing.T) {
-	for _, body := range []string{
-		`{"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}`,
-		`{"error":{"message":"Too many requests"},"usage":{"input_tokens":5}}`,
-		`{"error":{"message":"Too many requests"},"choices":[{"delta":{"content":"partial"}}]}`,
+	for _, tc := range []struct {
+		status int
+		body   string
+	}{
+		{429, `{"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}`},
+		{429, `{"error":{"message":"Too many requests"},"usage":{"input_tokens":5}}`},
+		{429, `{"error":{"message":"Too many requests"},"choices":[{"delta":{"content":"partial"}}]}`},
+		{503, `{"error":{"message":"Our servers are currently overloaded","type":"usage_limit_reached","resets_in_seconds":3600}}`},
+		{503, `{"error":{"message":"Our servers are currently overloaded"},"output":[{"type":"function_call","name":"test"}]}`},
 	} {
 		svc, account, upstream := newHTTPWSPolicyTestService(t, "https://unused.example")
 		account.Type = AccountTypeOAuth
 		account.Credentials = map[string]any{"access_token": "oauth-test-token"}
 		account.Extra = map[string]any{"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeCtxPool}
-		d := &httpWSTestDialer{status: 429, errorBody: body}
+		d := &httpWSTestDialer{status: tc.status, errorBody: tc.body}
 		svc.getOpenAIWSConnPool().setClientDialerForTest(d)
 		c, _ := newHTTPWSPolicyTestContext("/v1/responses")
 		_, err := svc.Forward(t.Context(), c, account, []byte(`{"model":"gpt-6.1-sol","stream":false,"instructions":"Answer briefly","input":"hello"}`))
@@ -447,6 +453,34 @@ func TestHTTPWSPolicyOAuthHandshakeRejectsQuotaOrMeasuredGeneration(t *testing.T
 		require.Equal(t, 1, d.count)
 		require.Empty(t, upstream.requests)
 	}
+}
+
+func TestHTTPWSPolicyRejectedTextRetryUsesHTTP(t *testing.T) {
+	svc, account, upstream := newHTTPWSPolicyTestService(t, "https://unused.example")
+	account.Type = AccountTypeOAuth
+	account.Credentials = map[string]any{"access_token": "oauth-test-token"}
+	account.Extra = map[string]any{"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeCtxPool, OpenAIOAuth429RetryCountExtraKey: 1}
+	dialer := &httpWSTestDialer{events: []string{`{"type":"response.failed","response":{"id":"resp_rejected","status":"failed","error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."},"usage":{"input_tokens":7}}}`}}
+	svc.getOpenAIWSConnPool().setClientDialerForTest(dialer)
+	c, rec := newHTTPWSPolicyTestContext("/v1/responses")
+	body := []byte(`{"model":"gpt-6.1-sol","stream":true,"instructions":"Answer briefly","input":"hello"}`)
+	_, err := svc.Forward(t.Context(), c, account, body)
+	var fail *UpstreamFailoverError
+	require.ErrorAs(t, err, &fail)
+	require.True(t, fail.ShouldRetryNextAccount())
+	require.True(t, fail.RetryableOnSameAccount)
+	require.Equal(t, 1, fail.SameAccountRetryMax)
+	require.Empty(t, rec.Body.String())
+	require.Empty(t, upstream.requests)
+	upstream.resp.Header.Set("Content-Type", "text/event-stream")
+	upstream.resp.Body = io.NopCloser(strings.NewReader("data: " + `{"type":"response.completed","response":` + httpWSPolicyResponse + "}\n\n"))
+	result, err := svc.Forward(t.Context(), c, account, body)
+	require.NoError(t, err)
+	require.False(t, result.OpenAIWSMode)
+	require.Len(t, upstream.requests, 1)
+	require.Equal(t, 1, dialer.count)
+	require.NotContains(t, rec.Body.String(), "resp_rejected")
+	require.Equal(t, 12, result.Usage.InputTokens)
 }
 
 func TestHTTPWSPolicyOAuthDispatched429RemainsNonReplayable(t *testing.T) {

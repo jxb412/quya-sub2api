@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,36 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
 )
+
+func TestHTTPWSPayloadLimitBeforeDial(t *testing.T) {
+	const limit = 16 << 20
+	for _, size := range []int{limit, limit + 1} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			svc, account, _ := newHTTPWSPolicyTestService(t, "https://unused.example")
+			dialer := &httpWSTestDialer{status: http.StatusServiceUnavailable}
+			svc.getOpenAIWSConnPool().setClientDialerForTest(dialer)
+			c, _ := newHTTPWSPolicyTestContext("/v1/responses")
+			attempt := &openAIHTTPWSAttempt{scope: "limit-test"}
+			ctx := context.WithValue(t.Context(), openAIHTTPWSAttemptContextKey{}, attempt)
+			body := bytes.Repeat([]byte(" "), size)
+			copy(body, `{"model":"gpt-6.3-astra","input":"test","stream":true}`)
+			req, err := svc.buildUpstreamRequest(ctx, c, account, body, "fixture", true, "", false)
+			require.NoError(t, err)
+			require.EqualValues(t, size, req.ContentLength)
+			resp, err := svc.doOpenAIHTTPWSPool(req, "", account)
+			if size == limit {
+				require.NoError(t, err)
+				require.NotNil(t, resp)
+				_ = resp.Body.Close()
+				require.Equal(t, 1, dialer.count)
+			} else {
+				require.ErrorContains(t, err, "HTTP Responses WebSocket payload exceeds the message limit")
+				require.Zero(t, dialer.count)
+			}
+			require.False(t, attempt.sent.Load())
+		})
+	}
+}
 
 type httpWSTestDialer struct {
 	mu        sync.Mutex

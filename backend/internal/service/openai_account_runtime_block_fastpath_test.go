@@ -878,6 +878,9 @@ func TestOpenAIOAuth429_BoundedRetriesPreserveOtherPolicies(t *testing.T) {
 			body := []byte(`{"error":{"type":"rate_limit_error","message":"try again"}}`)
 			if tt.capacity {
 				body = []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."}}`)
+				if tt.status == http.StatusServiceUnavailable {
+					body = []byte(`{"error":{"code":"server_is_overloaded","message":"The servers are currently overloaded."}}`)
+				}
 			}
 			headers := http.Header{"Retry-After": []string{"30"}, "X-Request-Id": []string{"req_429_switch"}}
 			err := svc.failoverOpenAIUpstreamHTTPError(context.Background(), nil, account,

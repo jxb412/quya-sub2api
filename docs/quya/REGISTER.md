@@ -75,6 +75,8 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 Q10 补充：非生图请求的 OpenAI 上游报错消息含 `too many`（不区分大小写）也走账号已有的 429 策略，见[分类边界与回归](changes/2026-12-07-too-many.md)。不得重新走 OAuth 401 的凭据冷却，也不得增加额外重试预算。
 
+Q07、Q10 的[指定 502 和 503 消息](changes/2026-12-14-oauth-retry-messages.md)也共用账号普通 429 的开关、次数、间隔和 API Key 兜底。502 匹配 `WebSocket payload exceeds`，503 匹配 `Our servers are currently overloaded`。本地 WS 发送前拒绝请求体时，同账号 HTTP 重试计入已有次数。
+
 `backend/internal/service/openai_gateway_forward.go`、`backend/internal/service/openai_gateway_response_handling.go`、`backend/internal/service/openai_gateway_passthrough.go`、`backend/internal/handler/openai_gateway_handler.go`、`backend/internal/service/account.go`、`backend/internal/repository/scheduler_cache.go`、`backend/internal/service/billing_service.go` 及账号/分组前端组件同时承担多个编号的行为。解决一个函数的冲突后，要核对所有涉及编号，不能“保住429，却丢掉零新增或防重放”。
 
 模型价格、tool_calls、审核哈希按上表采用官方优先；其他业务规则默认保留 Quya 语义。官方完整覆盖某一项时，应把编号标为“由官方承接”，记录等效性测试和替代提交，而不是无记录地删除。

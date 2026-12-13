@@ -23,6 +23,7 @@ import (
 type openAIHTTPWSConnectError struct{ err error }
 
 var errOpenAIWSUnsupportedCached = errors.New("cached unsupported Responses WebSocket handshake")
+var errOpenAIHTTPWSPayload = errors.New("HTTP Responses WebSocket payload exceeds the message limit or cannot be read")
 
 func (e *openAIHTTPWSConnectError) Error() string {
 	return "acquire HTTP Responses WebSocket: " + e.err.Error()
@@ -58,7 +59,7 @@ func (s *OpenAIGatewayService) doOpenAIHTTPWSPool(req *http.Request, proxyURL st
 	body, err := io.ReadAll(io.LimitReader(reader, openAIWSMessageReadLimitBytes+1))
 	_ = reader.Close()
 	if err != nil || int64(len(body)) > openAIWSMessageReadLimitBytes {
-		return nil, errors.New("HTTP Responses WebSocket payload exceeds the message limit or cannot be read")
+		return nil, errOpenAIHTTPWSPayload
 	}
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
@@ -148,7 +149,8 @@ func (s *OpenAIGatewayService) doOpenAIHTTPWSPool(req *http.Request, proxyURL st
 		var dialErr *openAIWSDialError
 		if errors.As(err, &dialErr) && dialErr.StatusCode >= 400 && dialErr.StatusCode <= 599 {
 			policyAccount := openAIRejectionPolicyAccount(req.Context(), account)
-			limited := openAIConcurrencyPolicyStatus(policyAccount, dialErr.StatusCode, dialErr.ResponseBody) == http.StatusTooManyRequests
+			limited := openAIConcurrencyPolicyStatus(policyAccount, dialErr.StatusCode, dialErr.ResponseBody) == http.StatusTooManyRequests ||
+				openAIOAuthRetryRejection(policyAccount, dialErr.StatusCode, dialErr.ResponseBody)
 			attempt.handshakeAction = openAIHTTPWSRetryDial
 			if limited && isOpenAIOAuthAccount(account) {
 				// The handshake did not send response.create. Ordinary limits, including
