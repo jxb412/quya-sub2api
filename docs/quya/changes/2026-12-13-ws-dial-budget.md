@@ -1,6 +1,6 @@
 # 2026-12-13：Q07 账号建连额度、空闲回收与 403 递增暂停
 
-基线：Quya `e0134e7ce`，承接 `3ab013c30` 账号握手设置和官方 v0.2.29。状态：本地候选，未发布或部署。
+应用提交 [b8f169e8099a](https://github.com/jxb412/quya-sub2api/commit/b8f169e8099a4c6b15fb10d3aa85a87fd8290b22) 基于 Quya `e0134e7ce`，承接 `3ab013c30` 账号握手设置和官方 v0.2.29。为减少突发建连和重复握手带来的上游压力，按账号限制新建连接，保留已有连接复用和 HTTP 兜底。
 
 ## 账号配置
 
@@ -25,3 +25,15 @@ OpenAI OAuth、Setup Token 和 API Key 使用已有 `accounts.extra`，无需迁
 ## 验证
 
 Windows 本地执行 [连接池与 HTTP 回退测试](../../../backend/internal/service/openai_ws_dial_budget_test.go)、[403 回归](../../../backend/internal/service/openai_http_ws_forbidden_test.go)、[后台校验](../../../backend/internal/service/openai_ws_connect_policy_test.go)及调度快照专项。后端 `go test -tags=unit -p 2 ./... -timeout=600s` 首轮仅仓储包的备份测试缺少 sh；将 Git 的 bin 加入测试进程 PATH 后，完整仓储包复测通过。前端账号相关 304 项测试、类型检查、ESLint 和生产构建通过。未以真实上游流量验收新逻辑。
+
+## 镜像和测试服验收
+
+[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/49127004499)、[CI](https://github.com/jxb412/quya-sub2api/actions/runs/49126999175) 和[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/49126999194) 均通过。已核对 Linux amd64 平台、应用提交及镜像 `ghcr.io/jxb412/sub2api@sha256:90dc0cd1de38ef04218081524a66c9f13bcfeb2204461d24ab466627362fb012`。
+
+154 测试服已由 `0.4.35-quya.1-ctxpool.3ab013c305b2` 升至 `0.4.36-quya.1-ctxpool.b8f169e8099a`。应用健康，重启计数为零，六个前端资源和网关设置页面检查通过。数据库、Redis 容器和迁移记录未变。为腾出拉取空间，已在独立数据盘归档并校验一个未使用的旧版镜像，保留上一版回滚镜像。验收后 Docker 分区可用约 191 MiB。
+
+隔离环境使用临时数据库、Redis 和合成账号。管理 API 通过三项建连设置的读写、边界、旧编辑器兼容及 12 组非法值拒绝测试。403 设置兼容性、9 组非法值拒绝、普通重试、指定用户风控、网关写超时与 Astra 价格回归通过。临时资源已清理。此验收未测量真实上游的握手失败率。
+
+## 正式节点准备
+
+三个正式节点均已预拉镜像，核对了与测试服相同的摘要和应用提交。预拉前后容器 ID、启动时间、配置文件校验值均一致，健康检查通过，重启计数为零。正式服务仍运行 `0.4.35-quya.1-ctxpool.3ab013c305b2`，未切换版本。
