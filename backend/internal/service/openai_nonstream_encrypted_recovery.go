@@ -145,8 +145,9 @@ func openAIMeteredRateLimitResult(ctx context.Context, c *gin.Context, resp *htt
 	if resp == nil || !eligibleForOpenAIConcurrencyPolicy(policyAccount) {
 		return nil, false
 	}
-	if openAIConcurrencyPolicyStatus(policyAccount, resp.StatusCode, payload) != http.StatusTooManyRequests &&
-		!(openAIOAuthRetryRejection(policyAccount, resp.StatusCode, payload) && openAIRetryHasToolOutput(payload)) {
+	ordinaryLimit := openAIConcurrencyPolicyStatus(policyAccount, resp.StatusCode, payload) == http.StatusTooManyRequests
+	rejectedTool := openAIOAuthRetryRejection(policyAccount, resp.StatusCode, payload) && openAIRetryHasToolOutput(payload)
+	if !ordinaryLimit && !rejectedTool {
 		return nil, false
 	}
 	if !openAIRateLimitHasOutputOrUsage(payload) {
