@@ -712,8 +712,8 @@ func configuredCodexGPTReasoningLevels(modelID string) []configuredCodexReasonin
 
 // codexGPTIdentityPatterns match the GPT self-identification that the bundled
 // Codex prompts open with:
-//   - "You are Codex, a coding agent based on GPT-5." / "…an agent based on GPT-6." / "You are Codex, based on GPT-5."
-//   - "You are GPT-5.1 running in the Codex CLI, …"
+//   - "You are Codex, a coding agent based on GPT-6." / "…an agent based on GPT-6." / "You are Codex, based on GPT-6."
+//   - "You are GPT-6 running in the Codex CLI, …"
 var codexGPTIdentityPatterns = []struct {
 	re   *regexp.Regexp
 	repl string
@@ -2741,7 +2741,9 @@ func clearLegacyAstraTemplate(model map[string]json.RawMessage) error {
 	if json.Unmarshal(messages["instructions_template"], &template) != nil {
 		return nil
 	}
-	if template != "" && template != openai.CodexBaseInstructionsForModel("gpt-5.5") {
+	// 旧网关的 5.5 默认模板自称 GPT-5。两版都按全文匹配，保留自定义内容。
+	fallback := openai.CodexBaseInstructionsForModel("gpt-5.5")
+	if template != "" && template != fallback && template != strings.Replace(fallback, "GPT-6", "GPT-5", 1) {
 		return nil
 	}
 	delete(messages, "instructions_template")

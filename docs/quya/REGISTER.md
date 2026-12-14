@@ -73,6 +73,8 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## 共享冲突热点
 
+Q08 [默认提示词身份](changes/2026-12-15-codex-prompt.md)使用 GPT-6。合并上游提示词时检查默认模板、Codex 模型清单和 Astra 旧模板匹配，保留客户显式内容和零新增规则。
+
 Q10 补充：非生图请求的 OpenAI 上游报错消息含 `too many`（不区分大小写）也走账号已有的 429 策略，见[分类边界与回归](changes/2026-12-07-too-many.md)。不得重新走 OAuth 401 的凭据冷却，也不得增加额外重试预算。
 
 Q07、Q10 的[指定 502 和 503 消息](changes/2026-12-14-oauth-retry-messages.md)也共用账号普通 429 的开关、次数、间隔和 API Key 兜底。502 匹配 `WebSocket payload exceeds`，503 匹配 `Our servers are currently overloaded`。本地 WS 发送前拒绝请求体时，同账号 HTTP 重试计入已有次数。

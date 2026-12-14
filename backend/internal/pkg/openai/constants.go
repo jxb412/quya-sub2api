@@ -64,15 +64,15 @@ const DefaultTestModel = "gpt-5.4"
 const CodexUsageProbeModel = "codex-auto-review"
 
 // DefaultInstructions default instructions for non-Codex CLI requests.
-// 内容为真实 Codex CLI 的 GPT-5-Codex base prompt（codex 系模型默认）。
+// Quya uses the GPT-5-Codex template with a GPT-6 introduction.
 //
 //go:embed instructions.txt
 var DefaultInstructions string
 
 // instructionsGPT51 / instructionsGPT52 / instructionsGPT55 / instructionsGPT56 /
-// instructionsGPT6Astra / instructionsGPT6Sol / instructionsGPT6Luna are official
-// Codex base prompts synced from openai/codex rust-v0.172.0 for model-aware
-// default instruction selection. GPT-5.5 remains the fallback for unpinned models.
+// instructionsGPT6Astra / instructionsGPT6Sol / instructionsGPT6Luna are based
+// on openai/codex rust-v0.172.0. Quya uses a GPT-6 introduction in all of
+// them. The GPT-5.5 template remains the fallback for unpinned models.
 //
 //go:embed instructions_gpt5_1.txt
 var instructionsGPT51 string
@@ -183,7 +183,7 @@ func CanonicalizeOpenAIModelAliasSpelling(model string) string {
 	return normalized
 }
 
-// CodexBaseInstructionsForModel returns the bundled official Codex base prompt
+// CodexBaseInstructionsForModel returns the bundled Codex base prompt
 // matching the model family (synced from openai/codex rust-v0.177.3 / rust-v0.172.0):
 //   - gpt-6.3-astra -> GPT-6.3 instructions_template
 //   - gpt-6.2-sol / gpt-6.2-astra -> GPT-6.2 instructions_template

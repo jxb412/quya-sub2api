@@ -693,8 +693,11 @@ func TestGPT63PricingAcrossTiersCacheTTLAndLongContext(t *testing.T) {
 func TestGPT63RelayManifestTemplate(t *testing.T) {
 	const model = "gpt-6.3-astra"
 	legacy := openai.CodexBaseInstructionsForModel("gpt-5.5")
+	original := "You are Codex, a coding agent based on GPT-5." + strings.TrimPrefix(legacy, "You are Codex, a coding agent based on GPT-6.")
 	official := openai.CodexBaseInstructionsForModel(model)
 	for _, tc := range []struct{ name, slug, target, input, want string }{
+		{"原始 GPT-5 身份模板", model, model, original, official},
+		{"原始模板有自定义内容", model, model, original + " 自定义", original + " 自定义"},
 		{"旧模板", model, model, legacy, official},
 		{"公开别名", "public", model, legacy, official},
 		{"别名缺少模板", "public", model, "", official},
