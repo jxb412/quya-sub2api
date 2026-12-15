@@ -188,7 +188,8 @@ describe('BulkEditAccountModal', () => {
     const toggle = wrapper.get<HTMLButtonElement>('[data-testid="openai-input-limit-toggle"]')
     expect(toggle.element.disabled).toBe(true)
     await wrapper.get('[data-testid="openai-max-input-tokens-apply"]').setValue(true)
-    await toggle.trigger('click')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    expect(input.element.disabled).toBe(false)
     expect(input.element.value).toBe('922000')
     await input.setValue('')
     expect(input.attributes('placeholder')).toBeUndefined()
@@ -211,6 +212,7 @@ describe('BulkEditAccountModal', () => {
   it('disables the check in bulk without overwriting each saved limit', async () => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
     await wrapper.get('[data-testid="openai-max-input-tokens-apply"]').setValue(true)
+    await wrapper.get('[data-testid="openai-input-limit-toggle"]').trigger('click')
     await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
     await flushPromises()
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], { extra: { openai_input_limit_enabled: false } })

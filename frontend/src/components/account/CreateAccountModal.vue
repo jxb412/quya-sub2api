@@ -5204,7 +5204,7 @@ const openAIWSConnection = computed(() =>
   accountCategory.value === 'apikey' ? openAIAPIKeyWSConnection : openAIOAuthWSConnection
 )
 const openAIOAuth429Policy = reactive(readOpenAIOAuth429Policy())
-const openAIInputLimitEnabled = ref(false)
+const openAIInputLimitEnabled = ref(true)
 const openAIMaxInputTokens = ref<number | ''>(DEFAULT_OPENAI_INPUT_TOKENS)
 const openAIResponsesOnlyEnabled = ref(false)
 // 2026-11-28: Route client non-streaming requests away from opted-in accounts.
@@ -5726,7 +5726,7 @@ watch(
       codexCLIOnlyAppServerEnabled.value = false
       Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
       openAIResponsesOnlyEnabled.value = false
-      openAIInputLimitEnabled.value = false
+      openAIInputLimitEnabled.value = true
       openAIMaxInputTokens.value = DEFAULT_OPENAI_INPUT_TOKENS
       openAIDisableSyncEnabled.value = false
       openAISyncUpstreamStreamEnabled.value = false
@@ -6218,7 +6218,7 @@ const resetForm = () => {
   codexCLIOnlyAppServerEnabled.value = false
   Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
   openAIResponsesOnlyEnabled.value = false
-  openAIInputLimitEnabled.value = false
+  openAIInputLimitEnabled.value = true
   openAIMaxInputTokens.value = DEFAULT_OPENAI_INPUT_TOKENS
   openAIDisableSyncEnabled.value = false
   openAISyncUpstreamStreamEnabled.value = false
@@ -6344,13 +6344,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   } else {
     delete extra.openai_responses_only
   }
-  if (
-    (accountCategory.value === 'oauth-based' || accountCategory.value === 'apikey') &&
-    (openAIInputLimitEnabled.value || openAIMaxInputTokens.value !== DEFAULT_OPENAI_INPUT_TOKENS) &&
-    validOpenAIInputLimit(openAIMaxInputTokens.value)
-  ) {
-    extra.openai_input_limit_enabled = openAIInputLimitEnabled.value
-    extra.openai_max_input_tokens = openAIMaxInputTokens.value
+  if (accountCategory.value === 'oauth-based' || accountCategory.value === 'apikey') {
+    if (!openAIInputLimitEnabled.value) extra.openai_input_limit_enabled = false
+    if (openAIMaxInputTokens.value !== DEFAULT_OPENAI_INPUT_TOKENS && validOpenAIInputLimit(openAIMaxInputTokens.value)) {
+      extra.openai_max_input_tokens = openAIMaxInputTokens.value
+    }
   }
   if ((accountCategory.value === 'oauth-based' || accountCategory.value === 'apikey') && openAIDisableSyncEnabled.value) {
     extra.openai_disable_sync = true

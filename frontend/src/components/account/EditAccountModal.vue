@@ -4500,7 +4500,7 @@ const codexCLIOnlyAppServerEnabled = ref(false)
 const ws403Policy = ref(readWS403Policy())
 const openAIWSConnection = reactive(readOpenAIWSConnectionPolicy())
 const openAIOAuth429Policy = reactive(readOpenAIOAuth429Policy())
-const openAIInputLimitEnabled = ref(false)
+const openAIInputLimitEnabled = ref(true)
 const openAIMaxInputTokens = ref<number | ''>(DEFAULT_OPENAI_INPUT_TOKENS)
 const openAIResponsesOnlyEnabled = ref(false)
 // 2026-11-28: Route client non-streaming requests away from opted-in accounts.
@@ -5034,7 +5034,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   codexCLIOnlyAppServerEnabled.value = false
   Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
   openAIResponsesOnlyEnabled.value = false
-  openAIInputLimitEnabled.value = false
+  openAIInputLimitEnabled.value = true
   openAIMaxInputTokens.value = DEFAULT_OPENAI_INPUT_TOKENS
   openAIDisableSyncEnabled.value = false
   openAISyncUpstreamStreamEnabled.value = false
@@ -5095,7 +5095,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
         extra?.codex_cli_only_allow_app_server === true
       Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy(extra))
       openAIResponsesOnlyEnabled.value = extra?.openai_responses_only === true
-      openAIInputLimitEnabled.value = extra?.openai_input_limit_enabled === true
+      openAIInputLimitEnabled.value = extra?.openai_input_limit_enabled !== false
       openAIMaxInputTokens.value = validOpenAIInputLimit(extra?.openai_max_input_tokens)
         ? extra.openai_max_input_tokens
         : DEFAULT_OPENAI_INPUT_TOKENS
@@ -6829,12 +6829,11 @@ const handleSubmit = async () => {
         } else {
           delete newExtra.openai_responses_only
         }
-        if (openAIInputLimitEnabled.value || newExtra.openai_input_limit_enabled !== undefined) {
+        if (!openAIInputLimitEnabled.value || newExtra.openai_input_limit_enabled !== undefined) {
           newExtra.openai_input_limit_enabled = openAIInputLimitEnabled.value
         }
         if (
-          (openAIInputLimitEnabled.value || openAIMaxInputTokens.value !== DEFAULT_OPENAI_INPUT_TOKENS ||
-            newExtra.openai_max_input_tokens !== undefined) &&
+          (openAIMaxInputTokens.value !== DEFAULT_OPENAI_INPUT_TOKENS || newExtra.openai_max_input_tokens !== undefined) &&
           validOpenAIInputLimit(openAIMaxInputTokens.value)
         ) {
           newExtra.openai_max_input_tokens = openAIMaxInputTokens.value

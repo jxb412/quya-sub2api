@@ -101,13 +101,23 @@ func TestOpenAILocalInputLimitAfterCompactHeartbeat(t *testing.T) {
 	require.Equal(t, "context_length_exceeded", gjson.Get(data, "response.error.code").String())
 }
 
+func TestOpenAILocalInputLimitWithoutSettings(t *testing.T) {
+	a := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	body := []byte(`{"model":"gpt-6.3-astra","input":"` + strings.Repeat(" 123", 470000) + `"}`)
+	rejection := checkOpenAIInputLimit(nil, a, body)
+	require.NotNil(t, rejection)
+	require.Equal(t, 922000, rejection.Limit)
+	a.Extra = map[string]any{OpenAIInputLimitEnabledExtraKey: false}
+	require.Nil(t, checkOpenAIInputLimit(nil, a, body))
+}
+
 func TestOpenAILocalInputLimitBoundary(t *testing.T) {
 	body := []byte(`{"model":"gpt-6.3-astra","instructions":"hello","input":" world","max_output_tokens":99999}`)
 	a := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Extra: map[string]any{}}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	require.Nil(t, checkOpenAIInputLimit(c, a, body))
 	a.Extra[OpenAIMaxInputTokensExtraKey] = 1
-	require.Nil(t, checkOpenAIInputLimit(c, a, body), "a saved ceiling alone must never enable the limit")
+	require.NotNil(t, checkOpenAIInputLimit(c, a, body), "imports with only a custom ceiling inherit the enabled default")
 	a.Extra[OpenAIInputLimitEnabledExtraKey] = true
 	a.Extra[OpenAIMaxInputTokensExtraKey] = 2
 	require.Nil(t, checkOpenAIInputLimit(c, a, body))

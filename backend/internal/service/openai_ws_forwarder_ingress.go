@@ -1969,12 +1969,19 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		// Count a known parent even when WS only transmits a delta. Never
 		// attach this session's history to an unrelated or opaque parent.
 		limitPayload := currentPayload
-		if currentPreviousResponseID != "" && currentTurnReplayInputComplete && currentTurnReplayInputExists && account.OpenAIMaxInputTokens() > 0 {
-			full, err := setOpenAIWSPayloadInputSequence(currentPayload, currentTurnReplayInput, true)
-			if err != nil {
-				return fmt.Errorf("reconstruct websocket input for token limit: %w", err)
+		if limit := account.OpenAIMaxInputTokens(); limit > 0 && currentPreviousResponseID != "" && currentTurnReplayInputComplete && currentTurnReplayInputExists {
+			// Avoid copying the entire history for ordinary short conversations.
+			upperBound := len(currentPayload)
+			for _, item := range currentTurnReplayInput {
+				upperBound += len(item)
 			}
-			limitPayload = full
+			if upperBound > limit {
+				full, err := setOpenAIWSPayloadInputSequence(currentPayload, currentTurnReplayInput, true)
+				if err != nil {
+					return fmt.Errorf("reconstruct websocket input for token limit: %w", err)
+				}
+				limitPayload = full
+			}
 		}
 		if err := s.checkOpenAIWSInputLimit(ctx, c, clientConn, hooks, account, limitPayload); err != nil {
 			return err

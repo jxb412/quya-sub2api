@@ -23,7 +23,7 @@ func TestOpenAIMaxInputTokensAdminWrites(t *testing.T) {
 			input := &CreateAccountInput{Name: "test", Type: typ, Platform: PlatformOpenAI, SkipDefaultGroupBind: true}
 			account, err := svc.CreateAccount(ctx, input)
 			require.NoError(t, err)
-			require.Zero(t, account.OpenAIMaxInputTokens())
+			require.Equal(t, 922000, account.OpenAIMaxInputTokens())
 			require.NotContains(t, account.Extra, key)
 
 			input.Extra = map[string]any{enabled: true}
@@ -35,7 +35,7 @@ func TestOpenAIMaxInputTokensAdminWrites(t *testing.T) {
 			input.Extra = map[string]any{key: float64(340000)}
 			account, err = svc.CreateAccount(ctx, input)
 			require.NoError(t, err)
-			require.Zero(t, account.OpenAIMaxInputTokens())
+			require.Equal(t, 340000, account.OpenAIMaxInputTokens())
 			account, err = svc.UpdateAccount(ctx, 1, &UpdateAccountInput{Extra: map[string]any{enabled: true}})
 			require.NoError(t, err)
 			require.Equal(t, 340000, account.OpenAIMaxInputTokens())

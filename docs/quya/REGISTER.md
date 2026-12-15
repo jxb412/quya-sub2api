@@ -57,7 +57,7 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## Q26 OpenAI 账号最大输入本地拦截／保留
 
-按上游账号保存独立开关 `openai_input_limit_enabled` 和上限 `openai_max_input_tokens`。开关默认关闭，关闭保留数值。未设置上限时默认 922,000 tokens，取自 [GPT-6.3 Astra 官方 API 最大输入](https://developers.openai.com/api/docs/models/gpt-6.3-astra)，各渠道实际可用窗口可能更小。启用后，账号内各模型共用 1 至 10,000,000 的整数上限。Responses、Chat Completions、Messages 和原生 Responses WS 每轮在转发前检查，预估输入严格大于上限才拒绝。本地拒绝不截断、不重试、不切号、不计入账号失败。保留已有上游错误处理。
+按上游账号保存独立开关 `openai_input_limit_enabled` 和上限 `openai_max_input_tokens`。开关默认开启。旧账号和导入 JSON 未带开关时自动生效，明确关闭保留数值。未设置上限时默认 922,000 tokens，取自 [GPT-6.3 Astra 官方 API 最大输入](https://developers.openai.com/api/docs/models/gpt-6.3-astra)，各渠道实际可用窗口可能更小。启用后，账号内各模型共用 1 至 10,000,000 的整数上限。Responses、Chat Completions、Messages 和原生 Responses WS 每轮在转发前检查，预估输入严格大于上限才拒绝。本地拒绝不截断、不重试、不切号、不计入账号失败。保留已有上游错误处理。
 
 本地估算可见文本、工具定义、参数、结果和可还原历史。媒体、密文、仅上游保存的历史和后续注入内容无法完整计入。见[变更历史](HISTORY.md#2026-12-15)。
 

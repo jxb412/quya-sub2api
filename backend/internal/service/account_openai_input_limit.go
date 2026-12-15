@@ -22,16 +22,19 @@ func supportsOpenAIInputLimit(platform, accountType string) bool {
 	return platform == PlatformOpenAI && (accountType == AccountTypeOAuth || accountType == AccountTypeSetupToken || accountType == AccountTypeAPIKey)
 }
 
-// OpenAIMaxInputTokens returns zero unless the operator explicitly enabled a valid cap.
+// Old accounts and JSON imports inherit the default without rewriting extra.
 func (a *Account) OpenAIMaxInputTokens() int {
-	if a == nil || a.Extra[OpenAIInputLimitEnabledExtraKey] != true || !supportsOpenAIInputLimit(a.Platform, a.Type) {
+	if a == nil || a.Extra[OpenAIInputLimitEnabledExtraKey] == false || !supportsOpenAIInputLimit(a.Platform, a.Type) {
 		return 0
 	}
 	value, present := a.Extra[OpenAIMaxInputTokensExtraKey]
 	if !present {
 		return defaultOpenAIMaxInputTokens
 	}
-	n, _ := openAIRetryPolicyInt(value, 1, openAIMaxInputTokensCeiling)
+	n, ok := openAIRetryPolicyInt(value, 1, openAIMaxInputTokensCeiling)
+	if !ok {
+		return defaultOpenAIMaxInputTokens
+	}
 	return n
 }
 

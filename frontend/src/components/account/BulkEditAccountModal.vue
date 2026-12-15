@@ -2104,7 +2104,7 @@ const enableOpenAIOAuth429RetryInterval = ref(false)
 const enableOpenAIOAuth429ApiKeyFallback = ref(false)
 const openAIResponsesOnlyEnabled = ref(false)
 const enableOpenAIMaxInputTokens = ref(false)
-const openAIInputLimitEnabled = ref(false)
+const openAIInputLimitEnabled = ref(true)
 const openAIMaxInputTokens = ref<number | ''>(DEFAULT_OPENAI_INPUT_TOKENS)
 const applyOpenAIMaxInputTokens = computed(() => allOpenAICodexRestrictable.value && enableOpenAIMaxInputTokens.value)
 const enableOpenAIDisableSync = ref(false)
@@ -2947,7 +2947,7 @@ watch(
       openAISyncUpstreamStreamEnabled.value = false
       enableOpenAIDisableSync.value = false
       enableOpenAIMaxInputTokens.value = false
-      openAIInputLimitEnabled.value = false
+      openAIInputLimitEnabled.value = true
       openAIMaxInputTokens.value = DEFAULT_OPENAI_INPUT_TOKENS
       openAIDisableSyncEnabled.value = false
       openAICompactMode.value = 'auto'

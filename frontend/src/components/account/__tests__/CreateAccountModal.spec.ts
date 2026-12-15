@@ -269,21 +269,22 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     wrapper.unmount()
   })
 
-  it('applies the selected input token limit to an imported Codex session', async () => {
+  it.each([false, true])('applies input limit enabled=%s to an imported Codex session', async enabled => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')
     const input = wrapper.get<HTMLInputElement>('[data-testid="openai-max-input-tokens"]')
-    expect(input.element.disabled).toBe(true)
+    expect(input.element.disabled).toBe(false)
     expect(input.element.value).toBe('922000')
-    await wrapper.get('[data-testid="openai-input-limit-toggle"]').trigger('click')
     await input.setValue(250000)
+    if (!enabled) await wrapper.get('[data-testid="openai-input-limit-toggle"]').trigger('click')
     await wrapper.get('[data-tour="account-form-name"]').setValue('Limited input')
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
     await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
     await flushPromises()
-    expect(importCodexSessionMock.mock.calls[0]?.[0]?.extra).toMatchObject({
-      openai_input_limit_enabled: true, openai_max_input_tokens: 250000
-    })
+    const extra = importCodexSessionMock.mock.calls[0]?.[0]?.extra
+    expect(extra.openai_max_input_tokens).toBe(250000)
+    if (!enabled) expect(extra.openai_input_limit_enabled).toBe(false)
+    else expect(extra.openai_input_limit_enabled).not.toBe(false)
     wrapper.unmount()
   })
 
