@@ -125,6 +125,10 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 	routingStart := time.Now()
 
+	if rejectModelRequestLimit(c, h.billingCacheService, subject.UserID, service.APIProtocolResponses, requestModel, routingModel, channelMapping.MappedModel) {
+		return
+	}
+
 	userReleaseFunc, acquired := h.acquireResponsesUserSlot(c, subject.UserID, subject.Concurrency, parsed.Stream, &streamStarted, reqLog)
 	if !acquired {
 		return

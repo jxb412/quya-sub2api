@@ -135,7 +135,8 @@ func shouldReportOpenAIForwardAccountFailure(err error) bool {
 }
 
 func shouldReportOpenAIWSProxyAccountFailure(err error) bool {
-	return shouldReportOpenAIForwardAccountFailure(err) && !errors.Is(err, errOpenAIWSUnsupportedModelSwitch) &&
+	var modelLimit *service.ModelRequestLimitError
+	return shouldReportOpenAIForwardAccountFailure(err) && !errors.As(err, &modelLimit) && !errors.Is(err, errOpenAIWSUnsupportedModelSwitch) &&
 		!errors.Is(err, service.ErrResponsesWSBridgeHistoryLimit) && !service.IsOpenAIWSSessionPreemptedError(err)
 }
 
@@ -718,6 +719,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 	routingStart := time.Now()
+
+	if rejectModelRequestLimit(c, h.billingCacheService, subject.UserID, service.APIProtocolResponses, reqModel, forwardModel) {
+		return
+	}
 
 	userReleaseFunc, acquired := h.acquireResponsesUserSlot(c, subject.UserID, subject.Concurrency, reqStream, &streamStarted, reqLog)
 	if !acquired {
@@ -1566,6 +1571,10 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 	routingStart := time.Now()
+
+	if rejectModelRequestLimit(c, h.billingCacheService, subject.UserID, service.APIProtocolAnthropic, reqModel, routingModel, preferredMappedModel) {
+		return
+	}
 
 	userReleaseFunc, acquired := h.acquireResponsesUserSlot(c, subject.UserID, subject.Concurrency, reqStream, &streamStarted, reqLog)
 	if !acquired {
@@ -3305,6 +3314,13 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		channelMappingWS = service.ChannelMappingResult{MappedModel: wsRouteModel}
 	}
 	wsForwardModel := openAIChannelForwardModel(channelMappingWS, wsRouteModel)
+	// Only the first client frame is admitted here. A replay may re-enter the
+	// service as turn 1 on the same or a different account.
+	if limit := h.billingCacheService.CheckModelRequestLimit(ctx, subject.UserID, reqModel, wsRouteModel, wsForwardModel); limit != nil {
+		writeOpenAIWSModelRequestLimit(clientLifecycleCtx, c, wsConn, limit)
+		closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, limit.Code())
+		return
+	}
 
 	var currentUserRelease func()
 	var currentAccountRelease func()
@@ -3783,6 +3799,22 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					writeSecurityAuditWSError(ctx, wsConn, decision)
 					return service.NewOpenAIWSClientCloseError(securityAuditWSCloseStatus(decision), securityAuditWSCloseReason(decision), nil)
 				}
+				// BeforeRequest runs only for new client turns. ctx_pool and HTTP
+				// bridge have already mapped this frame. Passthrough maps it later.
+				routeModel := model
+				if apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite && model == reqModel {
+					routeModel = wsRouteModel
+				}
+				var mapping service.ChannelMappingResult
+				if snapshot := turnChannelMapping.Load(); snapshot != nil && snapshot.turn == turn {
+					mapping = snapshot.mapping
+				} else {
+					mapping, _ = h.gatewayService.ResolveChannelMappingAndRestrict(wsAttemptCtx, apiKey.GroupID, routeModel)
+				}
+				if limit := h.billingCacheService.CheckModelRequestLimit(wsAttemptCtx, subject.UserID, model, routeModel, openAIChannelForwardModel(mapping, routeModel)); limit != nil {
+					writeOpenAIWSModelRequestLimit(clientLifecycleCtx, c, wsConn, limit)
+					return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, limit.Code(), limit)
+				}
 				return nil
 			},
 			MapRequestModel: func(turn int, originalModel string) (string, error) {
@@ -4136,6 +4168,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 
 			var closeErr *service.OpenAIWSClientCloseError
 			hasClientCloseErr := errors.As(err, &closeErr)
+			var modelLimit *service.ModelRequestLimitError
+			if errors.As(err, &modelLimit) {
+				closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, modelLimit.Code())
+				return
+			}
 			if openAIWSIngressEndedByClient(err) {
 				closedFields := []zap.Field{zap.Int64("account_id", account.ID)}
 				if hasClientCloseErr {
@@ -4975,6 +5012,33 @@ func closeOpenAIWSFailoverExhausted(c *gin.Context, conn *coderws.Conn, failover
 
 	service.MarkOpsStreamFailure(c, errorType, errorCode, message, intendedStatus)
 	closeOpenAIClientWS(conn, closeStatus, message)
+}
+
+func writeOpenAIWSModelRequestLimit(ctx context.Context, c *gin.Context, conn *coderws.Conn, limit *service.ModelRequestLimitError) {
+	errType := "rate_limit_error"
+	if limit.StatusCode() == http.StatusServiceUnavailable {
+		errType = "server_error"
+	} else {
+		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	}
+	service.MarkOpsStreamErrorValue(c, service.OpsStreamError{
+		ErrType: errType, Code: limit.Code(), Message: limit.Error(), IntendedStatus: limit.StatusCode(),
+		RequestScoped: true, CountTowardsSLA: limit.StatusCode() == http.StatusServiceUnavailable,
+	})
+	payload := gin.H{
+		"type": "error", "event_id": "evt_model_request_limit", "status": limit.StatusCode(),
+		"error": gin.H{"type": errType, "code": limit.Code(), "message": limit.Error()},
+	}
+	if limit.RetryAfter > 0 {
+		payload["headers"] = gin.H{"retry-after": strconv.Itoa(limit.RetryAfter)}
+	}
+	frame, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_ = conn.Write(writeCtx, coderws.MessageText, frame)
 }
 
 func writeContentModerationWSError(ctx context.Context, conn *coderws.Conn, decision *service.ContentModerationDecision) {

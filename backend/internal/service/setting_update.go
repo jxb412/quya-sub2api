@@ -86,6 +86,9 @@ func (s *SettingService) UpdateSettingsWithAuthSourceDefaultsOmitting(ctx contex
 // it omitted, so in that case the caches are rebuilt from storage rather than
 // from the request struct.
 func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, settings *SystemSettings, omitted OmittedSettingKeys) {
+	if _, skip := omitted[SettingKeyModelRequestLimits]; !skip && settings.ModelRequestLimits != nil {
+		s.publishModelRequestLimits(settings.ModelRequestLimits)
+	}
 	_, skipNormal := omitted[SettingKeyDownstreamWriteTimeoutSeconds]
 	_, skipImage := omitted[SettingKeyImageDownstreamWriteTimeoutSeconds]
 	if !skipNormal || !skipImage {
@@ -504,6 +507,17 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyClaudeCodeVersionAutoSyncEnabled] = strconv.FormatBool(settings.ClaudeCodeVersionAutoSyncEnabled)
 	// SettingKeyClaudeCodeClientVersionSynced 由自动同步任务独占写入，此处不得覆盖，
 	// 否则面板保存会把同步结果清空。
+	// nil preserves the stored policy for legacy callers, while [] clears it.
+	if settings.ModelRequestLimits != nil {
+		if err := normalizeModelRequestLimits(settings.ModelRequestLimits); err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(settings.ModelRequestLimits)
+		if err != nil {
+			return nil, err
+		}
+		updates[SettingKeyModelRequestLimits] = string(raw)
+	}
 	// codex_cli_only 加固
 	updates[SettingKeyDownstreamWriteTimeoutSeconds] = strconv.Itoa(settings.DownstreamWriteTimeoutSeconds)
 	updates[SettingKeyImageDownstreamWriteTimeoutSeconds] = strconv.Itoa(settings.ImageDownstreamWriteTimeoutSeconds)

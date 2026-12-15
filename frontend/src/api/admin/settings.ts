@@ -422,6 +422,14 @@ export function deriveWeChatConnectStoredMode(
   return normalizeWeChatConnectMode(legacyMode);
 }
 
+export interface ModelRequestLimit {
+  id: string;
+  enabled: boolean;
+  models: string[];
+  window_seconds: number;
+  max_requests: number;
+}
+
 /**
  * System settings interface
  */
@@ -655,6 +663,7 @@ export interface SystemSettings {
   // Gateway forwarding behavior
   downstream_write_timeout_seconds: number;
   image_downstream_write_timeout_seconds: number;
+  model_request_limits?: ModelRequestLimit[];
   openai_ttft_mode: string;
   enable_fingerprint_unification: boolean;
   enable_metadata_passthrough: boolean;
@@ -986,6 +995,7 @@ export interface UpdateSettingsRequest {
   allow_ungrouped_key_scheduling?: boolean;
   downstream_write_timeout_seconds?: number;
   image_downstream_write_timeout_seconds?: number;
+  model_request_limits?: ModelRequestLimit[];
   openai_ttft_mode?: string;
   enable_fingerprint_unification?: boolean;
   enable_metadata_passthrough?: boolean;

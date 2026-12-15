@@ -2,6 +2,7 @@ package admin
 
 import (
 	"log/slog"
+	"reflect"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -409,6 +410,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	}
 	if before.MaxClaudeCodeVersion != after.MaxClaudeCodeVersion {
 		changed = append(changed, "max_claude_code_version")
+	}
+	if req.ModelRequestLimits != nil && !reflect.DeepEqual(before.ModelRequestLimits, after.ModelRequestLimits) {
+		changed = append(changed, service.SettingKeyModelRequestLimits)
 	}
 	if before.DownstreamWriteTimeoutSeconds != after.DownstreamWriteTimeoutSeconds {
 		changed = append(changed, "downstream_write_timeout_seconds")

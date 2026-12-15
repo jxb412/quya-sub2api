@@ -1293,6 +1293,81 @@ describe("admin SettingsView payment visible method controls", () => {
     );
   });
 
+  it("edits model request rules, keeps IDs after saving and explicitly clears the last rule", async () => {
+    const luna = { id: "luna", enabled: true, models: ["gpt-6-luna", "gpt-5.6-luna"], window_seconds: 60, max_requests: 10 };
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, model_request_limits: [{ ...luna }] });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const section = wrapper.get('[data-testid="model-request-limits"]');
+    expect(section.get<HTMLTextAreaElement>("textarea").element.value).toBe("gpt-6-luna\ngpt-5.6-luna");
+    await section.get('input[type="checkbox"]').setValue(false);
+    await section.get('[data-testid="add-model-request-limit"]').trigger("click");
+    const row = section.findAll("fieldset")[1];
+    expect(row.get<HTMLTextAreaElement>("textarea").element.value).toBe("");
+    const [windowInput, count] = row.findAll<HTMLInputElement>('input[type="number"]');
+    expect(windowInput.element.value).toBe("60");
+    expect(count.element.value).toBe("10");
+    const save = async () => {
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+    };
+    await save();
+    expect(showError).toHaveBeenLastCalledWith("admin.settings.modelRequestLimits.invalidModels");
+    await row.get("textarea").setValue(" GPT-6-LUNA ");
+    await save();
+    expect(showError).toHaveBeenLastCalledWith("admin.settings.modelRequestLimits.duplicate");
+    expect(updateSettings).not.toHaveBeenCalled();
+    await row.get("textarea").setValue(" Model-A \n\n model-B\n");
+    await windowInput.setValue(120);
+    await count.setValue(25);
+    await save();
+    const saved = updateSettings.mock.calls[0][0].model_request_limits;
+    expect(saved).toEqual([
+      { ...luna, enabled: false },
+      { id: expect.stringMatching(/^[a-zA-Z0-9_-]{1,64}$/), enabled: true, models: ["model-a", "model-b"],
+        window_seconds: 120, max_requests: 25 },
+    ]);
+    await section.get("fieldset button").trigger("click");
+    await save();
+    expect(updateSettings.mock.calls[1][0].model_request_limits).toEqual([saved[1]]);
+    await section.get("fieldset button").trigger("click");
+    await save();
+    expect(updateSettings.mock.calls[2][0].model_request_limits).toEqual([]);
+  });
+
+  it("rejects invalid rule ranges and non-exact or oversized model names", async () => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, model_request_limits: [] });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get('[data-testid="add-model-request-limit"]').trigger("click");
+    const row = wrapper.get('[data-testid="model-request-limits"] fieldset');
+    const [windowInput, count] = row.findAll('input[type="number"]');
+    const names = row.get("textarea");
+    for (const [seconds, requests, model, error] of [
+      [0, 1, "abc", "invalidWindow"],
+      [3601, 1, "abc", "invalidWindow"],
+      [1.5, 1, "abc", "invalidWindow"],
+      [60, 0, "abc", "invalidCount"],
+      [60, 10001, "abc", "invalidCount"],
+      [60, 1.1, "abc", "invalidCount"],
+      [60, 1, "gpt-*", "invalidName"],
+      [60, 1, "gpt-?", "invalidName"],
+      [60, 1, "gpt-\t", "invalidName"],
+      [60, 1, "模型".repeat(34), "modelTooLong"],
+      [60, 1, "a\nA", "duplicate"],
+      [60, 1, Array.from({ length: 101 }, (_, i) => String(i)).join("\n"), "invalidModels"],
+    ]) {
+      await windowInput.setValue(seconds);
+      await count.setValue(requests);
+      await names.setValue(model);
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(showError).toHaveBeenLastCalledWith("admin.settings.modelRequestLimits." + error);
+      expect(updateSettings).not.toHaveBeenCalled();
+    }
+  });
+
   it("loads and saves separate downstream write limits, including zero", async () => {
     getSettings.mockResolvedValueOnce({
       ...baseSettingsResponse,
@@ -1313,6 +1388,7 @@ describe("admin SettingsView payment visible method controls", () => {
       downstream_write_timeout_seconds: 121,
       image_downstream_write_timeout_seconds: 0,
     }));
+    expect(updateSettings.mock.calls[0][0]).not.toHaveProperty("model_request_limits");
   });
 
   it("defaults write limits independently and rejects invalid image timeouts", async () => {

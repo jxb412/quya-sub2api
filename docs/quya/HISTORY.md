@@ -4,6 +4,10 @@
 
 本页按 Git 中能核实的提交记录关键业务改动及其替代关系，不重复列出全部版本号回写、格式化和合并提交。文件级完整范围见[相对官方的差异清单](UPSTREAM-DIFF-MANIFEST.md)。不能把旧提交整段重新应用来“恢复自定义”：其中可能同时包含仍保留的能力与已经被撤销的行为。
 
+## 2026-12-16
+
+Q27 在网关设置增加按会员共享的模型限频，避免切换分组或 API Key 后重复获得 Luna 额度。基线 `04332cf30`，版本 `0.4.40-quya.1`。使用现有设置表和 Redis，无数据库迁移。入口为 `backend/internal/service/{model_request_limiter,setting_model_request_limits}.go`、`backend/internal/handler/model_request_limit.go`、`openai_gateway_handler.go` 及 `frontend/src/components/admin/settings/ModelRequestLimitsEditor.vue`。本地验证管理接口、旧配置保留、跨实例并发、滚动过期、HTTP 拦截、WS 三模式和内部重试。
+
 ## 2026-12-15
 
 Q26 在 OpenAI 账号中增加可选的最大输入拦截，供不同渠道分别控制发往上游的输入大小。基线 `8be63d99c`，从 `154a04948f8e` 起默认开启，未设值时使用 922,000 tokens。旧账号和新导入 JSON 都无需另存，显式关闭和自定义值优先。配置沿用 `accounts.extra`，无需迁移。入口为 `frontend/src/components/account/OpenAIInputLimitField.vue`、`backend/internal/service/account_openai_input_limit.go`、`openai_local_input_limit.go`、`openai_http_ws_policy.go`、`openai_ws_forwarder_ingress.go`、`openai_ws_v2_passthrough_adapter.go` 和 `backend/internal/repository/scheduler_cache.go`。本地通过账号新建、编辑、批量操作、调度缓存、HTTP 上限边界、心跳后拦截及三种 WS 模式首轮和续轮测试。

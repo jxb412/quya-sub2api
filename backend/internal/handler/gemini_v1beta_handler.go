@@ -431,6 +431,10 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 	if h.errorPassthroughService != nil {
 		service.BindErrorPassthroughService(c, h.errorPassthroughService)
 	}
+	if action != "countTokens" && rejectModelRequestLimit(c, h.billingCacheService, authSubject.UserID, "gemini", urlModel, reqModel, channelMapping.MappedModel) {
+		return
+	}
+
 	userReleaseFunc, err := geminiConcurrency.AcquireUserSlotWithWait(c, authSubject.UserID, authSubject.Concurrency, stream, &streamStarted)
 	if err != nil {
 		reqLog.Warn("gemini.user_slot_acquire_failed", zap.Error(err))

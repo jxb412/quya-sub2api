@@ -308,6 +308,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		ClaudeCodeClientVersion:                                settings.ClaudeCodeClientVersion,
 		ClaudeCodeClientVersionSynced:                          settings.ClaudeCodeClientVersionSynced,
 		ClaudeCodeVersionAutoSyncEnabled:                       settings.ClaudeCodeVersionAutoSyncEnabled,
+		ModelRequestLimits:                                     settings.ModelRequestLimits,
 		DownstreamWriteTimeoutSeconds:                          settings.DownstreamWriteTimeoutSeconds,
 		ImageDownstreamWriteTimeoutSeconds:                     settings.ImageDownstreamWriteTimeoutSeconds,
 		MinCodexVersion:                                        settings.MinCodexVersion,

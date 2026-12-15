@@ -261,6 +261,8 @@ type UpdateSettingsRequest struct {
 	ClaudeCodeClientVersion                *string `json:"claude_code_client_version"`
 	ClaudeCodeVersionAutoSyncEnabled       *bool   `json:"claude_code_version_auto_sync_enabled"`
 
+	ModelRequestLimits []service.ModelRequestLimitRule `json:"model_request_limits"`
+
 	// 网关下游写入超时
 	DownstreamWriteTimeoutSeconds      int `json:"downstream_write_timeout_seconds" binding:"min=0,max=3600"`
 	ImageDownstreamWriteTimeoutSeconds int `json:"image_downstream_write_timeout_seconds" binding:"min=0,max=3600"`
@@ -511,6 +513,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			response.BadRequest(c, key+" must be an integer between 0 and 3600")
 			return
 		}
+	}
+	if _, sent := sentFields[service.SettingKeyModelRequestLimits]; sent && req.ModelRequestLimits == nil {
+		response.BadRequest(c, "model_request_limits must be an array")
+		return
 	}
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
@@ -1817,6 +1823,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ClaudeCodeVersionAutoSyncEnabled
 		}(),
+		ModelRequestLimits:                 req.ModelRequestLimits,
 		DownstreamWriteTimeoutSeconds:      req.DownstreamWriteTimeoutSeconds,
 		ImageDownstreamWriteTimeoutSeconds: req.ImageDownstreamWriteTimeoutSeconds,
 		MinCodexVersion:                    strings.TrimSpace(req.MinCodexVersion),
@@ -2375,6 +2382,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		ClaudeCodeClientVersion:                                updatedSettings.ClaudeCodeClientVersion,
 		ClaudeCodeClientVersionSynced:                          updatedSettings.ClaudeCodeClientVersionSynced,
 		ClaudeCodeVersionAutoSyncEnabled:                       updatedSettings.ClaudeCodeVersionAutoSyncEnabled,
+		ModelRequestLimits:                                     updatedSettings.ModelRequestLimits,
 		DownstreamWriteTimeoutSeconds:                          updatedSettings.DownstreamWriteTimeoutSeconds,
 		ImageDownstreamWriteTimeoutSeconds:                     updatedSettings.ImageDownstreamWriteTimeoutSeconds,
 		MinCodexVersion:                                        updatedSettings.MinCodexVersion,

@@ -25,6 +25,7 @@ const oauth429TestBody = `{"error":{"code":"rate_limit_exceeded","message":"Too 
 
 type oauth429HandlerUpstream struct {
 	service.HTTPUpstream
+	billing   *service.BillingCacheService
 	mu        sync.Mutex
 	hits      []int64
 	times     []time.Time
@@ -85,6 +86,7 @@ func newOAuth429HandlerFixture(t *testing.T, configure ...func(*config.Config)) 
 	}
 	billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	t.Cleanup(billingCache.Stop)
+	upstream.billing = billingCache
 	rateLimit := service.NewRateLimitService(repo, nil, cfg, nil, nil)
 	cache := &concurrencyCacheMock{
 		acquireUserSlotFn: func(context.Context, int64, int, string) (bool, error) { return true, nil },

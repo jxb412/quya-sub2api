@@ -88,6 +88,10 @@ func (h *GatewayHandler) SystemOne(c *gin.Context) {
 	subscription, _ := middleware2.GetSubscriptionFromContext(c)
 
 	streamStarted := false
+	if rejectModelRequestLimit(c, h.billingCacheService, subject.UserID, service.APIProtocolResponses, model, channelMapping.MappedModel) {
+		return
+	}
+
 	userRelease, err := h.concurrencyHelper.AcquireUserSlotWithWait(c, subject.UserID, subject.Concurrency, false, &streamStarted)
 	if err != nil {
 		reqLog.Warn("systemone.user_slot_acquire_failed", zap.Error(err))

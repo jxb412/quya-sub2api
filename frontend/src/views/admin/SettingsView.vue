@@ -5236,6 +5236,11 @@
             </div>
           </div>
 
+          <ModelRequestLimitsEditor
+            v-if="Array.isArray(form.model_request_limits)"
+            v-model="form.model_request_limits"
+          />
+
           <!-- Gateway Forwarding Behavior -->
           <div class="card">
             <div
@@ -9033,6 +9038,8 @@ import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
 import RechargeBonusTierEditor from "@/components/admin/settings/RechargeBonusTierEditor.vue";
+import ModelRequestLimitsEditor from "@/components/admin/settings/ModelRequestLimitsEditor.vue";
+import { normalizeModelRequestLimits } from "@/components/admin/settings/modelRequestLimits";
 import {
   normalizeRechargeBonusMode,
   normalizeRechargeBonusTiers,
@@ -11325,6 +11332,11 @@ const siteBillingModeHint = computed(() =>
 async function saveSettings() {
   saving.value = true;
   try {
+    const limits = normalizeModelRequestLimits(form.model_request_limits);
+    if ("error" in limits) {
+      appStore.showError(t(`admin.settings.modelRequestLimits.${limits.error}`, limits.params));
+      return;
+    }
     if ([form.downstream_write_timeout_seconds, form.image_downstream_write_timeout_seconds]
       .some((value) => !Number.isInteger(value) || value < 0 || value > 3600)) {
       appStore.showError(t("admin.settings.gatewayForwarding.downstreamWriteTimeoutRangeError"));
@@ -11818,6 +11830,11 @@ async function saveSettings() {
       affiliate_enabled: form.affiliate_enabled,
       allow_user_view_error_requests: form.allow_user_view_error_requests,
     };
+
+    // Older servers omit the field. Only an explicit [] should clear all rules.
+    if (limits.rules !== undefined) {
+      payload.model_request_limits = limits.rules;
+    }
 
     // 仅当 openai_fast_policy_settings 已成功从后端加载时才回写，
     // 否则省略整个字段，让后端保留既有规则（含默认值）。
