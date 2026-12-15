@@ -842,10 +842,10 @@ func ProvideBillingCacheService(
 	cfg *config.Config,
 	userPlatformQuotaRepo UserPlatformQuotaRepository,
 	settings *SettingService,
-	redisClient *redis.Client,
+	counter ModelRequestCounter,
 ) *BillingCacheService {
 	svc := NewBillingCacheService(cache, userRepo, subRepo, apiKeyRepo, rpmCache, rateRepo, cfg, userPlatformQuotaRepo)
-	svc.SetModelRequestLimiter(settings, redisClient)
+	svc.SetModelRequestLimiter(settings, counter)
 	return svc
 }
 

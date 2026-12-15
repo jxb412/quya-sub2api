@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/alicebob/miniredis/v2"
 	coderws "github.com/coder/websocket"
@@ -37,7 +38,7 @@ func TestOpenAIWSModelRequestLimit(t *testing.T) {
 			settings := service.NewSettingService(&contentModerationHandlerSettingRepo{values: map[string]string{
 				service.SettingKeyModelRequestLimits: `[{"id":"test","models":["gpt-5.2"],"enabled":true,"max_requests":2,"window_seconds":60}]`,
 			}}, nil)
-			upstream.billing.SetModelRequestLimiter(settings, rdb)
+			upstream.billing.SetModelRequestLimiter(settings, repository.NewModelRequestCounter(rdb))
 			var wsRequests atomic.Int32
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := coderws.Accept(w, r, nil)

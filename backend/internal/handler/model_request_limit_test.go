@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -24,7 +25,7 @@ func TestModelRequestLimitMultiNodeRollingWindow(t *testing.T) {
 		client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
 		t.Cleanup(func() { _ = client.Close() })
 		nodes[i] = new(service.BillingCacheService)
-		nodes[i].SetModelRequestLimiter(service.NewSettingService(nil, nil), client)
+		nodes[i].SetModelRequestLimiter(service.NewSettingService(nil, nil), repository.NewModelRequestCounter(client))
 	}
 	const attempts = 30
 	result := make(chan *service.ModelRequestLimitError, attempts)
@@ -58,7 +59,7 @@ func TestModelRequestLimitHTTP(t *testing.T) {
 	_, upstream, router := newOAuth429HandlerFixture(t)
 	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr(), MaxRetries: -1})
 	t.Cleanup(func() { _ = client.Close() })
-	upstream.billing.SetModelRequestLimiter(service.NewSettingService(nil, nil), client)
+	upstream.billing.SetModelRequestLimiter(service.NewSettingService(nil, nil), repository.NewModelRequestCounter(client))
 	for range 10 {
 		require.Nil(t, upstream.billing.CheckModelRequestLimit(t.Context(), 903, "gpt-5.6-luna"))
 	}
