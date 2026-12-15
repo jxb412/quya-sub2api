@@ -206,10 +206,15 @@ func TestOpenAIGatewayService_PreservesOversizedToolOutputForUpstream(t *testing
 		newOpenAIRejectedFieldTestResponse(http.StatusOK, `{"id":"resp_ok","output":[],"usage":{"input_tokens":1,"output_tokens":1,"input_tokens_details":{"cached_tokens":0}}}`),
 	}}
 
+	account := newOpenAIRejectedFieldTestAccount()
+	if account.Extra == nil {
+		account.Extra = make(map[string]any)
+	}
+	account.Extra[OpenAIInputLimitEnabledExtraKey] = false // Verify untruncated forwarding when allowed.
 	result, err := newOpenAIRejectedFieldTestService(upstream).Forward(
 		context.Background(),
 		newOpenAIRejectedFieldTestContext(body),
-		newOpenAIRejectedFieldTestAccount(),
+		account,
 		body,
 	)
 
