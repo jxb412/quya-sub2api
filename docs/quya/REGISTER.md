@@ -1,6 +1,6 @@
 # 当前自有修改台账
 
-核对日期：2026-12-13；基线：Quya `aa664a0d06e0` + 官方 `b0d971761`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录；这些测试是复验入口，不表示每项都已完成真实上游或生产数据库验收。列出的官方身份、图像及插件框架等文件也可能是组合验证依赖，不能仅因列入本表就认定整份文件属于本地补丁；净差异另按文末清单核对。
+核对日期为 2026-12-16，合并基线为 Quya `aa664a0d06e0` 和官方 `b0d971761`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录；这些测试是复验入口，不表示每项都已完成真实上游或生产数据库验收。列出的官方身份、图像及插件框架等文件也可能是组合验证依赖，不能仅因列入本表就认定整份文件属于本地补丁；净差异另按文末清单核对。
 
 ## 入口、传输与请求内容
 
@@ -57,9 +57,11 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## Q27 按会员限制模型调用频率／保留
 
-网关设置中的“模型调用频率限制”使用已有 `settings.model_request_limits` 配置项（键值表，无迁移）。未配置时启用 Luna 规则，`gpt-6-luna` 与 `gpt-5.6-luna` 每名会员滚动 60 秒合计最多 10 次。按会员 ID 和规则 ID 共享 Redis 计数，跨分组、Key、账号和节点。可编辑和停用，显式清空列表后不恢复默认值。其他节点最多缓存 5 秒。
+网关设置中的“模型调用频率限制”在现有 `settings` 表中保存 `model_request_limits`，无需迁移。未配置时启用 Luna 规则，`gpt-6-luna` 与 `gpt-5.6-luna` 每名会员滚动 60 秒合计最多 10 次。按会员 ID 和规则 ID 共享 Redis 计数，跨分组、Key、账号和节点。可编辑和停用，显式清空列表后不恢复默认值。正常读库时，本机保存后立即生效，其他节点在 5 秒内刷新。读取配置失败时沿用上一次成功加载的规则，冷启动时还没有快照则暂时放行。
 
-客户端请求和入口已知的渠道映射按模型名精确匹配，忽略大小写。同一规则命中两次只计一次。通过限频检查即占一次，后续失败不返还，内部重试不再计数。超限返回 400，Luna 显示“Luna 调用频率受到限制”及等待秒数，匹配规则的 Redis 检查失败时返回 503。原生 WS 每个新请求独立检查。代码与测试见[功能索引](CUSTOMIZATIONS.md)。
+客户端请求和入口已知的渠道映射按模型名精确匹配，忽略大小写。同一规则命中两次只计一次。通过限频检查即占一次，后续失败不返还，内部重试不再计数。超限时直接返回 HTTP 400，附带 `Retry-After`，并提示“Luna 调用频率受到限制，请在 N 秒后重试。”已建立的原生 WS 每轮独立检查，超限发出状态 400 的错误帧后以 1008 关闭连接。本地拦截不触发上游 429 重试或切号。匹配规则的 Redis 计数检查失败时返回 503。
+
+实现见[功能索引](CUSTOMIZATIONS.md)。复验入口包括[规则有效性和快照](../../backend/internal/service/setting_model_request_limits_test.go)、[管理接口](../../backend/internal/handler/admin/setting_model_request_limits_test.go)、[三实例并发和 HTTP](../../backend/internal/handler/model_request_limit_test.go)、[WS 多轮和切号](../../backend/internal/handler/openai_gateway_ws_model_request_limit_test.go)和[设置页](../../frontend/src/views/admin/__tests__/SettingsView.spec.ts)。
 
 ## Q26 OpenAI 账号最大输入本地拦截／保留
 
@@ -100,6 +102,7 @@ Q07、Q10 的[指定 502 和 503 消息](changes/2026-12-14-oauth-retry-messages
 - Q17：`backend/migrations/253_quya_subscription_renewal_activations.sql`，续购激活回执表。
 - Q02：`backend/migrations/254_group_openai_zero_prompt_injection.sql`，`groups.openai_zero_prompt_injection`。
 - Q23：配置复用 `accounts.credentials`，运行时绑定使用 Redis，无 SQL 迁移。
-- 近期账号开关保存在既有 `accounts.extra`；今天 Q06 的两次补丁没有数据库迁移。
+- 近期账号开关保存在既有 `accounts.extra`。Q06 的两次补丁没有数据库迁移。
+- Q27 的规则保存在 `settings` 表中，计数按会员和规则 ID 保存在共享 Redis 中。不新增表或字段。
 - 以上是代码所需结构，不是任何服务器已执行迁移的证明。后续官方 SQL 编号、Ent schema 与已执行校验和需单独核对，不能改写已执行迁移来消除冲突。
 - 完整净差异路径、Ent 生成文件、发布模板及辅助文档另见 [差异清单](UPSTREAM-DIFF-MANIFEST.md)。路径存在不等于功能归属；已上游化的文件不重复列为自有实现。

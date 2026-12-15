@@ -1,12 +1,18 @@
 # Quya 修改历史与已失效方案
 
-核对日期：2026-12-14。源码整合基线为 Quya `aa664a0d06e0` 和官方 `v0.2.29` / `b0d971761`。编号对应[功能台账](REGISTER.md)。
+核对日期为 2026-12-16。源码整合基线为 Quya `aa664a0d06e0` 和官方 `v0.2.29` / `b0d971761`。编号对应[功能台账](REGISTER.md)。
 
 本页按 Git 中能核实的提交记录关键业务改动及其替代关系，不重复列出全部版本号回写、格式化和合并提交。文件级完整范围见[相对官方的差异清单](UPSTREAM-DIFF-MANIFEST.md)。不能把旧提交整段重新应用来“恢复自定义”：其中可能同时包含仍保留的能力与已经被撤销的行为。
 
 ## 2026-12-16
 
 Q27 在网关设置增加按会员共享的模型限频，避免切换分组或 API Key 后重复获得 Luna 额度。基线 `04332cf30`，版本 `0.4.40-quya.1`。使用现有设置表和 Redis，无数据库迁移。入口为 `backend/internal/service/{model_request_limiter,setting_model_request_limits}.go`、`backend/internal/handler/model_request_limit.go`、`openai_gateway_handler.go` 及 `frontend/src/components/admin/settings/ModelRequestLimitsEditor.vue`。本地验证管理接口、旧配置保留、跨实例并发、滚动过期、HTTP 拦截、WS 三模式和内部重试。
+
+Q27 的实现见 `6ddaea855`，本地超限返回 400 的调整见 `5c3ec9a29`，共享计数器见 [Redis 实现](../../backend/internal/repository/model_request_counter.go)。[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/49602011298)使用 `85d7691d453c`，生成 `0.4.40-quya.1-ctxpool.85d7691d453c`，摘要 `sha256:e0ec9024ee9b43d58b1c231e87587d3fae8f4a31df2b75fa67739e6ca1cc0c3e`。后续 `b55a188c9` 只补充两个后台设置接口的默认响应测试，未修改运行代码。见 [CI](https://github.com/jxb412/quya-sub2api/actions/runs/49605082748) 和[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/49605082778)。
+
+测试服已升级，健康检查通过，数据库迁移记录不变。隔离验收使用独立数据库、Redis 和模拟上游。同一会员跨两个分组、两把 Key 调用两个 Luna 模型，60 秒内每个模型各放行 5 次。换第三把 Key 后，第 11 次收到 HTTP 400 和 `model_rate_limit_exceeded`，`Retry-After` 为 60，上游调用数未增加。客户端收到“Luna 调用频率受到限制，请在 60 秒后重试。”切换 Chat 接口仍受限。另一会员和其他模型正常。已验证后台关闭、修改为 2 秒 1 次、窗口到期恢复、非法值拒绝和恢复默认。
+
+三台正式节点预拉并核验了同一摘要，已核对回滚版本和 Redis 实例及库号。准备完成时仍运行 `0.4.39-quya.1-ctxpool.401cecba61f2`，健康检查正常，容器未切换，重启计数均为零。限频在各节点升级后才生效。
 
 ## 2026-12-15
 

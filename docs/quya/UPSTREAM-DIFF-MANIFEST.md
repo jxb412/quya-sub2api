@@ -1,14 +1,14 @@
 # 相对官方的完整净差异路径
 
-2026-12-16 核对。官方基线为 `v0.2.29`（`b0d97176144fddc6e860a011bb43e10397650165`）。对照 Quya `04332cf302d5` 之后的本地工作树，包含 Q27、新增测试与本文档。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
+2026-12-16 核对。官方基线为 `v0.2.29`（`b0d97176144fddc6e860a011bb43e10397650165`）。对照 Quya `85d7691d453c`，包含 Q27、新增测试与本文档。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-共 629 个路径，新增 258 个、修改 371 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+共 631 个路径，新增 259 个、修改 372 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 448 |
+| 后端实现、测试与生成文件 | 450 |
 | 前端实现与测试 | 65 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
@@ -168,6 +168,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/repository/http_upstream.go](../../backend/internal/repository/http_upstream.go) |  |
 | M | [backend/internal/repository/http_upstream_body_lifecycle_test.go](../../backend/internal/repository/http_upstream_body_lifecycle_test.go) |  |
 | M | [backend/internal/repository/http_upstream_test.go](../../backend/internal/repository/http_upstream_test.go) |  |
+| A | [backend/internal/repository/model_request_counter.go](../../backend/internal/repository/model_request_counter.go) |  |
 | A | [backend/internal/repository/quya_proxy_pool_binding.go](../../backend/internal/repository/quya_proxy_pool_binding.go) |  |
 | A | [backend/internal/repository/quya_proxy_pool_binding_test.go](../../backend/internal/repository/quya_proxy_pool_binding_test.go) |  |
 | M | [backend/internal/repository/redeem_code_repo.go](../../backend/internal/repository/redeem_code_repo.go) |  |
@@ -185,6 +186,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/repository/usage_log_repo_stats.go](../../backend/internal/repository/usage_log_repo_stats.go) |  |
 | M | [backend/internal/repository/usage_log_repo_trend.go](../../backend/internal/repository/usage_log_repo_trend.go) |  |
 | M | [backend/internal/repository/user_subscription_repo.go](../../backend/internal/repository/user_subscription_repo.go) |  |
+| M | [backend/internal/repository/wire.go](../../backend/internal/repository/wire.go) |  |
 | M | [backend/internal/securityaudit/coordinator_legacy.go](../../backend/internal/securityaudit/coordinator_legacy.go) |  |
 | M | [backend/internal/securityaudit/prompt_types.go](../../backend/internal/securityaudit/prompt_types.go) |  |
 | M | [backend/internal/server/api_contract_test.go](../../backend/internal/server/api_contract_test.go) |  |
