@@ -114,6 +114,21 @@ func TestOpenAIOAuth429HandlerConcurrencyDoesNotOverrideExplicitQuotaOrRevocatio
 	}
 }
 
+func TestOpenAIOAuth429HandlerDefaultInputLimitPrecedesRetry(t *testing.T) {
+	repo, upstream, router := newOAuth429HandlerFixture(t)
+	configureOAuth429APIKeyFallbackFixture(repo, true)
+	body := `{"model":"gpt-6.3-astra","messages":[{"role":"user","content":"` + strings.Repeat(" 123", 470000) + `"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "context_length_exceeded")
+	require.Contains(t, rec.Body.String(), "922000")
+	require.Empty(t, upstream.accountHits())
+	require.Empty(t, upstream.usageLogs)
+}
+
 func TestOpenAIOAuth429HandlerLocalWSPayloadRetriesHTTPOnce(t *testing.T) {
 	body := `{"model":"gpt-5.2","stream":true,"input":"` + strings.Repeat("a", 16<<20) + `"}`
 	for _, tc := range []struct {
@@ -132,6 +147,10 @@ func TestOpenAIOAuth429HandlerLocalWSPayloadRetriesHTTPOnce(t *testing.T) {
 				ws.Enabled, ws.OAuthEnabled, ws.ModeRouterV2Enabled, ws.ResponsesWebsocketsV2 = true, true, true, true
 			})
 			configureOAuth429APIKeyFallbackFixture(repo, true)
+			// This fixture deliberately exceeds the local cap to exercise the WS byte limit.
+			for i := range repo.accounts {
+				repo.accounts[i].Extra["openai_input_limit_enabled"] = false
+			}
 			repo.accounts[0].Extra["openai_oauth_responses_websockets_v2_mode"] = "ctx_pool"
 			repo.accounts[0].Extra["openai_oauth_429_retry_enabled"] = tc.retry
 			upstream.respond = func(id int64, _ int) (int, string, string) {

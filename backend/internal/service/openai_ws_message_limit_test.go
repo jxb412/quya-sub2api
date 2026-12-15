@@ -261,6 +261,7 @@ func TestOpenAIWSPassthroughLargeFirstMessageFollowsUpstreamLimit(t *testing.T) 
 				Credentials: map[string]any{"api_key": "sk-test"},
 				Extra: map[string]any{
 					"openai_apikey_responses_websockets_v2_mode": OpenAIWSIngressModePassthrough,
+					OpenAIInputLimitEnabledExtraKey:              false, // Exercise the upstream byte limit.
 				},
 			}
 
