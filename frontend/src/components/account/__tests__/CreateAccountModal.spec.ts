@@ -258,11 +258,31 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     const payload = importCodexSessionMock.mock.calls[0]?.[0]
     expect(payload.credential_extras ?? {}).not.toHaveProperty('quya_proxy_pool')
     expect(payload.extra).not.toHaveProperty('quya_proxy_pool')
+    expect(payload.extra).not.toHaveProperty('openai_max_input_tokens')
+    expect(payload.extra).not.toHaveProperty('openai_input_limit_enabled')
     expect(payload.extra).toMatchObject({
       openai_oauth_429_retry_enabled: true,
       openai_oauth_429_retry_count: 3,
       openai_oauth_429_retry_interval_ms: 500,
       openai_oauth_429_api_key_fallback_enabled: false
+    })
+    wrapper.unmount()
+  })
+
+  it('applies the selected input token limit to an imported Codex session', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    const input = wrapper.get<HTMLInputElement>('[data-testid="openai-max-input-tokens"]')
+    expect(input.element.disabled).toBe(true)
+    expect(input.element.value).toBe('922000')
+    await wrapper.get('[data-testid="openai-input-limit-toggle"]').trigger('click')
+    await input.setValue(250000)
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Limited input')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
+    await flushPromises()
+    expect(importCodexSessionMock.mock.calls[0]?.[0]?.extra).toMatchObject({
+      openai_input_limit_enabled: true, openai_max_input_tokens: 250000
     })
     wrapper.unmount()
   })

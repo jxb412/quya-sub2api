@@ -1725,6 +1725,8 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_responses_only",
 		// 2026-11-28: preserve the account's client sync restriction in snapshots.
 		"openai_disable_sync",
+		service.OpenAIInputLimitEnabledExtraKey,
+		service.OpenAIMaxInputTokensExtraKey,
 		// 2026-11-28: forwarding must retain the opt-in upstream SSE policy.
 		"openai_sync_upstream_stream",
 		// 2026-12-02: keep account retry/fallback decisions identical when

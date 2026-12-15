@@ -63,6 +63,33 @@ func newOpenAIWSDownstreamWriteContext(controlCtx context.Context, hooks *OpenAI
 	return context.WithTimeout(writeParent, timeout)
 }
 
+func (s *OpenAIGatewayService) checkOpenAIWSInputLimit(
+	ctx context.Context, c *gin.Context, clientConn *coderws.Conn, hooks *OpenAIWSIngressHooks, account *Account, payload []byte,
+) error {
+	limit := checkOpenAIInputLimit(nil, account, payload)
+	if limit == nil {
+		return nil
+	}
+	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	event, err := json.Marshal(gin.H{
+		"type":     "error",
+		"event_id": newOpenAIFastPolicyWSEventID(),
+		"status":   http.StatusBadRequest,
+		"error": gin.H{
+			"type":    "invalid_request_error",
+			"code":    "context_length_exceeded",
+			"param":   "input",
+			"message": limit.Error(),
+		},
+	})
+	if err == nil {
+		writeCtx, cancel := newOpenAIWSDownstreamWriteContext(ctx, hooks, s.openAIWSWriteTimeout())
+		_ = clientConn.Write(writeCtx, coderws.MessageText, event)
+		cancel()
+	}
+	return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "context_length_exceeded", limit)
+}
+
 func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	ctx context.Context,
 	c *gin.Context,
@@ -825,6 +852,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					currentBridgePayload.previousResponseID != "",
 					openAIWSRawPayloadHasToolCallOutput(currentBridgePayload.payloadRaw),
 				)
+			}
+			if err := s.checkOpenAIWSInputLimit(ctx, c, clientConn, hooks, account, bridgePayloadRaw); err != nil {
+				return err
 			}
 			grokCacheIdentity := ""
 			if account.Platform == PlatformGrok {
@@ -1935,6 +1965,19 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					}
 				}
 			}
+		}
+		// Count a known parent even when WS only transmits a delta. Never
+		// attach this session's history to an unrelated or opaque parent.
+		limitPayload := currentPayload
+		if currentPreviousResponseID != "" && currentTurnReplayInputComplete && currentTurnReplayInputExists && account.OpenAIMaxInputTokens() > 0 {
+			full, err := setOpenAIWSPayloadInputSequence(currentPayload, currentTurnReplayInput, true)
+			if err != nil {
+				return fmt.Errorf("reconstruct websocket input for token limit: %w", err)
+			}
+			limitPayload = full
+		}
+		if err := s.checkOpenAIWSInputLimit(ctx, c, clientConn, hooks, account, limitPayload); err != nil {
+			return err
 		}
 		forcePreferredConn := isStrictAffinityTurn(currentPayload)
 		if sessionLease == nil {

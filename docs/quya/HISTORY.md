@@ -6,6 +6,8 @@
 
 ## 2026-12-15
 
+Q26 在 OpenAI 账号中增加可选的最大输入拦截，供不同渠道分别控制发往上游的输入大小。基线 `8be63d99c`，当前为本地工作区改动，未部署。配置沿用 `accounts.extra`，无需迁移。入口为 `frontend/src/components/account/OpenAIInputLimitField.vue`、`backend/internal/service/account_openai_input_limit.go`、`openai_local_input_limit.go`、`openai_http_ws_policy.go`、`openai_ws_forwarder_ingress.go`、`openai_ws_v2_passthrough_adapter.go` 和 `backend/internal/repository/scheduler_cache.go`。本地通过账号新建、编辑、批量操作、调度缓存、HTTP 上限边界、心跳后拦截及三种 WS 模式首轮和续轮测试。
+
 Q08 将 Codex 默认提示词中的身份描述更新为 GPT-6。见[模板和兼容性记录](changes/2026-12-15-codex-prompt.md)。
 
 ## 2026-12-14

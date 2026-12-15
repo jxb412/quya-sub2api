@@ -1271,6 +1271,14 @@
         </div>
       </div>
 
+      <OpenAIInputLimitField
+        v-if="allOpenAICodexRestrictable"
+        v-model="openAIMaxInputTokens"
+        v-model:enabled="openAIInputLimitEnabled"
+        v-model:apply="enableOpenAIMaxInputTokens"
+        bulk
+      />
+
       <!-- 2026-11-28: API-key upstream SSE preserves the client synchronous response -->
       <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1796,6 +1804,8 @@
 </template>
 
 <script setup lang="ts">
+import OpenAIInputLimitField from './OpenAIInputLimitField.vue'
+import { DEFAULT_OPENAI_INPUT_TOKENS, validOpenAIInputLimit } from '@/utils/openaiInputLimit'
 import OpenAIOAuth429PolicyFields from './OpenAIOAuth429PolicyFields.vue'
 import { readOpenAIOAuth429Policy, validOpenAIOAuth429RetryCount, validOpenAIOAuth429RetryInterval } from '@/utils/openaiOAuth429Policy'
 import OpenAIWSConnectionFields from './OpenAIWSConnectionFields.vue'
@@ -2093,6 +2103,10 @@ const enableOpenAIOAuth429RetryCount = ref(false)
 const enableOpenAIOAuth429RetryInterval = ref(false)
 const enableOpenAIOAuth429ApiKeyFallback = ref(false)
 const openAIResponsesOnlyEnabled = ref(false)
+const enableOpenAIMaxInputTokens = ref(false)
+const openAIInputLimitEnabled = ref(false)
+const openAIMaxInputTokens = ref<number | ''>(DEFAULT_OPENAI_INPUT_TOKENS)
+const applyOpenAIMaxInputTokens = computed(() => allOpenAICodexRestrictable.value && enableOpenAIMaxInputTokens.value)
 const enableOpenAIDisableSync = ref(false)
 const openAIDisableSyncEnabled = ref(false)
 const enableOpenAISyncUpstreamStream = ref(false)
@@ -2515,6 +2529,12 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     }
   }
 
+  if (applyOpenAIMaxInputTokens.value) {
+    const extra = ensureExtra()
+    extra.openai_input_limit_enabled = openAIInputLimitEnabled.value
+    if (openAIInputLimitEnabled.value) extra.openai_max_input_tokens = openAIMaxInputTokens.value
+  }
+
   // 2026-11-28: Bulk extra is a JSONB merge; false must be sent to clear the restriction.
   if (enableOpenAIDisableSync.value && allOpenAICodexRestrictable.value) {
     const extra = ensureExtra()
@@ -2657,6 +2677,11 @@ const handleSubmit = async () => {
     return
   }
 
+  if (applyOpenAIMaxInputTokens.value && openAIInputLimitEnabled.value && !validOpenAIInputLimit(openAIMaxInputTokens.value)) {
+    appStore.showError(t('admin.accounts.openai.maxInputTokensInvalid'))
+    return
+  }
+
   if (allOpenAIOAuth.value && enableOpenAIOAuth429RetryCount.value && !validOpenAIOAuth429RetryCount(openAIOAuth429Policy.retryCount)) {
     appStore.showError(t('admin.accounts.openai.oauth429RetryCountInvalid'))
     return
@@ -2711,6 +2736,7 @@ const handleSubmit = async () => {
     enableOpenAIAPIKeyWSMode.value ||
     enableUpstreamBillingAutoProbe.value ||
     enableCodexCLIOnly.value ||
+    applyOpenAIMaxInputTokens.value ||
     (enableOpenAIDisableSync.value && allOpenAICodexRestrictable.value) ||
     (enableOpenAISyncUpstreamStream.value && allOpenAIAPIKey.value) ||
     enableCodexCLIOnlyAppServer.value ||
@@ -2920,6 +2946,9 @@ watch(
       enableOpenAISyncUpstreamStream.value = false
       openAISyncUpstreamStreamEnabled.value = false
       enableOpenAIDisableSync.value = false
+      enableOpenAIMaxInputTokens.value = false
+      openAIInputLimitEnabled.value = false
+      openAIMaxInputTokens.value = DEFAULT_OPENAI_INPUT_TOKENS
       openAIDisableSyncEnabled.value = false
       openAICompactMode.value = 'auto'
       openAICompactModelMappings.value = []

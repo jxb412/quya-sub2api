@@ -182,6 +182,47 @@ describe('BulkEditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it('requires a valid input limit when enabling the check for multiple OpenAI account types', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
+    const input = wrapper.get<HTMLInputElement>('[data-testid="openai-max-input-tokens"]')
+    const toggle = wrapper.get<HTMLButtonElement>('[data-testid="openai-input-limit-toggle"]')
+    expect(toggle.element.disabled).toBe(true)
+    await wrapper.get('[data-testid="openai-max-input-tokens-apply"]').setValue(true)
+    await toggle.trigger('click')
+    expect(input.element.value).toBe('922000')
+    await input.setValue('')
+    expect(input.attributes('placeholder')).toBeUndefined()
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
+    await input.setValue(250000)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_input_limit_enabled: true, openai_max_input_tokens: 250000 }
+    })
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-max-input-tokens"]').element.disabled).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-max-input-tokens"]').element.value).toBe('922000')
+    wrapper.unmount()
+  })
+
+  it('disables the check in bulk without overwriting each saved limit', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
+    await wrapper.get('[data-testid="openai-max-input-tokens-apply"]').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], { extra: { openai_input_limit_enabled: false } })
+    wrapper.unmount()
+  })
+
+  it('hides the OpenAI input limit for mixed platforms', () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai', 'anthropic'], selectedTypes: ['apikey'] })
+    expect(wrapper.find('[data-testid="openai-max-input-tokens"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('validates and applies only selected WS dial limits across OpenAI account types', async () => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
     const rate = wrapper.get<HTMLInputElement>('#bulk-openai-ws-dial-rate')

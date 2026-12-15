@@ -80,6 +80,10 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 	if inboundErr := openAIInboundProtocolFailover(c, account); inboundErr != nil {
 		return nil, inboundErr
 	}
+	if limitErr := checkOpenAIInputLimit(c, account, body); limitErr != nil {
+		rejectOpenAIInputLimit(c, limitErr, inbound, body)
+		return nil, limitErr
+	}
 	// 2026-11-28: this explicit HTTP SSE setting takes precedence over ctx_pool
 	// for synchronous API-key requests. Native client WS and streaming clients
 	// keep their existing transport; the sync-account restriction above wins.

@@ -130,7 +130,8 @@ func newOpenAIWSUnsupportedModelSwitchError(model string) error {
 // Use the typed marker only; matching user/provider message text here could hide
 // unrelated authentication, rate-limit, or transport failures.
 func shouldReportOpenAIForwardAccountFailure(err error) bool {
-	return err != nil && !errors.Is(err, service.ErrOpenAIInvalidEncryptedContent)
+	return err != nil && !errors.Is(err, service.ErrOpenAIInvalidEncryptedContent) &&
+		!errors.Is(err, service.ErrOpenAILocalInputLimit)
 }
 
 func shouldReportOpenAIWSProxyAccountFailure(err error) bool {

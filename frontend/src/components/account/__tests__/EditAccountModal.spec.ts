@@ -517,6 +517,8 @@ describe('EditAccountModal', () => {
   })
 
   it.each([
+    ['max-input-tokens', ''], ['max-input-tokens', 0], ['max-input-tokens', -1],
+    ['max-input-tokens', 1.5], ['max-input-tokens', 10000001],
     ['ws-403-threshold', 101], ['ws-403-threshold', 0], ['ws-403-window', 600001], ['ws-403-backoff', 0.5],
     ['ws-dial-rate', 0.09], ['ws-dial-rate', 100.1], ['ws-dial-burst', 0],
     ['ws-dial-burst', 1.5], ['ws-dial-concurrent', 101], ['ws-dial-concurrent', 2.5],
@@ -526,10 +528,52 @@ describe('EditAccountModal', () => {
   ])('rejects invalid %s value %s', async (field, value) => {
     updateAccountMock.mockReset()
     const wrapper = mountModal({ ...buildAccount(), type: 'oauth', extra: { openai_oauth_responses_websockets_v2_mode: 'ctx_pool' } })
+    if (field === 'max-input-tokens') await wrapper.get('[data-testid="openai-input-limit-toggle"]').trigger('click')
     await wrapper.get(`[data-testid="openai-${field}"]`).setValue(value)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
     await flushPromises()
     expect(updateAccountMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('writes the default input limit only when explicitly enabled=%s', async enabled => {
+    const account = buildAccount()
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const input = wrapper.get<HTMLInputElement>('[data-testid="openai-max-input-tokens"]')
+    expect(input.element.disabled).toBe(true)
+    expect(input.element.value).toBe('922000')
+    if (enabled) await wrapper.get('[data-testid="openai-input-limit-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    if (enabled) {
+      expect(extra).toMatchObject({ openai_input_limit_enabled: true, openai_max_input_tokens: 922000 })
+    } else {
+      expect(extra).not.toHaveProperty('openai_input_limit_enabled')
+      expect(extra).not.toHaveProperty('openai_max_input_tokens')
+    }
+    wrapper.unmount()
+  })
+
+  it.each(['oauth', 'setup-token', 'apikey'])('keeps the saved input limit when disabling it on %s', async type => {
+    const account = { ...buildAccount(), type, extra: {
+      openai_input_limit_enabled: true, openai_max_input_tokens: 150000, custom_metadata: 'keep-me'
+    } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const input = wrapper.get<HTMLInputElement>('[data-testid="openai-max-input-tokens"]')
+    expect(input.element.value).toBe('150000')
+    expect(input.element.disabled).toBe(false)
+    await wrapper.get('[data-testid="openai-input-limit-toggle"]').trigger('click')
+    expect(input.element.disabled).toBe(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toMatchObject({
+      openai_input_limit_enabled: false, openai_max_input_tokens: 150000, custom_metadata: 'keep-me'
+    })
     wrapper.unmount()
   })
 

@@ -232,6 +232,9 @@ func NewAccountService(accountRepo AccountRepository, groupRepo GroupRepository,
 
 // Create 创建账号
 func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (*Account, error) {
+	if err := ValidateOpenAIMaxInputTokensExtra(req.Platform, req.Type, nil, req.Extra); err != nil {
+		return nil, err
+	}
 	if req.Platform == PlatformTypeSafe && req.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
 	}
@@ -378,12 +381,18 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 
 	nextExtra := account.Extra
 	if req.Extra != nil {
+		if err := ValidateOpenAIMaxInputTokensExtra(account.Platform, account.Type, account.Extra, *req.Extra); err != nil {
+			return nil, err
+		}
 		clean, err := sanitizeQuyaPoolExtra(*req.Extra)
 		if err != nil {
 			return nil, err
 		}
 		if clean != nil || len(*req.Extra) == 0 {
 			nextExtra = shallowCopyMap(clean)
+			if supportsOpenAIInputLimit(account.Platform, account.Type) {
+				preserveOpenAIRetryPolicyExtra(account.Extra, nextExtra, openAIInputLimitExtraKeys[:])
+			}
 			delete(nextExtra, OllamaCloudUsageSessionExtraKey)
 			delete(nextExtra, OllamaCloudUsageAutoRefreshExtraKey)
 			delete(nextExtra, OllamaCloudUsageSnapshotExtraKey)

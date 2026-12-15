@@ -19,6 +19,8 @@ func TestOpenAIEncryptedContentAccountFailureAttribution(t *testing.T) {
 		want bool
 	}{
 		{name: "no failure", err: nil, want: false},
+		{name: "local input rejection", err: &service.OpenAIInputLimitError{Limit: 1000}, want: false},
+		{name: "unclassified context text", err: errors.New("context_length_exceeded"), want: true},
 		{name: "classified encrypted history", err: service.ErrOpenAIInvalidEncryptedContent, want: false},
 		{name: "wrapped encrypted history", err: fmt.Errorf("response failed: %w", service.ErrOpenAIInvalidEncryptedContent), want: false},
 		{name: "unclassified matching text", err: errors.New("Encrypted function output content could not be decrypted or decoded."), want: true},

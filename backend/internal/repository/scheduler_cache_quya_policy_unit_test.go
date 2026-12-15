@@ -11,6 +11,36 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSchedulerCacheOpenAIMaxInputTokens(t *testing.T) {
+	ctx := t.Context()
+	cache := newSchedulerCacheUnit(t)
+	bucket := service.SchedulerBucket{GroupID: 26, Platform: service.PlatformOpenAI, Mode: service.SchedulerModeSingle}
+	account := service.Account{ID: 2601, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+		Extra: map[string]any{service.OpenAIInputLimitEnabledExtraKey: true, service.OpenAIMaxInputTokensExtraKey: 180000}}
+	token, err := cache.CaptureBucketWriteToken(ctx, bucket)
+	require.NoError(t, err)
+	require.NoError(t, cache.SetSnapshot(ctx, bucket, token, []service.Account{account}))
+	load := func() service.Account {
+		t.Helper()
+		rows, hit, err := cache.GetSnapshotValues(ctx, bucket)
+		require.NoError(t, err)
+		require.True(t, hit)
+		require.Len(t, rows, 1)
+		return rows[0]
+	}
+	before := load()
+	require.Equal(t, 180000, before.OpenAIMaxInputTokens())
+	account.Extra = map[string]any{service.OpenAIInputLimitEnabledExtraKey: false, service.OpenAIMaxInputTokensExtraKey: 180000}
+	require.True(t, shouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{service.OpenAIInputLimitEnabledExtraKey: false}))
+	require.True(t, shouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{service.OpenAIMaxInputTokensExtraKey: 180000}))
+	require.NoError(t, cache.SetAccount(ctx, &account))
+	after := load()
+	require.Contains(t, after.Extra, service.OpenAIMaxInputTokensExtraKey)
+	require.Equal(t, false, after.Extra[service.OpenAIInputLimitEnabledExtraKey])
+	require.Zero(t, after.OpenAIMaxInputTokens())
+	require.Equal(t, 180000, before.OpenAIMaxInputTokens())
+}
+
 func TestSchedulerCacheSnapshotPreservesQuyaWS403Policy(t *testing.T) {
 	ctx := t.Context()
 	cache := newSchedulerCacheUnit(t)

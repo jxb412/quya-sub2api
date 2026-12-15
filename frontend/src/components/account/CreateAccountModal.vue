@@ -3821,6 +3821,12 @@
         </div>
       </div>
 
+      <OpenAIInputLimitField
+        v-if="form.platform === 'openai' && (accountCategory === 'oauth-based' || accountCategory === 'apikey')"
+        v-model="openAIMaxInputTokens"
+        v-model:enabled="openAIInputLimitEnabled"
+      />
+
       <!-- 2026-11-28: API-key sync clients keep JSON while the upstream uses HTTP SSE. -->
       <div
         v-if="form.platform === 'openai' && accountCategory === 'apikey'"
@@ -4479,6 +4485,8 @@
 </template>
 
 <script setup lang="ts">
+import OpenAIInputLimitField from './OpenAIInputLimitField.vue'
+import { DEFAULT_OPENAI_INPUT_TOKENS, validOpenAIInputLimit } from '@/utils/openaiInputLimit'
 import OpenAIOAuth429PolicyFields from './OpenAIOAuth429PolicyFields.vue'
 import { readOpenAIOAuth429Policy, openAIOAuth429PolicyExtra, validOpenAIOAuth429RetryCount, validOpenAIOAuth429RetryInterval } from '@/utils/openaiOAuth429Policy'
 import OpenAIWSConnectionFields from './OpenAIWSConnectionFields.vue'
@@ -5196,6 +5204,8 @@ const openAIWSConnection = computed(() =>
   accountCategory.value === 'apikey' ? openAIAPIKeyWSConnection : openAIOAuthWSConnection
 )
 const openAIOAuth429Policy = reactive(readOpenAIOAuth429Policy())
+const openAIInputLimitEnabled = ref(false)
+const openAIMaxInputTokens = ref<number | ''>(DEFAULT_OPENAI_INPUT_TOKENS)
 const openAIResponsesOnlyEnabled = ref(false)
 // 2026-11-28: Route client non-streaming requests away from opted-in accounts.
 const openAIDisableSyncEnabled = ref(false)
@@ -5716,6 +5726,8 @@ watch(
       codexCLIOnlyAppServerEnabled.value = false
       Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
       openAIResponsesOnlyEnabled.value = false
+      openAIInputLimitEnabled.value = false
+      openAIMaxInputTokens.value = DEFAULT_OPENAI_INPUT_TOKENS
       openAIDisableSyncEnabled.value = false
       openAISyncUpstreamStreamEnabled.value = false
       codexRequestCompressionEnabled.value = false
@@ -6206,6 +6218,8 @@ const resetForm = () => {
   codexCLIOnlyAppServerEnabled.value = false
   Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
   openAIResponsesOnlyEnabled.value = false
+  openAIInputLimitEnabled.value = false
+  openAIMaxInputTokens.value = DEFAULT_OPENAI_INPUT_TOKENS
   openAIDisableSyncEnabled.value = false
   openAISyncUpstreamStreamEnabled.value = false
   codexRequestCompressionEnabled.value = false
@@ -6329,6 +6343,14 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     extra.openai_responses_only = true
   } else {
     delete extra.openai_responses_only
+  }
+  if (
+    (accountCategory.value === 'oauth-based' || accountCategory.value === 'apikey') &&
+    (openAIInputLimitEnabled.value || openAIMaxInputTokens.value !== DEFAULT_OPENAI_INPUT_TOKENS) &&
+    validOpenAIInputLimit(openAIMaxInputTokens.value)
+  ) {
+    extra.openai_input_limit_enabled = openAIInputLimitEnabled.value
+    extra.openai_max_input_tokens = openAIMaxInputTokens.value
   }
   if ((accountCategory.value === 'oauth-based' || accountCategory.value === 'apikey') && openAIDisableSyncEnabled.value) {
     extra.openai_disable_sync = true
@@ -6505,6 +6527,10 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
+  if (form.platform === 'openai' && openAIInputLimitEnabled.value && !validOpenAIInputLimit(openAIMaxInputTokens.value)) {
+    appStore.showError(t('admin.accounts.openai.maxInputTokensInvalid'))
+    return
+  }
   const poolError = supportsProxyPool(form.platform, form.type) && validateProxyPool(proxyPool.value)
   if (poolError) {
     appStore.showError(t('admin.accounts.proxyPool.' + poolError.key, { line: poolError.line ?? 0 }))

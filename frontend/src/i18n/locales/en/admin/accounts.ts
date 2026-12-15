@@ -806,6 +806,11 @@ export default {
         oauth429ApplyRetry: "Change the ordinary 429 retry switch",
         oauth429ApplyCount: "Change the ordinary 429 retry count",
         oauth429ApplyFallback: "Change the 429 API-key fallback switch",
+        inputLimitEnabled: 'Enforce input limit locally',
+        maxInputTokens: 'Input token limit',
+        applyMaxInputTokens: 'Update local input limits for selected accounts',
+        maxInputTokensDesc: 'When enabled, the gateway blocks requests whose estimated input tokens exceed the limit. Turning it off keeps the saved limit.',
+        maxInputTokensInvalid: 'Enter a whole number from 1 to 10,000,000 for the input token limit.',
         disableSync: 'Disable non-streaming requests',
         disableSyncDesc:
           'Non-streaming Responses, Chat Completions, and Messages requests (stream=false or omitted, including non-streaming compact requests) skip this account and use another eligible account in the same group. Streaming and WebSocket requests are unaffected.',

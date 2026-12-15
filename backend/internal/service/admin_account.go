@@ -575,6 +575,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if err := ValidateOpenAIMaxInputTokensExtra(input.Platform, input.Type, nil, input.Extra); err != nil {
+		return nil, err
+	}
 	if err := validateOpenAIRetryPolicyExtra(input.Platform, input.Type, input.Extra); err != nil {
 		return nil, err
 	}
@@ -706,6 +709,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if supportsOpenAIWSConnectPolicy(account.Platform, account.Type) && !supportsOpenAIWSConnectPolicy(account.Platform, effectiveType) {
 		obsoleteRetryKeys = append(obsoleteRetryKeys, openAIWSConnectPolicyExtraKeys[:]...)
 	}
+	if supportsOpenAIInputLimit(account.Platform, account.Type) && !supportsOpenAIInputLimit(account.Platform, effectiveType) {
+		obsoleteRetryKeys = append(obsoleteRetryKeys, openAIInputLimitExtraKeys[:]...)
+	}
 	if account.Platform == PlatformOllamaCloud && input.Type != "" && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("ollama_cloud accounts only support apikey credentials")
 	}
@@ -738,6 +744,12 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 		if err := validateOpenAIRetryPolicyExtra(account.Platform, effectiveType, normalizedExtra); err != nil {
 			return nil, err
+		}
+		if err := ValidateOpenAIMaxInputTokensExtra(account.Platform, effectiveType, account.Extra, normalizedExtra); err != nil {
+			return nil, err
+		}
+		if supportsOpenAIInputLimit(account.Platform, effectiveType) {
+			preserveOpenAIRetryPolicyExtra(account.Extra, normalizedExtra, openAIInputLimitExtraKeys[:])
 		}
 		// 2026-12-02: older account editors/imports omit these settings. Preserve
 		// explicit opt-outs and counts instead of silently restoring defaults.
@@ -1174,7 +1186,7 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 		return loadedAccount, nil
 	}
 	_, hasLongContextBilling := updates[openAILongContextBillingEnabledKey]
-	if hasLongContextBilling || hasOpenAIRetryPolicyExtra(updates) {
+	if hasLongContextBilling || hasOpenAIInputLimitExtra(updates) || hasOpenAIRetryPolicyExtra(updates) {
 		account, err := loadAccount()
 		if err != nil {
 			return err
@@ -1183,6 +1195,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 			return err
 		}
 		if err := validateOpenAIRetryPolicyExtra(account.Platform, account.Type, updates); err != nil {
+			return err
+		}
+		if err := ValidateOpenAIMaxInputTokensExtra(account.Platform, account.Type, account.Extra, updates); err != nil {
 			return err
 		}
 	}
@@ -1298,13 +1313,16 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 	// Validate every bulk target before writing any account; JSONB patches
 	// retain omitted retry/fallback keys and do not introduce default values.
-	if hasRetryPolicy {
+	if hasRetryPolicy || hasOpenAIInputLimitExtra(input.Extra) {
 		for _, accountID := range input.AccountIDs {
 			account, exists := targetsByID[accountID]
 			if !exists {
 				return nil, ErrAccountNotFound
 			}
 			if err := validateOpenAIRetryPolicyExtra(account.Platform, account.Type, input.Extra); err != nil {
+				return nil, err
+			}
+			if err := ValidateOpenAIMaxInputTokensExtra(account.Platform, account.Type, account.Extra, input.Extra); err != nil {
 				return nil, err
 			}
 		}
