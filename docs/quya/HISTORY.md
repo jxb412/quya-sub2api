@@ -6,7 +6,9 @@
 
 ## 2026-12-15
 
-Q26 在 OpenAI 账号中增加可选的最大输入拦截，供不同渠道分别控制发往上游的输入大小。基线 `8be63d99c`，当前为本地工作区改动，未部署。配置沿用 `accounts.extra`，无需迁移。入口为 `frontend/src/components/account/OpenAIInputLimitField.vue`、`backend/internal/service/account_openai_input_limit.go`、`openai_local_input_limit.go`、`openai_http_ws_policy.go`、`openai_ws_forwarder_ingress.go`、`openai_ws_v2_passthrough_adapter.go` 和 `backend/internal/repository/scheduler_cache.go`。本地通过账号新建、编辑、批量操作、调度缓存、HTTP 上限边界、心跳后拦截及三种 WS 模式首轮和续轮测试。
+Q26 在 OpenAI 账号中增加可选的最大输入拦截，供不同渠道分别控制发往上游的输入大小。基线 `8be63d99c`，从 `154a04948f8e` 起默认开启，未设值时使用 922,000 tokens。旧账号和新导入 JSON 都无需另存，显式关闭和自定义值优先。配置沿用 `accounts.extra`，无需迁移。入口为 `frontend/src/components/account/OpenAIInputLimitField.vue`、`backend/internal/service/account_openai_input_limit.go`、`openai_local_input_limit.go`、`openai_http_ws_policy.go`、`openai_ws_forwarder_ingress.go`、`openai_ws_v2_passthrough_adapter.go` 和 `backend/internal/repository/scheduler_cache.go`。本地通过账号新建、编辑、批量操作、调度缓存、HTTP 上限边界、心跳后拦截及三种 WS 模式首轮和续轮测试。
+
+Q26 [镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/49552736695)使用 `401cecba61f2`。后续 `70e4a9f2d9ff` 仅更新超大工具输出测试，已通过[完整 CI](https://github.com/jxb412/quya-sub2api/actions/runs/49553465423)和[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/49553465637)。三个正式节点均升级到 `0.4.39-quya.1-ctxpool.401cecba61f2`，摘要 `sha256:25e31f3537ee0074bd9f8f5939428a54ffab8fdec1829320e505f3725466b105`，健康检查正常，重启次数均为零。已逐台核对版本及账号页开关、上限和中文标题。最后一台切换时本地探测约 14 秒不可用，两个公网入口各有 7 次健康探测失败，随后各连续通过 34 次。这些计数不能换算为客户请求失败数。
 
 Q08 将 Codex 默认提示词中的身份描述更新为 GPT-6。见[模板和兼容性记录](changes/2026-12-15-codex-prompt.md)。
 
