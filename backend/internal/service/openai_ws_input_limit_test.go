@@ -53,7 +53,7 @@ func TestOpenAIWSInputLimit(t *testing.T) {
 				}
 				first := prefix + strings.Repeat(" alpha", size) + `"}]}`
 				client := dialPassthroughLifecycleClientWithPayload(t, server, first)
-				defer client.CloseNow()
+				defer func() { _ = client.CloseNow() }()
 				var wantDials, wantHTTP, wantPooledWrites int
 				if turn == "followup" {
 					nextSize := 64 // Only the combined history exceeds the limit.
