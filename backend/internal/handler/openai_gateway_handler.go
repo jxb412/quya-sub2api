@@ -3318,7 +3318,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// service as turn 1 on the same or a different account.
 	if limit := h.billingCacheService.CheckModelRequestLimit(ctx, subject.UserID, reqModel, wsRouteModel, wsForwardModel); limit != nil {
 		writeOpenAIWSModelRequestLimit(clientLifecycleCtx, c, wsConn, limit)
-		closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, limit.Code())
+		closeOpenAIClientWS(wsConn, modelLimitCloseStatus(limit), limit.Code())
 		return
 	}
 
@@ -3813,7 +3813,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				}
 				if limit := h.billingCacheService.CheckModelRequestLimit(wsAttemptCtx, subject.UserID, model, routeModel, openAIChannelForwardModel(mapping, routeModel)); limit != nil {
 					writeOpenAIWSModelRequestLimit(clientLifecycleCtx, c, wsConn, limit)
-					return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, limit.Code(), limit)
+					return service.NewOpenAIWSClientCloseError(modelLimitCloseStatus(limit), limit.Code(), limit)
 				}
 				return nil
 			},
@@ -4170,7 +4170,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			hasClientCloseErr := errors.As(err, &closeErr)
 			var modelLimit *service.ModelRequestLimitError
 			if errors.As(err, &modelLimit) {
-				closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, modelLimit.Code())
+				closeOpenAIClientWS(wsConn, modelLimitCloseStatus(modelLimit), modelLimit.Code())
 				return
 			}
 			if openAIWSIngressEndedByClient(err) {
@@ -5014,8 +5014,15 @@ func closeOpenAIWSFailoverExhausted(c *gin.Context, conn *coderws.Conn, failover
 	closeOpenAIClientWS(conn, closeStatus, message)
 }
 
+func modelLimitCloseStatus(limit *service.ModelRequestLimitError) coderws.StatusCode {
+	if limit.StatusCode() == http.StatusBadRequest {
+		return coderws.StatusPolicyViolation
+	}
+	return coderws.StatusTryAgainLater
+}
+
 func writeOpenAIWSModelRequestLimit(ctx context.Context, c *gin.Context, conn *coderws.Conn, limit *service.ModelRequestLimitError) {
-	errType := "rate_limit_error"
+	errType := "invalid_request_error"
 	if limit.StatusCode() == http.StatusServiceUnavailable {
 		errType = "server_error"
 	} else {

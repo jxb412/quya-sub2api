@@ -94,11 +94,16 @@ func TestOpenAIWSModelRequestLimit(t *testing.T) {
 				require.Equal(t, code, gjson.GetBytes(event, "error.code").String())
 				require.Positive(t, gjson.GetBytes(event, "headers.retry-after").Int())
 				_, closeErr := readOpenAIWSUserSlotTestEvent(conn)
-				require.Equal(t, coderws.StatusTryAgainLater, coderws.CloseStatus(closeErr))
+				if status == http.StatusBadRequest {
+					require.Equal(t, coderws.StatusPolicyViolation, coderws.CloseStatus(closeErr))
+					require.Equal(t, "invalid_request_error", gjson.GetBytes(event, "error.type").String())
+				} else {
+					require.Equal(t, coderws.StatusTryAgainLater, coderws.CloseStatus(closeErr))
+				}
 				require.Equal(t, selections, repo.selectorCalls())
 			}
-			deny(client, continuation, http.StatusTooManyRequests, "model_rate_limit_exceeded")
-			deny(dialOpenAIWSUserSlotTestClient(t, url), first, http.StatusTooManyRequests, "model_rate_limit_exceeded")
+			deny(client, continuation, http.StatusBadRequest, "model_rate_limit_exceeded")
+			deny(dialOpenAIWSUserSlotTestClient(t, url), first, http.StatusBadRequest, "model_rate_limit_exceeded")
 			require.NoError(t, rdb.Close())
 			deny(dialOpenAIWSUserSlotTestClient(t, url), first, http.StatusServiceUnavailable, "model_rate_limit_unavailable")
 			if mode == service.OpenAIWSIngressModeHTTPBridge {

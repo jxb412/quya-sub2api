@@ -15,8 +15,8 @@ func rejectModelRequestLimit(c *gin.Context, billing *service.BillingCacheServic
 	if err == nil {
 		return false
 	}
-	kind := "rate_limit_error"
-	if err.StatusCode() == http.StatusTooManyRequests {
+	kind := "invalid_request_error"
+	if err.StatusCode() == http.StatusBadRequest {
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 	} else {
 		kind = "server_error"
@@ -27,8 +27,8 @@ func rejectModelRequestLimit(c *gin.Context, billing *service.BillingCacheServic
 	case service.APIProtocolAnthropic:
 		payload["type"] = "error"
 	case "gemini":
-		status := "RESOURCE_EXHAUSTED"
-		if err.StatusCode() != http.StatusTooManyRequests {
+		status := "INVALID_ARGUMENT"
+		if err.StatusCode() != http.StatusBadRequest {
 			status = "UNAVAILABLE"
 		}
 		payload["error"] = gin.H{"code": err.StatusCode(), "message": err.Error(), "status": status}

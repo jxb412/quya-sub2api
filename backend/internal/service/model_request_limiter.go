@@ -40,13 +40,14 @@ return 0
 type ModelRequestLimitError struct {
 	RetryAfter  int
 	unavailable bool
+	model       string
 }
 
 func (e *ModelRequestLimitError) Error() string {
 	if e.unavailable {
 		return "Model rate limit check unavailable. Please retry shortly."
 	}
-	return fmt.Sprintf("Model request limit reached. Retry in %d seconds.", e.RetryAfter)
+	return fmt.Sprintf("%s 调用频率受到限制，请在 %d 秒后重试。", e.model, e.RetryAfter)
 }
 
 func (e *ModelRequestLimitError) Code() string {
@@ -60,7 +61,7 @@ func (e *ModelRequestLimitError) StatusCode() int {
 	if e.unavailable {
 		return http.StatusServiceUnavailable
 	}
-	return http.StatusTooManyRequests
+	return http.StatusBadRequest
 }
 
 type modelRequestLimiter struct {
@@ -102,7 +103,14 @@ func (s *BillingCacheService) CheckModelRequestLimit(ctx context.Context, userID
 		return &ModelRequestLimitError{RetryAfter: 1, unavailable: true}
 	}
 	if wait > 0 {
-		return &ModelRequestLimitError{RetryAfter: wait}
+		name := "该模型"
+		for _, model := range models {
+			switch strings.ToLower(strings.TrimSpace(model)) {
+			case "gpt-6-luna", "gpt-5.6-luna":
+				name = "Luna"
+			}
+		}
+		return &ModelRequestLimitError{RetryAfter: wait, model: name}
 	}
 	return nil
 }

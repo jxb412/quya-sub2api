@@ -37,7 +37,7 @@ func TestModelRequestLimitMultiNodeRollingWindow(t *testing.T) {
 	var accepted int
 	for range attempts {
 		if err := <-result; err != nil {
-			require.Equal(t, 429, err.StatusCode())
+			require.Equal(t, http.StatusBadRequest, err.StatusCode())
 			require.Equal(t, 60, err.RetryAfter)
 		} else {
 			accepted++
@@ -68,7 +68,9 @@ func TestModelRequestLimitHTTP(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
-		require.Equal(t, 429, rec.Code, rec.Body.String())
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "Luna 调用频率受到限制")
+		require.Contains(t, rec.Body.String(), "invalid_request_error")
 		require.NotEmpty(t, rec.Header().Get("Retry-After"))
 		require.Contains(t, rec.Body.String(), "model_rate_limit_exceeded")
 	}
