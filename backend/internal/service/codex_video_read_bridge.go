@@ -931,13 +931,12 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 				Kind:               "failover",
 				Message:            upstreamMsg,
 			})
-			_ = s.handleFailoverSideEffects(ctx, synthResp, account, respBody, upstreamModel)
-			return nil, newOpenAIUpstreamFailoverError(
-				statusErr.StatusCode(),
-				respHeaders,
-				respBody,
-				upstreamMsg,
-				false,
+			// Only file creation can use the account's normal OAuth retry budget.
+			// Once video bytes have been sent, never replay the bridge.
+			shouldDisable := s.handleFailoverSideEffects(ctx, synthResp, account, respBody, upstreamModel)
+			return nil, s.newOpenAIAccountFailoverError(
+				account, statusErr.StatusCode(), respHeaders, respBody, upstreamMsg,
+				shouldDisable, false, upstreamModel,
 			)
 		}
 		return partialResultOrNil(false), s.writeOpenAIVideoPostUploadFailure(c, runErr)

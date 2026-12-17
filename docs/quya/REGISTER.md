@@ -87,7 +87,7 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## 共享冲突热点
 
-[v0.2.30 视频桥接](changes/2026-12-17-upstream-v0.2.30.md)默认关闭。复验 Q01/Q02/Q03/Q07/Q10/Q23/Q26 时，检查 `backend/internal/service/codex_video_read_bridge_test.go` 的 `TestQuyaVideoReadPolicies`。桥接只接受直连 OAuth 非流式请求，先校验客户入口和输入上限，再走独立 HTTP 轮次，避免 ctx_pool 重放整段视频。
+[v0.2.30 视频桥接](changes/2026-12-17-upstream-v0.2.30.md)默认关闭。复验 Q01/Q02/Q03/Q07/Q10/Q23/Q26 时，检查 `backend/internal/service/codex_video_read_bridge_test.go` 的 `TestQuyaVideoReadPolicies` 和 `TestQuyaVideoReadOAuth429RetryBoundary`。桥接只接受直连 OAuth 非流式请求，先校验客户入口和输入上限，再走独立 HTTP 轮次。上传前创建文件收到普通 429 时沿用账号重试策略，上传后禁止重放整段视频。
 
 Q08 [默认提示词身份](changes/2026-12-15-codex-prompt.md)使用 GPT-6。合并上游提示词时检查默认模板、Codex 模型清单和 Astra 旧模板匹配，保留客户显式内容和零新增规则。
 

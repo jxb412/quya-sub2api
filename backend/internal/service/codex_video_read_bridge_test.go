@@ -675,6 +675,66 @@ func TestQuyaVideoReadPolicies(t *testing.T) {
 	require.True(t, called)
 }
 
+func TestQuyaVideoReadOAuth429RetryBoundary(t *testing.T) {
+	const fileID = "file-11223344556677889900aabb"
+	for _, tc := range []struct {
+		name        string
+		enabled     bool
+		afterUpload bool
+	}{
+		{name: "create", enabled: true},
+		{name: "create retries off"},
+		{name: "finalize", enabled: true, afterUpload: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &scriptedVideoUpstream{}
+			upstream.handler = func(req *http.Request, body []byte, seq int) (*http.Response, error) {
+				status := http.StatusTooManyRequests
+				payload := `{"error":{"type":"rate_limit_error","message":"retry later"}}`
+				if tc.afterUpload && seq == 0 {
+					status = http.StatusOK
+					payload = `{"file_id":"file_remote_codex_01","upload_url":"https://upload.blob.core.windows.net/videos/clip.mp4?sig=token"}`
+				} else if tc.afterUpload && seq == 1 {
+					require.Equal(t, http.MethodPut, req.Method)
+					require.Equal(t, testVideoMP4Bytes(), body)
+					status, payload = http.StatusCreated, ""
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(payload))}, nil
+			}
+			cfg := &config.Config{}
+			cfg.Gateway.CodexVideoReadBridgeEnabled = true
+			svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
+			account := newOAuthVideoAccount(88, map[string]any{
+				OpenAIOAuth429RetryEnabledExtraKey:    tc.enabled,
+				OpenAIOAuth429RetryCountExtraKey:      2,
+				OpenAIOAuth429RetryIntervalMSExtraKey: 175,
+			})
+			c, rec := newHTTPWSPolicyTestContext("/v1/responses")
+			ctx := openaivideo.WithFile(c.Request.Context(), fileID, testVideoMP4Bytes())
+			c.Request = c.Request.WithContext(ctx)
+			result, err := svc.Forward(ctx, c, account, testHostedVideoRequestJSON("gpt-6.3-astra", fileID))
+			require.Error(t, err)
+			require.Nil(t, result)
+			var failure *UpstreamFailoverError
+			if tc.afterUpload {
+				require.Len(t, upstream.snapshot(), 3)
+				require.Equal(t, http.StatusTooManyRequests, rec.Code)
+				require.False(t, errors.As(err, &failure))
+				return
+			}
+			require.Len(t, upstream.snapshot(), 1)
+			require.False(t, c.Writer.Written())
+			require.ErrorAs(t, err, &failure)
+			require.True(t, failure.IsOpenAIOAuth429Retry())
+			require.Equal(t, tc.enabled, failure.RetryableOnSameAccount)
+			if tc.enabled {
+				require.Equal(t, 2, failure.SameAccountRetryMax)
+				require.Equal(t, 175*time.Millisecond, failure.SameAccountRetryDelay)
+			}
+		})
+	}
+}
+
 func TestForwardOpenAICodexVideoReadRejectsIneligibleBeforeUpload(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
