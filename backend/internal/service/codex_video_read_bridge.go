@@ -239,7 +239,27 @@ func (s *OpenAIGatewayService) IsOpenAIOAuthRoutedToPlugin(account *Account) boo
 	return s != nil && s.pluginManager != nil && s.pluginManager.ShouldRouteOpenAIOAuth(account)
 }
 
+// VideoReadPolicy retains the upstream config and per-account opt-ins until
+// the operator saves the video controls in gateway settings.
+func (s *OpenAIGatewayService) VideoReadPolicy(ctx context.Context) VideoReadPolicy {
+	if s == nil {
+		return DefaultVideoReadPolicy()
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p := s.settingService.GetVideoReadPolicy(ctx)
+	if !p.Configured && s.cfg != nil {
+		p.Enabled = s.cfg.Gateway.CodexVideoReadBridgeEnabled
+	}
+	return p
+}
+
 func (s *OpenAIGatewayService) isCodexVideoReadBridgeEnabledForGroupID(ctx context.Context, groupID *int64) bool {
+	p := s.VideoReadPolicy(ctx)
+	if p.Configured && !p.Enabled {
+		return false
+	}
 	if s != nil && s.channelService != nil && groupID != nil {
 		ch, err := s.channelService.GetChannelForGroupStrict(ctx, *groupID)
 		if err != nil {
@@ -250,13 +270,16 @@ func (s *OpenAIGatewayService) isCodexVideoReadBridgeEnabledForGroupID(ctx conte
 			return *override
 		}
 	}
-	return s != nil && s.cfg != nil && s.cfg.Gateway.CodexVideoReadBridgeEnabled
+	return p.Enabled
 }
 
 // IsCodexVideoReadBridgeEnabled evaluates account -> channel -> global precedence
 // for OpenAI OAuth server-side video_read bridging. When account is nil, only
 // channel and global settings are consulted.
 func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabled(ctx context.Context, account *Account, apiKey *APIKey) bool {
+	if p := s.VideoReadPolicy(ctx); p.Configured && !p.Enabled {
+		return false
+	}
 	if account != nil {
 		if account.Platform != PlatformOpenAI {
 			return false
@@ -302,6 +325,9 @@ func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabledForAPIKey(ctx contex
 		return false
 	}
 	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if p := s.VideoReadPolicy(ctx); p.Configured && !p.Enabled {
 		return false
 	}
 	if s.IsCodexVideoReadBridgeEnabled(ctx, nil, apiKey) {

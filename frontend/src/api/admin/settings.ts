@@ -422,6 +422,14 @@ export function deriveWeChatConnectStoredMode(
   return normalizeWeChatConnectMode(legacyMode);
 }
 
+export interface VideoReadPolicy {
+  enabled: boolean;
+  oauth_concurrency: number;
+  user_rpm: number;
+  user_concurrency: number;
+  api_key_fallback: boolean;
+}
+
 export interface ModelRequestLimit {
   id: string;
   enabled: boolean;
@@ -664,6 +672,7 @@ export interface SystemSettings {
   downstream_write_timeout_seconds: number;
   image_downstream_write_timeout_seconds: number;
   model_request_limits?: ModelRequestLimit[];
+  video_read_policy?: VideoReadPolicy;
   openai_ttft_mode: string;
   enable_fingerprint_unification: boolean;
   enable_metadata_passthrough: boolean;
@@ -996,6 +1005,7 @@ export interface UpdateSettingsRequest {
   downstream_write_timeout_seconds?: number;
   image_downstream_write_timeout_seconds?: number;
   model_request_limits?: ModelRequestLimit[];
+  video_read_policy?: VideoReadPolicy;
   openai_ttft_mode?: string;
   enable_fingerprint_unification?: boolean;
   enable_metadata_passthrough?: boolean;

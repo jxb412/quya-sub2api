@@ -89,6 +89,11 @@ func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, se
 	if _, skip := omitted[SettingKeyModelRequestLimits]; !skip && settings.ModelRequestLimits != nil {
 		s.publishModelRequestLimits(settings.ModelRequestLimits)
 	}
+	if _, skip := omitted[SettingKeyVideoReadPolicy]; !skip && settings.VideoReadPolicy.Configured {
+		s.videoReadPolicyMu.Lock()
+		s.videoReadPolicyCache = cachedVideoReadPolicy{policy: settings.VideoReadPolicy, expires: time.Now().Add(videoReadPolicyCacheTTL)}
+		s.videoReadPolicyMu.Unlock()
+	}
 	_, skipNormal := omitted[SettingKeyDownstreamWriteTimeoutSeconds]
 	_, skipImage := omitted[SettingKeyImageDownstreamWriteTimeoutSeconds]
 	if !skipNormal || !skipImage {
@@ -517,6 +522,16 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 			return nil, err
 		}
 		updates[SettingKeyModelRequestLimits] = string(raw)
+	}
+	if policy := settings.VideoReadPolicy; policy.Configured {
+		if err := policy.validate(); err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(policy)
+		if err != nil {
+			return nil, err
+		}
+		updates[SettingKeyVideoReadPolicy] = string(raw)
 	}
 	// codex_cli_only 加固
 	updates[SettingKeyDownstreamWriteTimeoutSeconds] = strconv.Itoa(settings.DownstreamWriteTimeoutSeconds)

@@ -456,6 +456,43 @@ func (r *videoRouteUserRepo) DeductBalance(context.Context, int64, float64) erro
 
 type videoRouteStickyCache struct {
 	service.GatewayCache
+	service.VideoReadLimitStore
+}
+
+type videoRouteLimits struct {
+	users, accounts, held int
+	busyID                int64
+	userErr               error
+}
+
+func (l *videoRouteLimits) AcquireVideoReadUser(_ context.Context, _ int64, concurrency, rpm int) (func(), error) {
+	l.users++
+	if l.userErr != nil {
+		return nil, l.userErr
+	}
+	l.held++
+	return func() { l.held-- }, nil
+}
+func (l *videoRouteLimits) AcquireVideoReadAccount(_ context.Context, id int64, concurrency int) (func(), error) {
+	l.accounts++
+	if id == l.busyID {
+		return nil, service.ErrVideoReadAccountBusy
+	}
+	l.held++
+	return func() { l.held-- }, nil
+}
+
+type videoRouteSettings struct {
+	service.SettingRepository
+	raw string
+}
+
+func (v *videoRouteSettings) GetMultiple(context.Context, []string) (map[string]string, error) {
+	return map[string]string{service.SettingKeyVideoReadPolicy: v.raw}, nil
+}
+
+func (v *videoRouteSettings) GetValue(context.Context, string) (string, error) {
+	return "", service.ErrSettingNotFound
 }
 
 func (c *videoRouteStickyCache) GetSessionAccountID(context.Context, int64, string) (int64, error) {
@@ -669,6 +706,8 @@ type videoRouteHarness struct {
 type videoRouteOptions struct {
 	moderationSvc *service.ContentModerationService
 	channelSvc    *service.ChannelService
+	limits        *videoRouteLimits
+	policy        string
 }
 
 func newVideoRouteHarness(t *testing.T, bridgeEnabled bool, groupPlatform string, accounts []service.Account, opts ...videoRouteOptions) *videoRouteHarness {
@@ -747,10 +786,17 @@ func newVideoRouteHarness(t *testing.T, bridgeEnabled bool, groupPlatform string
 		upstream, deferred, nil, nil, nil, nil, nil, nil, opt.channelSvc, pricingResolver,
 		compositeResolver, nil, nil,
 	)
+	if opt.limits == nil {
+		opt.limits = &videoRouteLimits{}
+	}
+	var settings *service.SettingService
+	if opt.policy != "" {
+		settings = service.NewSettingService(&videoRouteSettings{raw: opt.policy}, cfg)
+	}
 	openAIGateway := service.NewOpenAIGatewayService(
-		accountRepo, nil, nil, &videoRouteUserRepo{}, nil, rateRepo, &videoRouteStickyCache{},
+		accountRepo, nil, nil, &videoRouteUserRepo{}, nil, rateRepo, &videoRouteStickyCache{VideoReadLimitStore: opt.limits},
 		cfg, nil, concurrencyService, billingService, nil, billingCache, upstream, deferred,
-		nil, nil, pricingResolver, opt.channelSvc, nil, nil, &videoRouteQuotaRepo{},
+		nil, nil, pricingResolver, opt.channelSvc, nil, settings, &videoRouteQuotaRepo{},
 	)
 	t.Cleanup(openAIGateway.CloseOpenAIWSPool)
 
@@ -1110,9 +1156,94 @@ func TestGatewayVideoReadCompositePoolNarrowsToOpenAIOAuth(t *testing.T) {
 	require.NotContains(t, wDisabled.Body.String(), "has no OpenAI account in this composite group to support video_read")
 }
 
+func TestGatewayVideoReadQuyaLimitsAndAPIKeyFallback(t *testing.T) {
+	const policy = `{"enabled":true,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":true}`
+	const remoteID = "file-11223344556677889900aabb"
+	run := func(t *testing.T, h *videoRouteHarness) *httptest.ResponseRecorder {
+		t.Helper()
+		upload := httptest.NewRecorder()
+		h.router.ServeHTTP(upload, buildMultipartMP4Request(t, "/v1/files", "sk-video-alice", routeTestMP4Bytes()))
+		require.Equal(t, http.StatusOK, upload.Code, upload.Body.String())
+		id := gjson.GetBytes(upload.Body.Bytes(), "id").String()
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{
+			"model":"gpt-5.4","tools":[{"type":"video_read","execution":"server"}],
+			"input":[{"role":"user","type":"message","content":[{"type":"input_text","text":"Inspect this video."},
+			{"type":"input_video_reference","execution":"server","file_id":"`+id+`"}]}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer sk-video-alice")
+		w := httptest.NewRecorder()
+		h.router.ServeHTTP(w, req)
+		return w
+	}
+	origin := newOAuthVideoTestAccount(301, 1, nil)
+	origin.Extra = map[string]any{service.OpenAIOAuth429RetryCountExtraKey: 2, service.OpenAIOAuth429RetryIntervalMSExtraKey: 0}
+	key := newOAuthVideoTestAccount(303, 2, nil)
+	key.Type = service.AccountTypeAPIKey
+	key.Credentials = map[string]any{"api_key": "sk-video-test", "base_url": "https://api.example.com"}
+	accounts := []service.Account{origin, key}
+	t.Run("pre-upload retries once per budget then same-group key reuploads and cleans up", func(t *testing.T) {
+		limits := &videoRouteLimits{}
+		h := newVideoRouteHarness(t, false, service.PlatformOpenAI, accounts, videoRouteOptions{limits: limits, policy: policy})
+		h.upstream.customReply = func(accountID int64, req *http.Request, body []byte) *http.Response {
+			code, raw := http.StatusOK, ""
+			switch req.Method + " " + req.URL.Path {
+			case "POST /backend-api/files":
+				require.Equal(t, int64(301), accountID)
+				code, raw = http.StatusTooManyRequests, `{"error":{"message":"rate limited before upload"}}`
+			case "POST /v1/files":
+				require.Equal(t, int64(303), accountID)
+				require.True(t, bytes.Contains(body, routeTestMP4Bytes()))
+				raw = `{"id":"` + remoteID + `","object":"file","purpose":"user_data"}`
+			case "POST /v1/responses":
+				require.Equal(t, remoteID, gjson.GetBytes(body, "input.0.content.1.file_id").String())
+				raw = `{"id":"resp_video","object":"response","model":"gpt-5.4","status":"completed","output":[{"type":"video_read_call","status":"completed"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`
+			case "DELETE /v1/files/" + remoteID:
+				raw = `{"deleted":true}`
+			default:
+				t.Fatalf("unexpected video request %s %s", req.Method, req.URL.Path)
+			}
+			return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(raw))}
+		}
+		w := run(t, h)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Equal(t, "done", gjson.GetBytes(w.Body.Bytes(), "output.1.content.0.text").String())
+		var ids []int64
+		for _, call := range h.upstream.snapshot() {
+			ids = append(ids, call.accountID)
+		}
+		require.Equal(t, []int64{301, 301, 301, 303, 303, 303}, ids)
+		require.Equal(t, 1, limits.users)
+		require.Equal(t, 1, limits.accounts)
+		require.Zero(t, limits.held)
+	})
+	for _, tc := range []struct {
+		name   string
+		err    error
+		busy   int64
+		status int
+	}{
+		{"user rate", service.ErrVideoReadUserRPM, 0, 429},
+		{"user concurrency", service.ErrVideoReadUserBusy, 0, 429},
+		{"unavailable", service.ErrVideoReadLimitsUnavailable, 0, 503},
+		{"busy OAuth never triggers API fallback", nil, 301, 429},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := &videoRouteLimits{busyID: tc.busy, userErr: tc.err}
+			h := newVideoRouteHarness(t, false, service.PlatformOpenAI, accounts, videoRouteOptions{limits: limits, policy: policy})
+			w := run(t, h)
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			require.Empty(t, h.upstream.snapshot())
+			require.Zero(t, limits.held)
+		})
+	}
+}
+
 func TestGatewayVideoReadFailoverBoundaryPreVsPostUpload(t *testing.T) {
 	t.Run("pre-upload 429 on file create fails over to second oauth account", func(t *testing.T) {
 		acc1 := newOAuthVideoTestAccount(301, 1, nil)
+		// Preserve the upstream immediate-switch case. A separate case below
+		// covers Quya retries enabled and switching to a compatible provider.
+		acc1.Extra = map[string]any{service.OpenAIOAuth429RetryEnabledExtraKey: false, service.OpenAIOAuth429APIKeyFallbackEnabledExtraKey: true}
 		acc2 := newOAuthVideoTestAccount(302, 2, nil)
 		h := newVideoRouteHarness(t, true, service.PlatformOpenAI, []service.Account{acc1, acc2})
 

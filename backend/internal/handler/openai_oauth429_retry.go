@@ -19,6 +19,7 @@ var errOpenAIOAuthRetryAuditBlocked = errors.New("openai oauth retry rejected by
 // attempt and the whole API-key phase gets at most two attempts. Never let an
 // API-key pool's own retry setting reopen this budget or return to OAuth.
 type openAIOAuth429AccountPolicyState struct {
+	videoRead      bool
 	apiKeyOnly     bool
 	apiKeyPhase    bool
 	apiKeyAttempts int
@@ -39,7 +40,9 @@ func (s *openAIOAuth429AccountPolicyState) observe(account *service.Account, fai
 		return
 	}
 	s.lastFailure = failure
-	if failure.StatusCode == http.StatusTooManyRequests && account.OpenAIOAuth429APIKeyFallbackEnabled() {
+	// A staged video needs a compatible files endpoint. Its dedicated policy
+	// is evaluated only after the last pre-upload attempt in Responses.
+	if !s.videoRead && failure.StatusCode == http.StatusTooManyRequests && account.OpenAIOAuth429APIKeyFallbackEnabled() {
 		s.apiKeyOnly = true
 	}
 }

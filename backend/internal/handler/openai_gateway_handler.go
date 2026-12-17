@@ -810,7 +810,17 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	needsResponses := nativeV2 || legacyCompact
 	requiredCapability := openAIResponsesRequiredCapabilityForRequest(imageIntent, needsResponses, requestPlatform)
 	requiredTransport := service.OpenAIUpstreamTransportAny
+	var videoPolicy service.VideoReadPolicy
+	var videoAccountBusy bool
 	if videoRead {
+		videoPolicy = h.gatewayService.VideoReadPolicy(c.Request.Context())
+		releaseUser, limitErr := h.gatewayService.AcquireVideoReadUser(c.Request.Context(), subject.UserID, videoPolicy)
+		if limitErr != nil {
+			h.rejectVideoReadLimit(c, limitErr)
+			return
+		}
+		defer releaseUser()
+		oauth429AccountPolicy.videoRead = true
 		requiredCapability = service.OpenAIEndpointCapabilityCodexVideoRead
 		requiredTransport = service.OpenAIUpstreamTransportHTTPSSE
 	}
@@ -873,6 +883,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)),
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
+			if videoRead && lastFailoverErr == nil && videoAccountBusy {
+				h.rejectVideoReadLimit(c, service.ErrVideoReadAccountBusy)
+				return
+			}
 			if videoRead && lastFailoverErr == nil && videoSkippedIncompatible {
 				h.handleStreamingAwareError(c, http.StatusUnprocessableEntity, "invalid_request_error", openaivideo.ErrUnsupported.Error(), streamStarted)
 				return
@@ -976,6 +990,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			return
 		}
 		bindContentModerationAccountScope(c, account)
+		if videoRead && oauth429AccountPolicy.apiKeyPhase && h.videoRequiresLocalFrames(c, apiKey, subject, reqModel) {
+			releaseCompositePoolSelection(selection)
+			h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
+			return
+		}
 		if decision := h.checkSecurityAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIResponses, reqModel, body); securityAuditAccountPlanPending(decision) {
 			failedAccountIDs[account.ID] = struct{}{}
 			if selection.ReleaseFunc != nil {
@@ -1124,6 +1143,14 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				forwardCtx = attemptPolicy.AttemptCtx
 			}
 			if videoRead {
+				if !oauth429AccountPolicy.apiKeyPhase {
+					releaseVideo, limitErr := h.gatewayService.AcquireVideoReadAccount(forwardCtx, account.ID, videoPolicy)
+					if limitErr != nil {
+						videoSlotErr = limitErr
+						return nil, limitErr
+					}
+					defer releaseVideo()
+				}
 				workingLease, leaseErr := h.gatewayService.VideoStore().AcquireWorkingLease()
 				if leaseErr != nil {
 					videoSlotErr = leaseErr
@@ -1146,6 +1173,13 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			})
 		}()
 		if videoSlotErr != nil {
+			if errors.Is(videoSlotErr, service.ErrVideoReadAccountBusy) {
+				// Skip a busy account without treating it as an upstream 429,
+				// reducing its health, or counting a second user admission.
+				videoAccountBusy = true
+				failedAccountIDs[account.ID] = struct{}{}
+				continue
+			}
 			h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "server_error", videoSlotErr.Error(), streamStarted)
 			return
 		}
@@ -1308,6 +1342,13 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
+					}
+					if videoRead && videoPolicy.APIKeyFallback && failoverErr.IsOpenAIOAuth429Retry() &&
+						!h.videoRequiresLocalFrames(c, apiKey, subject, reqModel) {
+						// Only pre-upload file creation can return this failover.
+						// The same group must provide both Files and Responses.
+						oauth429AccountPolicy.apiKeyOnly = true
+						requiredCapability = service.OpenAIEndpointCapabilityResponses
 					}
 					failoverSwitchFields := []zap.Field{
 						zap.Int64("account_id", account.ID),

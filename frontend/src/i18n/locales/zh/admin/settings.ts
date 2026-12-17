@@ -521,6 +521,16 @@ export default {
         saved: 'OpenCode Go 用量刷新设置已保存',
         saveFailed: '保存 OpenCode Go 用量刷新设置失败'
       },
+      videoReadPolicy: {
+        title: '视频识别（video_read）',
+        description: '首次修改并保存本卡片后，此开关控制全站视频识别。关闭后，单独开启的账号和渠道也无法使用。每位会员的所有 Key 共享限额，一次视频分析只计一次。',
+        oauth_concurrency: '单个 OAuth 账号视频并发',
+        user_rpm: '单个会员每分钟视频分析次数',
+        user_concurrency: '单个会员视频并发',
+        fallback: '视频 429 切换 API Key',
+        fallbackHint: '仅当 OAuth 创建文件遇到普通 429 且原账号重试用尽时，才将原视频上传至同组支持 /v1/files 和 /v1/responses 视频识别的 HTTPS 渠道。已开始上传或需本地抽帧审核时不切换。',
+        invalidLimit: '视频并发和每分钟分析次数须为 1 到 1,000 的整数。',
+      },
       modelRequestLimits: {
         title: '模型调用频率限制',
         description: '适用于所有分组和会员。每位会员单独计数，其所有 API Key 调用同一条规则中的模型时共享次数。每次请求都按最近一段时间内的调用次数判断是否超限。',

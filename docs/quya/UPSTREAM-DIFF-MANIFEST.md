@@ -2,14 +2,14 @@
 
 2026-12-17 核对。官方基线为 `v0.2.30`（`bbdd6de93857a7c3c1a678488f9a963ba4406896`）。对照 Quya 从 `4ef0c3489` 合入该版本后的[源码与合并记录](changes/2026-12-17-upstream-v0.2.30.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-共 635 个路径，新增 260 个、修改 375 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+共 647 个路径，新增 269 个、修改 378 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 453 |
-| 前端实现与测试 | 65 |
+| 后端实现、测试与生成文件 | 464 |
+| 前端实现与测试 | 66 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
 | 文档 | 52 |
@@ -62,6 +62,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/admin/setting_handler_update.go](../../backend/internal/handler/admin/setting_handler_update.go) |  |
 | A | [backend/internal/handler/admin/setting_model_request_limits_test.go](../../backend/internal/handler/admin/setting_model_request_limits_test.go) |  |
 | A | [backend/internal/handler/admin/setting_subscription_reset_test.go](../../backend/internal/handler/admin/setting_subscription_reset_test.go) |  |
+| A | [backend/internal/handler/admin/setting_video_read_policy_test.go](../../backend/internal/handler/admin/setting_video_read_policy_test.go) |  |
 | A | [backend/internal/handler/admin/subscription_renewal_activation.go](../../backend/internal/handler/admin/subscription_renewal_activation.go) |  |
 | A | [backend/internal/handler/admin/subscription_renewal_activation_test.go](../../backend/internal/handler/admin/subscription_renewal_activation_test.go) |  |
 | M | [backend/internal/handler/admin/usage_query_cache.go](../../backend/internal/handler/admin/usage_query_cache.go) |  |
@@ -109,6 +110,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/handler/openai_quya_merge_metered_replay_test.go](../../backend/internal/handler/openai_quya_merge_metered_replay_test.go) |  |
 | A | [backend/internal/handler/openai_standalone_context_test.go](../../backend/internal/handler/openai_standalone_context_test.go) |  |
 | A | [backend/internal/handler/openai_up027_policy_merge_test.go](../../backend/internal/handler/openai_up027_policy_merge_test.go) |  |
+| M | [backend/internal/handler/openai_video_files.go](../../backend/internal/handler/openai_video_files.go) |  |
 | M | [backend/internal/handler/openai_ws_current_turn_replay_failover_test.go](../../backend/internal/handler/openai_ws_current_turn_replay_failover_test.go) |  |
 | M | [backend/internal/handler/security_audit_helper.go](../../backend/internal/handler/security_audit_helper.go) |  |
 | M | [backend/internal/handler/setting_handler.go](../../backend/internal/handler/setting_handler.go) |  |
@@ -186,7 +188,10 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/repository/usage_log_repo_stats.go](../../backend/internal/repository/usage_log_repo_stats.go) |  |
 | M | [backend/internal/repository/usage_log_repo_trend.go](../../backend/internal/repository/usage_log_repo_trend.go) |  |
 | M | [backend/internal/repository/user_subscription_repo.go](../../backend/internal/repository/user_subscription_repo.go) |  |
+| A | [backend/internal/repository/video_read_limits.go](../../backend/internal/repository/video_read_limits.go) |  |
+| A | [backend/internal/repository/video_read_limits_test.go](../../backend/internal/repository/video_read_limits_test.go) |  |
 | M | [backend/internal/repository/wire.go](../../backend/internal/repository/wire.go) |  |
+| M | [backend/internal/securityaudit/coordinator.go](../../backend/internal/securityaudit/coordinator.go) |  |
 | M | [backend/internal/securityaudit/coordinator_legacy.go](../../backend/internal/securityaudit/coordinator_legacy.go) |  |
 | M | [backend/internal/securityaudit/prompt_types.go](../../backend/internal/securityaudit/prompt_types.go) |  |
 | M | [backend/internal/server/api_contract_test.go](../../backend/internal/server/api_contract_test.go) |  |
@@ -201,6 +206,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/server/routes/admin.go](../../backend/internal/server/routes/admin.go) |  |
 | M | [backend/internal/server/routes/gateway_composite_pool_continuation_test.go](../../backend/internal/server/routes/gateway_composite_pool_continuation_test.go) |  |
 | M | [backend/internal/server/routes/gateway_composite_pool_policy_test.go](../../backend/internal/server/routes/gateway_composite_pool_policy_test.go) |  |
+| M | [backend/internal/server/routes/gateway_video_read_test.go](../../backend/internal/server/routes/gateway_video_read_test.go) |  |
 | A | [backend/internal/server/routes/subscription_reset_guard.go](../../backend/internal/server/routes/subscription_reset_guard.go) |  |
 | A | [backend/internal/server/routes/subscription_reset_guard_test.go](../../backend/internal/server/routes/subscription_reset_guard_test.go) |  |
 | M | [backend/internal/server/routes/user.go](../../backend/internal/server/routes/user.go) |  |
@@ -401,6 +407,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/openai_upstream_connection_reset.go](../../backend/internal/service/openai_upstream_connection_reset.go) |  |
 | A | [backend/internal/service/openai_upstream_connection_reset_quya_test.go](../../backend/internal/service/openai_upstream_connection_reset_quya_test.go) |  |
 | M | [backend/internal/service/openai_upstream_transport_error.go](../../backend/internal/service/openai_upstream_transport_error.go) |  |
+| A | [backend/internal/service/openai_video_api_fallback.go](../../backend/internal/service/openai_video_api_fallback.go) |  |
+| A | [backend/internal/service/openai_video_api_fallback_test.go](../../backend/internal/service/openai_video_api_fallback_test.go) |  |
 | M | [backend/internal/service/openai_ws_additional_tools_ids_test.go](../../backend/internal/service/openai_ws_additional_tools_ids_test.go) |  |
 | M | [backend/internal/service/openai_ws_client.go](../../backend/internal/service/openai_ws_client.go) |  |
 | A | [backend/internal/service/openai_ws_connect_policy.go](../../backend/internal/service/openai_ws_connect_policy.go) |  |
@@ -456,6 +464,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/setting_subscription_reset.go](../../backend/internal/service/setting_subscription_reset.go) |  |
 | A | [backend/internal/service/setting_subscription_reset_test.go](../../backend/internal/service/setting_subscription_reset_test.go) |  |
 | M | [backend/internal/service/setting_update.go](../../backend/internal/service/setting_update.go) |  |
+| A | [backend/internal/service/setting_video_read_policy.go](../../backend/internal/service/setting_video_read_policy.go) |  |
+| A | [backend/internal/service/setting_video_read_policy_test.go](../../backend/internal/service/setting_video_read_policy_test.go) |  |
 | M | [backend/internal/service/settings_view.go](../../backend/internal/service/settings_view.go) |  |
 | A | [backend/internal/service/subscription_auto_reset_disabled_test.go](../../backend/internal/service/subscription_auto_reset_disabled_test.go) |  |
 | M | [backend/internal/service/subscription_daily_midnight_reset_test.go](../../backend/internal/service/subscription_daily_midnight_reset_test.go) |  |
@@ -474,6 +484,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/upstream_protocol_routing.go](../../backend/internal/service/upstream_protocol_routing.go) |  |
 | M | [backend/internal/service/user_service_test.go](../../backend/internal/service/user_service_test.go) |  |
 | M | [backend/internal/service/user_subscription_daily_quota_test.go](../../backend/internal/service/user_subscription_daily_quota_test.go) |  |
+| A | [backend/internal/service/video_read_limits.go](../../backend/internal/service/video_read_limits.go) |  |
 | M | [backend/internal/service/wire.go](../../backend/internal/service/wire.go) |  |
 | M | [backend/internal/setup/setup.go](../../backend/internal/setup/setup.go) |  |
 | M | [backend/internal/setup/setup_test.go](../../backend/internal/setup/setup_test.go) |  |
@@ -508,6 +519,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [frontend/src/components/account/accountProxyPool.ts](../../frontend/src/components/account/accountProxyPool.ts) |  |
 | M | [frontend/src/components/admin/AdminComplianceDialog.vue](../../frontend/src/components/admin/AdminComplianceDialog.vue) |  |
 | A | [frontend/src/components/admin/settings/ModelRequestLimitsEditor.vue](../../frontend/src/components/admin/settings/ModelRequestLimitsEditor.vue) |  |
+| A | [frontend/src/components/admin/settings/VideoReadPolicyEditor.vue](../../frontend/src/components/admin/settings/VideoReadPolicyEditor.vue) |  |
 | A | [frontend/src/components/admin/settings/modelRequestLimits.ts](../../frontend/src/components/admin/settings/modelRequestLimits.ts) |  |
 | A | [frontend/src/components/admin/usage/UsageBreakdownPanel.vue](../../frontend/src/components/admin/usage/UsageBreakdownPanel.vue) |  |
 | A | [frontend/src/components/admin/usage/UsageKeyMultiSelect.vue](../../frontend/src/components/admin/usage/UsageKeyMultiSelect.vue) |  |

@@ -28,6 +28,12 @@ func NewCoordinator(legacy LegacyEngine, prompt PromptEngine) *Coordinator {
 	return &Coordinator{legacy: legacy, prompt: prompt}
 }
 
+// PromptAuditEnabled reports whether subsequent video turns must be visible
+// to the local prompt engine, including asynchronous checks.
+func (c *Coordinator) PromptAuditEnabled() bool {
+	return c != nil && c.prompt != nil && c.prompt.EffectiveMode() != ModeOff
+}
+
 func (c *Coordinator) Check(ctx context.Context, req Request) Decision {
 	if c == nil {
 		return allowDecision(nil, nil)

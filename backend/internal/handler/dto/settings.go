@@ -223,6 +223,7 @@ type SystemSettings struct {
 	ClaudeCodeVersionAutoSyncEnabled       bool   `json:"claude_code_version_auto_sync_enabled"`
 
 	ModelRequestLimits []service.ModelRequestLimitRule `json:"model_request_limits"`
+	VideoReadPolicy    service.VideoReadPolicy         `json:"video_read_policy"`
 
 	// 网关下游写入超时
 	DownstreamWriteTimeoutSeconds      int `json:"downstream_write_timeout_seconds"`

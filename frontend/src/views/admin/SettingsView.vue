@@ -5240,6 +5240,11 @@
             v-if="Array.isArray(form.model_request_limits)"
             v-model="form.model_request_limits"
           />
+          <VideoReadPolicyEditor
+            v-if="form.video_read_policy"
+            v-model="form.video_read_policy"
+            @update:model-value="videoPolicyEdited = true"
+          />
 
           <!-- Gateway Forwarding Behavior -->
           <div class="card">
@@ -9039,6 +9044,7 @@ import BackupSettings from "@/views/admin/BackupView.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
 import RechargeBonusTierEditor from "@/components/admin/settings/RechargeBonusTierEditor.vue";
 import ModelRequestLimitsEditor from "@/components/admin/settings/ModelRequestLimitsEditor.vue";
+import VideoReadPolicyEditor from "@/components/admin/settings/VideoReadPolicyEditor.vue";
 import { normalizeModelRequestLimits } from "@/components/admin/settings/modelRequestLimits";
 import {
   normalizeRechargeBonusMode,
@@ -11055,11 +11061,17 @@ const claudeSyncedVersionLabel = computed(() => {
   });
 });
 
+// An unconfigured server may inherit account and channel overrides. Only
+// editing the video card should turn its displayed defaults into a master policy.
+const videoPolicyEdited = ref(false);
+
 async function loadSettings() {
   loading.value = true;
   loadFailed.value = false;
   try {
     const settings = await adminAPI.settings.getSettings();
+    videoPolicyEdited.value = false;
+    form.video_read_policy = settings.video_read_policy;
     settings.payment_load_balance_strategy =
       settings.payment_load_balance_strategy || "round-robin";
     // Only assign non-null values from backend (null means unconfigured, keep defaults)
@@ -11333,6 +11345,13 @@ async function saveSettings() {
   saving.value = true;
   try {
     const limits = normalizeModelRequestLimits(form.model_request_limits);
+    const video = form.video_read_policy;
+    if (videoPolicyEdited.value && video &&
+      [video.oauth_concurrency, video.user_rpm, video.user_concurrency]
+        .some((n) => !Number.isInteger(n) || n < 1 || n > 1000)) {
+      appStore.showError(t("admin.settings.videoReadPolicy.invalidLimit"));
+      return;
+    }
     if ("error" in limits) {
       appStore.showError(t(`admin.settings.modelRequestLimits.${limits.error}`, limits.params));
       return;
@@ -11835,6 +11854,9 @@ async function saveSettings() {
     if (limits.rules !== undefined) {
       payload.model_request_limits = limits.rules;
     }
+    if (videoPolicyEdited.value && video) {
+      payload.video_read_policy = { ...video };
+    }
 
     // 仅当 openai_fast_policy_settings 已成功从后端加载时才回写，
     // 否则省略整个字段，让后端保留既有规则（含默认值）。
@@ -11877,6 +11899,7 @@ async function saveSettings() {
     const updated = await settingsStepUp.run(() =>
       adminAPI.settings.updateSettings(payload),
     );
+    videoPolicyEdited.value = false;
     for (const [key, value] of Object.entries(updated)) {
       if (key === "openai_fast_policy_settings") continue;
       if (value !== null && value !== undefined) {

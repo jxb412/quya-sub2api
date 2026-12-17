@@ -1293,6 +1293,54 @@ describe("admin SettingsView payment visible method controls", () => {
     );
   });
 
+  it("preserves inherited video settings until edited and saves both explicit switches", async () => {
+    const initial = { enabled: false, oauth_concurrency: 1, user_rpm: 1, user_concurrency: 1, api_key_fallback: false };
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_read_policy: initial });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const section = wrapper.get('[data-testid="video-read-policy"]');
+    const save = async () => {
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+    };
+    const [enabled, fallback] = section.findAll<HTMLInputElement>('input[type="checkbox"]');
+    expect(enabled.element.checked).toBe(false);
+    expect(fallback.element.checked).toBe(false);
+    await save();
+    expect(updateSettings.mock.calls[0][0]).not.toHaveProperty("video_read_policy");
+    await enabled.setValue(true);
+    await fallback.setValue(true);
+    await section.get('input[name="oauth_concurrency"]').setValue(2);
+    await section.get('input[name="user_rpm"]').setValue(10);
+    await section.get('input[name="user_concurrency"]').setValue(3);
+    await save();
+    const custom = { enabled: true, oauth_concurrency: 2, user_rpm: 10, user_concurrency: 3, api_key_fallback: true };
+    expect(updateSettings.mock.calls[1][0].video_read_policy).toEqual(custom);
+    await enabled.setValue(false);
+    await fallback.setValue(false);
+    await save();
+    expect(updateSettings.mock.calls[2][0].video_read_policy).toEqual({ ...custom, enabled: false, api_key_fallback: false });
+  });
+
+  it("rejects invalid video limits before saving", async () => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_read_policy: {
+      enabled: true, oauth_concurrency: 1, user_rpm: 1, user_concurrency: 1, api_key_fallback: false,
+    } });
+    const wrapper = mountView();
+    await flushPromises();
+    for (const input of wrapper.get('[data-testid="video-read-policy"]').findAll('input[type="number"]')) {
+      for (const n of [0, 1.2, 1001, ""]) {
+        await input.setValue(n);
+        await wrapper.get("form").trigger("submit.prevent");
+        await flushPromises();
+        expect(showError).toHaveBeenLastCalledWith("admin.settings.videoReadPolicy.invalidLimit");
+      }
+      await input.setValue(1);
+    }
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
   it("edits model request rules, keeps IDs after saving and explicitly clears the last rule", async () => {
     const luna = { id: "luna", enabled: true, models: ["gpt-6-luna", "gpt-5.6-luna"], window_seconds: 60, max_requests: 10 };
     getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, model_request_limits: [{ ...luna }] });
@@ -1389,6 +1437,8 @@ describe("admin SettingsView payment visible method controls", () => {
       image_downstream_write_timeout_seconds: 0,
     }));
     expect(updateSettings.mock.calls[0][0]).not.toHaveProperty("model_request_limits");
+    expect(wrapper.find('[data-testid="video-read-policy"]').exists()).toBe(false);
+    expect(updateSettings.mock.calls[0][0]).not.toHaveProperty("video_read_policy");
   });
 
   it("defaults write limits independently and rejects invalid image timeouts", async () => {

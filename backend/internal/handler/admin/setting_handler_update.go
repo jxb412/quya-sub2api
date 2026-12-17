@@ -262,6 +262,7 @@ type UpdateSettingsRequest struct {
 	ClaudeCodeVersionAutoSyncEnabled       *bool   `json:"claude_code_version_auto_sync_enabled"`
 
 	ModelRequestLimits []service.ModelRequestLimitRule `json:"model_request_limits"`
+	VideoReadPolicy    service.VideoReadPolicy         `json:"video_read_policy"`
 
 	// 网关下游写入超时
 	DownstreamWriteTimeoutSeconds      int `json:"downstream_write_timeout_seconds" binding:"min=0,max=3600"`
@@ -1824,6 +1825,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			return previousSettings.ClaudeCodeVersionAutoSyncEnabled
 		}(),
 		ModelRequestLimits:                 req.ModelRequestLimits,
+		VideoReadPolicy:                    req.VideoReadPolicy,
 		DownstreamWriteTimeoutSeconds:      req.DownstreamWriteTimeoutSeconds,
 		ImageDownstreamWriteTimeoutSeconds: req.ImageDownstreamWriteTimeoutSeconds,
 		MinCodexVersion:                    strings.TrimSpace(req.MinCodexVersion),
@@ -2383,6 +2385,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		ClaudeCodeClientVersionSynced:                          updatedSettings.ClaudeCodeClientVersionSynced,
 		ClaudeCodeVersionAutoSyncEnabled:                       updatedSettings.ClaudeCodeVersionAutoSyncEnabled,
 		ModelRequestLimits:                                     updatedSettings.ModelRequestLimits,
+		VideoReadPolicy:                                        updatedSettings.VideoReadPolicy,
 		DownstreamWriteTimeoutSeconds:                          updatedSettings.DownstreamWriteTimeoutSeconds,
 		ImageDownstreamWriteTimeoutSeconds:                     updatedSettings.ImageDownstreamWriteTimeoutSeconds,
 		MinCodexVersion:                                        updatedSettings.MinCodexVersion,

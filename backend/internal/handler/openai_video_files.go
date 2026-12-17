@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -109,6 +110,11 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 		return false, nil, false
 	}
 	if !h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey) {
+		if p := h.gatewayService.VideoReadPolicy(c.Request.Context()); p.Configured && !p.Enabled {
+			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Video analysis is disabled")
+			return true, nil, true
+		}
 		return false, nil, false
 	}
 	if legacyCompact || nativeV2 {
@@ -149,6 +155,26 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 	}
 	c.Request = c.Request.WithContext(ctx)
 	return true, releaseAll, false
+}
+
+func (h *OpenAIGatewayHandler) rejectVideoReadLimit(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrVideoReadUserRPM), errors.Is(err, service.ErrVideoReadUserBusy), errors.Is(err, service.ErrVideoReadAccountBusy):
+		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		h.errorResponse(c, http.StatusTooManyRequests, "rate_limit_error", err.Error())
+	default:
+		h.errorResponse(c, http.StatusServiceUnavailable, "server_error", "Video analysis is temporarily unavailable")
+	}
+}
+
+// A remote Responses provider returns only the final video result. It cannot
+// be used when the gateway must inspect frames between inference turns.
+func (h *OpenAIGatewayHandler) videoRequiresLocalFrames(c *gin.Context, apiKey *service.APIKey, subject middleware2.AuthSubject, model string) bool {
+	if h.securityAuditCoordinator.PromptAuditEnabled() {
+		return true
+	}
+	input := buildContentModerationInput(c, apiKey, subject, service.ContentModerationProtocolOpenAIResponses, model, nil)
+	return h.contentModerationService.RequiresVideoFrameAudit(c.Request.Context(), input)
 }
 
 func (h *OpenAIGatewayHandler) buildVideoFrameModerator(

@@ -119,6 +119,8 @@ type WebSearchManagerBuilder func(cfg *WebSearchEmulationConfig, proxyURLs map[i
 type SettingService struct {
 	modelRequestLimitsCache     atomic.Pointer[cachedModelRequestLimits]
 	modelRequestLimitsMu        sync.Mutex
+	videoReadPolicyCache        cachedVideoReadPolicy
+	videoReadPolicyMu           sync.Mutex
 	gatewayWriteTimeoutCache    atomic.Pointer[cachedGatewayWriteTimeouts]
 	gatewayWriteTimeoutMu       sync.Mutex
 	scopedAdminKeyRepo          ScopedAdminKeyRepository

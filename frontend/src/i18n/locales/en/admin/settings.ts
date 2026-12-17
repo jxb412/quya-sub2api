@@ -528,6 +528,16 @@ export default {
         saved: 'OpenCode Go usage refresh settings saved',
         saveFailed: 'Failed to save OpenCode Go usage refresh settings'
       },
+      videoReadPolicy: {
+        title: 'Video analysis (video_read)',
+        description: 'Once you edit and save this card, the switch controls video analysis for the entire site. Turning it off also disables account and channel overrides. Each analysis counts once across all of a member’s keys.',
+        oauth_concurrency: 'Concurrent videos per OAuth account',
+        user_rpm: 'Analyses per member per minute',
+        user_concurrency: 'Concurrent videos per member',
+        fallback: 'Switch to an API key on video 429',
+        fallbackHint: 'After ordinary 429 retries for file creation on the original OAuth account run out, upload the original video to an HTTPS channel in the same group supporting /v1/files and video analysis on /v1/responses. No switch once upload starts or when local frame moderation is required.',
+        invalidLimit: 'Video concurrency and analyses per minute must be whole numbers from 1 to 1,000.',
+      },
       modelRequestLimits: {
         title: 'Model request rate limits',
         description: 'Applies to all groups and members. Each member has a separate allowance shared across their API keys and all models in a rule. Each request is checked against the preceding time window.',

@@ -55,6 +55,12 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 [脱敏诊断与短时暂停](changes/2026-12-13-ws-403.md)仅对 HTTP 转 ctx_pool 的 OAuth 路径暂停新建连接。按账号、上游、代理和授权隔离。开关、次数、窗口和暂停时间按账号设置，默认 5 秒内连续两次普通 403 后暂停 3 秒。达到阈值立即停止当前建连重试并用同账号同代理回 HTTP 一次。优先复用兼容连接，保留绑定续聊和普通 429 策略。真实握手失败和回退以警告级别写入，成功派发记录是否复用。
 
+## Q28 视频识别、并发与 429 切换
+
+[网关设置](../../frontend/src/components/admin/settings/VideoReadPolicyEditor.vue) 维护 [video_read_policy](../../backend/internal/service/setting_video_read_policy.go)。每位会员每分钟 1 次、同时 1 次，每个 OAuth 账号同时 1 次。识别及 API 兜底默认关闭。沿用 settings 表，无新迁移。单独保存的总开关关闭时优先于渠道和账号的启用项，未配置时保持官方开关优先级。
+
+[共享 Redis](../../backend/internal/repository/video_read_limits.go) 在入口按会员计数一次，切号不重复计数。账号并发满可另选 OAuth，不触发 API。Q10 的普通账号兜底不会打开视频兜底。只有明确允许且不需要本地审核视频帧时，才允许把暂存视频发往同组 HTTPS API 渠道。见[场景与用例](changes/2026-12-17-upstream-v0.2.30.md)。
+
 ## Q27 按会员限制模型调用频率／保留
 
 网关设置中的“模型调用频率限制”在现有 `settings` 表中保存 `model_request_limits`，无需迁移。未配置时启用 Luna 规则，`gpt-6-luna` 与 `gpt-5.6-luna` 每名会员滚动 60 秒合计最多 10 次。按会员 ID 和规则 ID 共享 Redis 计数，跨分组、Key、账号和节点。可编辑和停用，显式清空列表后不恢复默认值。正常读库时，本机保存后立即生效，其他节点在 5 秒内刷新。读取配置失败时沿用上一次成功加载的规则，冷启动时还没有快照则暂时放行。

@@ -41,6 +41,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 	// 保留首次值，确保换账号后 previous_response_id pin 与 BPS 会话锚点不漂移。
 	ctx = ensurePluginClientConversationContext(ctx, c, body)
 	if openaivideo.File(ctx) != nil {
+		if account.IsOpenAIApiKey() && openAIOAuth429APIKeyFallbackFromContext(ctx) {
+			p := s.VideoReadPolicy(ctx)
+			if p.Enabled && p.APIKeyFallback {
+				return s.ForwardVideoReadAPIKey(ctx, c, account, body)
+			}
+		}
 		return s.forwardOpenAICodexVideoRead(ctx, c, account, body)
 	}
 	beginUpstreamResponseModelObservation(c)

@@ -1009,6 +1009,23 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 	return &TestContentModerationAPIKeysResult{Items: items, AuditResult: auditResult, ImageCount: imageCount}, nil
 }
 
+// RequiresVideoFrameAudit prevents remote video processing from hiding
+// frames that a local moderation rule would inspect.
+func (s *ContentModerationService) RequiresVideoFrameAudit(ctx context.Context, in ContentModerationCheckInput) bool {
+	if s == nil || s.settingRepo == nil || s.repo == nil {
+		return false
+	}
+	snapshot, err := s.loadRuntimeSnapshot(ctx)
+	if err != nil || snapshot == nil {
+		return true
+	}
+	cfg := snapshot.config
+	return snapshot.riskControlEnabled && cfg.Enabled && cfg.Mode != ContentModerationModeOff &&
+		snapshot.includesUser(in.UserID) && snapshot.includesGroup(in.GroupID) && snapshot.includesModel(in.Model) &&
+		!snapshot.isAccountExcluded(in.AccountID) && cfg.includesAccount(in.AccountPlanType, in.AccountType, in.AccountID) &&
+		(cfg.Mode != ContentModerationModePreBlock || cfg.KeywordBlockingMode != ContentModerationKeywordModeKeywordOnly || cfg.PreHashCheckEnabled)
+}
+
 func (s *ContentModerationService) Check(ctx context.Context, input ContentModerationCheckInput) (decision *ContentModerationDecision, err error) {
 	allow := &ContentModerationDecision{Allowed: true, Action: ContentModerationActionAllow}
 	if s == nil || s.settingRepo == nil || s.repo == nil {
