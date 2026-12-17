@@ -57,6 +57,9 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## Q28 视频识别、并发与 429 切换
 
+会员白名单仅绕过视频总开关，按已认证的会员 ID 匹配，保留账号与渠道管控、风控、并发、限频和计费。上传、分析、调度及 API 兜底使用同一权限。删除本人暂存文件仍按文件所有权校验。
+
+
 [网关设置](../../frontend/src/components/admin/settings/VideoReadPolicyEditor.vue) 维护 [video_read_policy](../../backend/internal/service/setting_video_read_policy.go)。每位会员每分钟 1 次、同时 1 次，每个 OAuth 账号同时 1 次。识别及 API 兜底默认关闭。沿用 settings 表，无新迁移。单独保存的总开关关闭时优先于渠道和账号的启用项，未配置时保持官方开关优先级。
 
 [共享 Redis](../../backend/internal/repository/video_read_limits.go) 在入口按会员计数一次，切号不重复计数。账号并发满可另选 OAuth，不触发 API。Q10 的普通账号兜底不会打开视频兜底。只有明确允许且不需要本地审核视频帧时，才允许把暂存视频发往同组 HTTPS API 渠道。见[场景与用例](changes/2026-12-17-upstream-v0.2.30.md)。

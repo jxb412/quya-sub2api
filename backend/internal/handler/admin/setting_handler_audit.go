@@ -414,7 +414,7 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if req.ModelRequestLimits != nil && !reflect.DeepEqual(before.ModelRequestLimits, after.ModelRequestLimits) {
 		changed = append(changed, service.SettingKeyModelRequestLimits)
 	}
-	if req.VideoReadPolicy.Configured && before.VideoReadPolicy != after.VideoReadPolicy {
+	if req.VideoReadPolicy.Configured && !reflect.DeepEqual(before.VideoReadPolicy, after.VideoReadPolicy) {
 		changed = append(changed, service.SettingKeyVideoReadPolicy)
 	}
 	if before.DownstreamWriteTimeoutSeconds != after.DownstreamWriteTimeoutSeconds {

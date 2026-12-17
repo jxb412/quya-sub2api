@@ -11346,6 +11346,13 @@ async function saveSettings() {
   try {
     const limits = normalizeModelRequestLimits(form.model_request_limits);
     const video = form.video_read_policy;
+    const videoUsers = video?.allowed_user_ids ?? [];
+    if (videoPolicyEdited.value && (!Array.isArray(videoUsers) || videoUsers.length > 1000 ||
+      new Set(videoUsers).size !== videoUsers.length ||
+      videoUsers.some((id) => !Number.isSafeInteger(id) || id <= 0))) {
+      appStore.showError(t("admin.settings.videoReadPolicy.invalidUsers"));
+      return;
+    }
     if (videoPolicyEdited.value && video &&
       [video.oauth_concurrency, video.user_rpm, video.user_concurrency]
         .some((n) => !Number.isInteger(n) || n < 1 || n > 1000)) {
@@ -11855,7 +11862,7 @@ async function saveSettings() {
       payload.model_request_limits = limits.rules;
     }
     if (videoPolicyEdited.value && video) {
-      payload.video_read_policy = { ...video };
+      payload.video_read_policy = { ...video, allowed_user_ids: [...videoUsers] };
     }
 
     // 仅当 openai_fast_policy_settings 已成功从后端加载时才回写，

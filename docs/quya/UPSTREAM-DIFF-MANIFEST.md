@@ -2,14 +2,14 @@
 
 2026-12-17 核对。官方基线为 `v0.2.30`（`bbdd6de93857a7c3c1a678488f9a963ba4406896`）。对照 Quya 从 `4ef0c3489` 合入该版本后的[源码与合并记录](changes/2026-12-17-upstream-v0.2.30.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-共 647 个路径，新增 269 个、修改 378 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+共 649 个路径，新增 269 个、修改 380 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
 | 后端实现、测试与生成文件 | 464 |
-| 前端实现与测试 | 66 |
+| 前端实现与测试 | 68 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
 | 文档 | 52 |
@@ -561,6 +561,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [frontend/src/views/admin/__tests__/GroupsView.openaiForcedTier.spec.ts](../../frontend/src/views/admin/__tests__/GroupsView.openaiForcedTier.spec.ts) |  |
 | M | [frontend/src/views/admin/__tests__/RiskControlView.spec.ts](../../frontend/src/views/admin/__tests__/RiskControlView.spec.ts) |  |
 | M | [frontend/src/views/admin/__tests__/SettingsView.spec.ts](../../frontend/src/views/admin/__tests__/SettingsView.spec.ts) |  |
+| M | [frontend/src/views/admin/settings/OpenAIFastPolicyUserSelector.vue](../../frontend/src/views/admin/settings/OpenAIFastPolicyUserSelector.vue) |  |
+| M | [frontend/src/views/admin/settings/__tests__/OpenAIFastPolicyUserSelector.spec.ts](../../frontend/src/views/admin/settings/__tests__/OpenAIFastPolicyUserSelector.spec.ts) |  |
 | M | [frontend/src/views/auth/__tests__/MCPOAuthAuthorizeView.spec.ts](../../frontend/src/views/auth/__tests__/MCPOAuthAuthorizeView.spec.ts) |  |
 | M | [frontend/src/views/user/SubscriptionsView.vue](../../frontend/src/views/user/SubscriptionsView.vue) |  |
 | M | [frontend/src/views/user/UsageView.vue](../../frontend/src/views/user/UsageView.vue) |  |

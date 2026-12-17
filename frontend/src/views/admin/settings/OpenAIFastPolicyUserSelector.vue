@@ -1,6 +1,10 @@
 <template>
   <div ref="containerRef" class="relative">
-    <div v-if="selectedUserIds.length > 0" class="mb-2 flex flex-wrap gap-2">
+    <div
+      v-if="selectedUserIds.length > 0"
+      class="mb-2 flex flex-wrap gap-2"
+      :class="{ 'max-h-48 overflow-auto': maxSelected }"
+    >
       <span
         v-for="userId in selectedUserIds"
         :key="userId"
@@ -39,14 +43,17 @@
         type="text"
         autocomplete="off"
         class="input input-sm w-full pl-9"
-        :placeholder="t('admin.settings.openaiFastPolicy.userSearchPlaceholder')"
+        :placeholder="searchPlaceholder || t('admin.settings.openaiFastPolicy.userSearchPlaceholder')"
+        :aria-label="searchPlaceholder || t('admin.settings.openaiFastPolicy.userSearchPlaceholder')"
+        :disabled="full"
+        @keydown.enter.prevent
         @input="debounceSearch"
         @focus="showDropdown = true"
       />
     </div>
 
     <div
-      v-if="showDropdown && searchQuery.trim()"
+      v-if="!full && showDropdown && searchQuery.trim()"
       class="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-600 dark:bg-dark-700"
     >
       <div v-if="searchLoading" class="px-4 py-3 text-sm text-gray-500 dark:text-gray-400">
@@ -88,6 +95,10 @@ import Icon from "@/components/icons/Icon.vue";
 
 const props = defineProps<{
   modelValue: number[];
+  searchPlaceholder?: string;
+  searchById?: boolean;
+  maxSelected?: number;
+  activeOnly?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -108,10 +119,13 @@ const selectedUserIds = computed(() =>
   Array.from(new Set(props.modelValue.filter((id) => Number.isInteger(id) && id > 0))),
 );
 
+const full = computed(() => props.maxSelected !== undefined && selectedUserIds.value.length >= props.maxSelected);
+
 const availableResults = computed(() => {
   const selected = new Set(selectedUserIds.value);
   return searchResults.value
-    .filter((user) => !selected.has(user.id))
+    .filter((user) => !selected.has(user.id) && (!props.activeOnly || !user.deleted) &&
+      Number.isSafeInteger(user.id) && user.id > 0)
     .sort((a, b) => Number(a.deleted) - Number(b.deleted));
 });
 
@@ -128,6 +142,16 @@ function clearPendingSearch(): void {
   searchSequence += 1;
 }
 
+async function searchUsers(query: string): Promise<SimpleUser[]> {
+  if (props.searchById && /^#?\d+$/.test(query)) {
+    const id = Number(query.replace(/^#/, ""));
+    if (!Number.isSafeInteger(id) || id <= 0) return [];
+    const user = await adminAPI.users.getById(id, !props.activeOnly);
+    return [{ id: user.id, email: user.email, deleted: Boolean(user.deleted_at) }];
+  }
+  return adminAPI.usage.searchUsers(query);
+}
+
 function debounceSearch(): void {
   clearPendingSearch();
   const query = searchQuery.value.trim();
@@ -139,10 +163,11 @@ function debounceSearch(): void {
   }
 
   const sequence = searchSequence;
+  searchResults.value = [];
+  searchLoading.value = true;
   searchTimer = setTimeout(async () => {
-    searchLoading.value = true;
     try {
-      const results = await adminAPI.usage.searchUsers(query);
+      const results = await searchUsers(query);
       if (sequence === searchSequence) {
         searchResults.value = results;
       }
@@ -159,6 +184,7 @@ function debounceSearch(): void {
 }
 
 function selectUser(user: SimpleUser): void {
+  if (full.value || selectedUserIds.value.includes(user.id)) return;
   selectedUsers.value = { ...selectedUsers.value, [user.id]: user };
   emit("update:modelValue", [...selectedUserIds.value, user.id]);
   clearPendingSearch();
@@ -176,7 +202,10 @@ function removeUser(userId: number): void {
 }
 
 async function hydrateSelectedUsers(userIds: number[]): Promise<void> {
-  const missing = userIds.filter((id) => !selectedUsers.value[id]);
+  // Large allowlists remain editable by ID without issuing hundreds of
+  // requests whenever the settings page loads.
+  const visible = props.maxSelected ? userIds.slice(0, 10) : userIds;
+  const missing = visible.filter((id) => Number.isSafeInteger(id) && !selectedUsers.value[id]);
   if (missing.length === 0) return;
 
   const users = await Promise.all(

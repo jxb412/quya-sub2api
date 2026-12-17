@@ -424,6 +424,7 @@ export function deriveWeChatConnectStoredMode(
 
 export interface VideoReadPolicy {
   enabled: boolean;
+  allowed_user_ids?: number[];
   oauth_concurrency: number;
   user_rpm: number;
   user_concurrency: number;

@@ -1167,7 +1167,7 @@ func TestGatewayVideoReadQuyaLimitsAndAPIKeyFallback(t *testing.T) {
 		id := gjson.GetBytes(upload.Body.Bytes(), "id").String()
 		req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{
 			"model":"gpt-5.4","tools":[{"type":"video_read","execution":"server"}],
-			"input":[{"role":"user","type":"message","content":[{"type":"input_text","text":"Inspect this video."},
+			"input":[{"role":"user","type":"message","content":[{"type":"input_text","text":"Verify frames."},
 			{"type":"input_video_reference","execution":"server","file_id":"`+id+`"}]}]}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer sk-video-alice")
@@ -1181,6 +1181,33 @@ func TestGatewayVideoReadQuyaLimitsAndAPIKeyFallback(t *testing.T) {
 	key.Type = service.AccountTypeAPIKey
 	key.Credentials = map[string]any{"api_key": "sk-video-test", "base_url": "https://api.example.com"}
 	accounts := []service.Account{origin, key}
+	t.Run("only authenticated listed member accesses video while disabled", func(t *testing.T) {
+		const disabled = `{"enabled":false,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":false,"allowed_user_ids":[901]}`
+		limits := &videoRouteLimits{}
+		h := newVideoRouteHarness(t, true, service.PlatformOpenAI, accounts, videoRouteOptions{limits: limits, policy: disabled})
+		w := run(t, h)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Equal(t, 1, limits.users)
+		require.Equal(t, 1, limits.accounts)
+		require.Zero(t, limits.held)
+		before := len(h.upstream.snapshot())
+		other := httptest.NewRecorder()
+		req := buildMultipartMP4Request(t, "/v1/files", "sk-video-bob", routeTestMP4Bytes())
+		req.Header.Set("X-User-ID", "901")
+		h.router.ServeHTTP(other, req)
+		require.Equal(t, http.StatusNotFound, other.Code)
+		analysis := httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-5.4","tools":[{"type":"video_read","execution":"server"}],"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Inspect"},{"type":"input_video_reference","execution":"server","file_id":"file-11223344556677889900aabb"}]}]}`))
+		req.Header.Set("Authorization", "Bearer sk-video-bob")
+		req.Header.Set("Content-Type", "application/json")
+		h.router.ServeHTTP(analysis, req)
+		require.Equal(t, http.StatusBadRequest, analysis.Code, analysis.Body.String())
+		require.Contains(t, analysis.Body.String(), "Video analysis is disabled")
+		require.Len(t, h.upstream.snapshot(), before)
+		limits.userErr = service.ErrVideoReadUserRPM
+		require.Equal(t, http.StatusTooManyRequests, run(t, h).Code)
+		require.Len(t, h.upstream.snapshot(), before)
+	})
 	t.Run("pre-upload retries once per budget then same-group key reuploads and cleans up", func(t *testing.T) {
 		limits := &videoRouteLimits{}
 		h := newVideoRouteHarness(t, false, service.PlatformOpenAI, accounts, videoRouteOptions{limits: limits, policy: policy})

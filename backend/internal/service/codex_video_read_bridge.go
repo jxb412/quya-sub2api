@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openaivideo"
@@ -251,6 +253,13 @@ func (s *OpenAIGatewayService) VideoReadPolicy(ctx context.Context) VideoReadPol
 	p := s.settingService.GetVideoReadPolicy(ctx)
 	if !p.Configured && s.cfg != nil {
 		p.Enabled = s.cfg.Gateway.CodexVideoReadBridgeEnabled
+	}
+	// Only the authenticated API key owner can override the master switch.
+	// Resolve this per request, never in the shared account or group caches.
+	if !p.Enabled && len(p.AllowedUserIDs) > 0 {
+		if uid, ok := ctx.Value(ctxkey.UserID).(int64); ok && uid > 0 {
+			p.Enabled = slices.Contains(p.AllowedUserIDs, uid)
+		}
 	}
 	return p
 }

@@ -530,7 +530,11 @@ export default {
       },
       videoReadPolicy: {
         title: 'Video analysis (video_read)',
-        description: 'Once you edit and save this card, the switch controls video analysis for the entire site. Turning it off also disables account and channel overrides. Each analysis counts once across all of a member’s keys.',
+        description: 'Once you edit and save this card, the switch controls video analysis for the entire site. Each analysis counts once across all of a member’s keys.',
+        allowlist: 'Video analysis member allowlist',
+        allowlistHint: 'When the switch is off, only listed members can use video analysis. Turning it on extends access to other members. Account and channel restrictions, concurrency and rate limits, and billing still apply.',
+        search: 'Search by member email or ID',
+        invalidUsers: 'Add up to 1,000 members with unique positive integer IDs.',
         oauth_concurrency: 'Concurrent videos per OAuth account',
         user_rpm: 'Analyses per member per minute',
         user_concurrency: 'Concurrent videos per member',

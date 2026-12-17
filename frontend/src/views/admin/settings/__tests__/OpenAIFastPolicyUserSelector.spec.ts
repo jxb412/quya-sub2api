@@ -109,4 +109,30 @@ describe('OpenAIFastPolicyUserSelector', () => {
     await wrapper.get('button[aria-label="Remove user"]').trigger('click')
     expect(wrapper.emitted('update:modelValue')).toEqual([[[]]])
   })
+
+  it('supports exact ID lookups on limited lists and ignores unsafe IDs', async () => {
+    mockGetUserById.mockResolvedValue({ id: 73, email: 'existing@example.com' })
+    const wrapper = mount(OpenAIFastPolicyUserSelector, {
+      props: { modelValue: [], searchById: true, maxSelected: 1, activeOnly: true },
+      global: { stubs: { Icon: true } },
+    })
+    const input = wrapper.get('input')
+    for (const id of ['0', '9007199254740992']) {
+      await input.setValue(id)
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+    }
+    expect(mockGetUserById).not.toHaveBeenCalled()
+    await input.setValue('#73')
+    vi.advanceTimersByTime(300)
+    await flushPromises()
+    expect(mockGetUserById).toHaveBeenCalledWith(73, false)
+    expect(mockSearchUsers).not.toHaveBeenCalled()
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[[73]]])
+    await wrapper.setProps({ modelValue: [73] })
+    expect(input.element.disabled).toBe(true)
+    await wrapper.get('button[aria-label="Remove user"]').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[[73]], [[]]])
+  })
 })

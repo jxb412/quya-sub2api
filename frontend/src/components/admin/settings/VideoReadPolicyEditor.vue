@@ -16,6 +16,25 @@
       />
     </div>
     <div class="space-y-5 p-6">
+      <div data-testid="video-read-allowlist">
+        <div class="mb-1 flex items-center justify-between gap-2">
+          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            {{ t("admin.settings.videoReadPolicy.allowlist") }}
+          </h3>
+          <span class="text-xs text-gray-500 dark:text-gray-400">{{ policy.allowed_user_ids?.length || 0 }} / 1,000</span>
+        </div>
+        <p class="mb-2 text-xs text-gray-500 dark:text-gray-400">
+          {{ t("admin.settings.videoReadPolicy.allowlistHint") }}
+        </p>
+        <OpenAIFastPolicyUserSelector
+          :model-value="policy.allowed_user_ids ?? []"
+          :max-selected="1000"
+          :search-placeholder="t('admin.settings.videoReadPolicy.search')"
+          search-by-id
+          active-only
+          @update:model-value="policy = { ...policy, allowed_user_ids: $event }"
+        />
+      </div>
       <div class="grid gap-4 md:grid-cols-3">
         <label v-for="field in limits" :key="field">
           <span class="input-label">{{ t(`admin.settings.videoReadPolicy.${field}`) }}</span>
@@ -55,6 +74,7 @@
 import { useI18n } from "vue-i18n";
 import type { VideoReadPolicy } from "@/api/admin/settings";
 import Toggle from "@/components/common/Toggle.vue";
+import OpenAIFastPolicyUserSelector from "@/views/admin/settings/OpenAIFastPolicyUserSelector.vue";
 
 const { t } = useI18n();
 const policy = defineModel<VideoReadPolicy>({ required: true });

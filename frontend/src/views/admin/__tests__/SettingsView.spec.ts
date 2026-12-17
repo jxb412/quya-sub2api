@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
+import { adminAPI } from "@/api/admin";
 
 import enCommon from "@/i18n/locales/en/common";
 import enSettings from "@/i18n/locales/en/admin/settings";
@@ -1315,12 +1316,42 @@ describe("admin SettingsView payment visible method controls", () => {
     await section.get('input[name="user_rpm"]').setValue(10);
     await section.get('input[name="user_concurrency"]').setValue(3);
     await save();
-    const custom = { enabled: true, oauth_concurrency: 2, user_rpm: 10, user_concurrency: 3, api_key_fallback: true };
+    const custom = { enabled: true, oauth_concurrency: 2, user_rpm: 10, user_concurrency: 3, api_key_fallback: true, allowed_user_ids: [] };
     expect(updateSettings.mock.calls[1][0].video_read_policy).toEqual(custom);
     await enabled.setValue(false);
     await fallback.setValue(false);
     await save();
     expect(updateSettings.mock.calls[2][0].video_read_policy).toEqual({ ...custom, enabled: false, api_key_fallback: false });
+  });
+
+  it("adds and removes a member while video analysis is disabled, including on an older policy", async () => {
+    const initial = { enabled: false, oauth_concurrency: 1, user_rpm: 1, user_concurrency: 1, api_key_fallback: false };
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_read_policy: initial });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const search = vi.spyOn(adminAPI.usage, "searchUsers").mockResolvedValue([
+      { id: 73, email: "member@example.com", deleted: false },
+      { id: 90, email: "member.old@example.com", deleted: true },
+    ]);
+    try {
+      const section = wrapper.get('[data-testid="video-read-allowlist"]');
+      await section.get("input").setValue("member@");
+      await vi.waitFor(() => expect(section.text()).toContain("member@example.com"));
+      expect(search).toHaveBeenCalledWith("member@");
+      expect(section.text()).not.toContain("member.old@example.com");
+      await section.get("button").trigger("click");
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(updateSettings.mock.calls[0][0].video_read_policy).toEqual({ ...initial, allowed_user_ids: [73] });
+      expect(section.text()).toContain("#73");
+      await section.get('button[aria-label="admin.settings.openaiFastPolicy.removeUser"]').trigger("click");
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(updateSettings.mock.calls[1][0].video_read_policy).toEqual({ ...initial, allowed_user_ids: [] });
+    } finally {
+      search.mockRestore();
+    }
   });
 
   it("rejects invalid video limits before saving", async () => {

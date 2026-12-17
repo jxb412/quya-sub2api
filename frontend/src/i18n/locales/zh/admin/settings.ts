@@ -523,7 +523,11 @@ export default {
       },
       videoReadPolicy: {
         title: '视频识别（video_read）',
-        description: '首次修改并保存本卡片后，此开关控制全站视频识别。关闭后，单独开启的账号和渠道也无法使用。每位会员的所有 Key 共享限额，一次视频分析只计一次。',
+        description: '首次修改并保存后，此开关控制全站视频识别。每位会员的所有 Key 共享限额，一次视频分析只计一次。',
+        allowlist: '视频识别会员白名单',
+        allowlistHint: '总开关关闭时，仅白名单会员可以使用。开启后，其他会员也可以使用。白名单会员仍须符合账号和渠道要求，并遵守并发、频率及计费规则。',
+        search: '输入会员邮箱或会员 ID 搜索',
+        invalidUsers: '白名单最多可添加 1,000 名会员，会员 ID 须为不重复的正整数。',
         oauth_concurrency: '单个 OAuth 账号视频并发',
         user_rpm: '单个会员每分钟视频分析次数',
         user_concurrency: '单个会员视频并发',
