@@ -11,14 +11,15 @@ func TestCodexStableInstructionPrefixModelBoundary(t *testing.T) {
 	for _, model := range []string{
 		"gpt-6.2-sol", "gpt-6.2-astra", "openai/GPT-6.2-SOL", "gpt-6.2-sol-high",
 		"gpt-6.2-astra-2026-11-19", "gpt-6.2-sol-2026-11-19-xhigh", "gpt-6.2-astra-openai-compact",
+		"gpt-6.3-astra", "gpt-6.3-astra-2026-12-10", "gpt-6.3-astra-high",
 	} {
-		require.True(t, useCodexStableInstructionPrefix(model), model)
+		require.True(t, usesCacheableCodexDeveloperPrefix(model), model)
 	}
 	for _, model := range []string{
 		"gpt-6.20-sol", "gpt-6.2", "gpt-6.3-sol", "gpt-6.1-sol", "gpt-6.2-sol-preview",
 		"gpt-6.2-astra-2026-99-19", "gpt-6.2-sol-highest", "gpt-6.2-sol-2026-11-19-preview",
 	} {
-		require.False(t, useCodexStableInstructionPrefix(model), model)
+		require.False(t, usesCacheableCodexDeveloperPrefix(model), model)
 	}
 }
 
@@ -54,7 +55,7 @@ func TestCodexStableInstructionsKeepClientGuidanceAndOrdering(t *testing.T) {
 }
 
 func TestCodexStableInstructionsDefaultIsCachedPrefixOnce(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra-2026-11-19"} {
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra-2026-11-19", "gpt-6.3-astra"} {
 		body := map[string]any{"model": model, "input": "  hello\n"}
 		result := applyCodexOAuthTransform(body, false, false)
 		require.NoError(t, result.Error)
@@ -115,7 +116,7 @@ func TestCodexStableInstructionsLegacyAndCompactRetainWireShape(t *testing.T) {
 	for _, tc := range []struct {
 		model   string
 		compact bool
-	}{{"gpt-6.1-sol", false}, {"gpt-6.20-sol", false}, {"gpt-6.2-sol", true}} {
+	}{{"gpt-6.1-sol", false}, {"gpt-6.20-sol", false}, {"gpt-6.2-sol", true}, {"gpt-6.3-astra", true}} {
 		body := map[string]any{"model": tc.model, "input": []any{map[string]any{"role": "system", "content": "Project instructions"}, map[string]any{"role": "user", "content": "hi"}}}
 		applyCodexOAuthTransformWithOptions(body, codexOAuthTransformOptions{IsCompact: tc.compact, OmitPromotedSystemMessagesFromInput: true})
 		require.Equal(t, "Project instructions", body["instructions"])

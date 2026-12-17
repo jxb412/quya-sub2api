@@ -98,7 +98,7 @@ func stableInstructionsInput(t *testing.T, payload map[string]any, index int, ro
 }
 
 func TestCodexStableInstructionsForwardResponses(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		for _, transport := range []string{"http", "ws"} {
 			t.Run(model+"/"+transport+"/explicit_turn", func(t *testing.T) {
 				payload := forwardStableInstructionsPayload(t, model, transport, "/v1/responses",

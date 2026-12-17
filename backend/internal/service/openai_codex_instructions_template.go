@@ -20,7 +20,7 @@ func applyForcedCodexInstructionsTemplate(
 	templateText string,
 	data forcedCodexInstructionsTemplateData,
 ) (bool, error) {
-	if useCodexStableInstructionPrefix(data.UpstreamModel) {
+	if usesCacheableCodexDeveloperPrefix(data.UpstreamModel) {
 		return applyForcedCodexStableInstructionsTemplate(reqBody, templateText, data)
 	}
 	rendered, err := renderForcedCodexInstructionsTemplate(templateText, data)
@@ -40,7 +40,7 @@ func applyForcedCodexInstructionsTemplate(
 	return true, nil
 }
 
-// Messages conversion owns its leading developer messages. On GPT-6.2, render
+// Messages conversion owns its leading developer messages. On GPT-6.2/6.3, render
 // the administrator's stable template in that cacheable prefix, without copying
 // later developer turns or the client's turn-scoped instructions into it.
 func applyForcedCodexStableInstructionsTemplate(reqBody map[string]any, templateText string, data forcedCodexInstructionsTemplateData) (bool, error) {

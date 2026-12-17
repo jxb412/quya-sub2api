@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openaivideo"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -32,13 +33,16 @@ func markOpenAIEncryptedRecoveryUsed(c *gin.Context) {
 	}
 }
 
-// Forward forwards request to OpenAI API
+// forwardOpenAIPrepared runs after Quya checks the original HTTP request.
 func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
 	zeroPromptInjection := openAIZeroPromptInjection(c)
 	// 在任何账号级 client_metadata / prompt_cache_key / 指纹改写之前抓取
 	// 客户端原始会话信号。Forward 可能因上游失败被同一请求多次调用；已有快照时
 	// 保留首次值，确保换账号后 previous_response_id pin 与 BPS 会话锚点不漂移。
 	ctx = ensurePluginClientConversationContext(ctx, c, body)
+	if openaivideo.File(ctx) != nil {
+		return s.forwardOpenAICodexVideoRead(ctx, c, account, body)
+	}
 	beginUpstreamResponseModelObservation(c)
 	ClearActualOpenAIUpstreamEndpoint(c)
 	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
@@ -495,9 +499,10 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			upstreamModel = compactModel
 		}
 	}
-	instructionsEmpty := requestView.InstructionsEmpty
-	if !zeroPromptInjection && instructionsEmpty && account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses &&
-		(isCompactRequest || !useCodexStableInstructionPrefix(upstreamModel)) {
+	// Remember the decision across patch flushes and the subsequent OAuth transform.
+	synthesize := !zeroPromptInjection && requestView.InstructionsEmpty && account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses
+	cacheableDefault := synthesize && !isCompactRequest && usesCacheableCodexDeveloperPrefix(upstreamModel)
+	if synthesize && !cacheableDefault {
 		markPatchSet("instructions", defaultCodexSynthInstructions(upstreamModel))
 	}
 	if billingModel != requestedModel {
@@ -517,6 +522,15 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 	if requestView.ReasoningEffort == "minimal" {
 		markPatchSet("reasoning.effort", "none")
 		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Normalized reasoning.effort: minimal -> none (account: %s)", account.Name)
+	}
+	if cacheableDefault {
+		decoded, decodeErr := ensureReqBody()
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		if applyCacheableCodexDefault(decoded, upstreamModel) {
+			markDecodedModified()
+		}
 	}
 	if requestView.TextFormatType == "json_schema" || requestView.ResponseFormatType == "json_schema" {
 		decoded, decodeErr := ensureReqBody()
@@ -631,6 +645,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 				IsCodexCLI:                          isCodexCLI,
 				IsCompact:                           isCompactRequest,
 				ZeroPromptInjection:                 zeroPromptInjection,
+				SkipDefaultInstructions:             cacheableDefault,
 				OmitPromotedSystemMessagesFromInput: omitPromotedSystemMessages,
 				ResponsesLite:                       responsesLite,
 			})

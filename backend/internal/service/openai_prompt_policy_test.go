@@ -45,7 +45,7 @@ func TestZeroPromptPolicyAuthenticatedGroupAndRetry(t *testing.T) {
 }
 
 func TestZeroPromptTransformPreservesCallerGuidance(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-5.4", "gpt-5.3-codex-spark"} {
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.1-sol", "gpt-5.4", "gpt-5.3-codex-spark"} {
 		for _, compact := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/compact=%t", model, compact), func(t *testing.T) {
 				var body map[string]any
@@ -64,7 +64,7 @@ func TestZeroPromptTransformPreservesCallerGuidance(t *testing.T) {
 }
 
 func TestZeroPromptForwardNoDefaultOnHTTPOrWSPool(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-5.4", "gpt-5.3-codex-spark"} {
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.1-sol", "gpt-5.4", "gpt-5.3-codex-spark"} {
 		for _, transport := range []string{"http", "ws"} {
 			t.Run(model+"/"+transport, func(t *testing.T) {
 				payload := forwardStableInstructionsPayload(t, model, transport, "/v1/responses",
@@ -78,7 +78,7 @@ func TestZeroPromptForwardNoDefaultOnHTTPOrWSPool(t *testing.T) {
 }
 
 func TestZeroPromptForwardCompatibilitySkipsTemplateAndTodo(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-5.4"} {
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.1-sol", "gpt-5.4"} {
 		for _, transport := range []string{"http", "ws"} {
 			for _, endpoint := range []string{"/v1/chat/completions", "/v1/messages"} {
 				t.Run(model+"/"+transport+endpoint, func(t *testing.T) {

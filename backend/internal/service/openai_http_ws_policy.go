@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openaivideo"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
@@ -83,6 +84,11 @@ func (s *OpenAIGatewayService) withOpenAIHTTPWSPolicy(ctx context.Context, c *gi
 	if limitErr := checkOpenAIInputLimit(c, account, body); limitErr != nil {
 		rejectOpenAIInputLimit(c, limitErr, inbound, body)
 		return nil, limitErr
+	}
+	// The video bridge owns its HTTP turns and their usage. Never replay the
+	// complete session through ctx_pool after it has submitted a turn.
+	if inbound == APIProtocolResponses && openaivideo.File(ctx) != nil {
+		return forward(ctx)
 	}
 	// 2026-11-28: this explicit HTTP SSE setting takes precedence over ctx_pool
 	// for synchronous API-key requests. Native client WS and streaming clients

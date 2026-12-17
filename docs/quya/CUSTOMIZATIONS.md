@@ -1,6 +1,6 @@
 # Quya 自定义功能索引
 
-核对日期为 2026-12-16，比较基线为官方 `v0.2.29`。下表按 [台账](REGISTER.md) 的稳定编号列出 27 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
+核对日期为 2026-12-17，比较基线为官方 [v0.2.30](changes/2026-12-17-upstream-v0.2.30.md)。下表按 [台账](REGISTER.md) 的稳定编号列出 27 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
 
 ## 请求入口与传输
 
@@ -13,7 +13,7 @@
 | Q05 | 非流式输出恢复 | 正常 EOF 缺终态且已有正文时返回 `incomplete`，优先使用实际上报用量。超时和连接重置单独处理。 | [恢复](../../backend/internal/service/openai_nonstream_recovery.go) · [结算测试](../../backend/internal/service/openai_nonstream_recovered_billing_test.go) |
 | Q06 | 加密历史与续聊 | 保留有效父响应或重建可验证历史。明确加密拒绝时同渠道最多恢复一次，已输出、已计量或已派发的请求受重放保护。真实上游验收仍见专题。 | [历史恢复](../../backend/internal/service/openai_encrypted_history_recovery.go) · [专题](changes/2026-12-06-encrypted-recovery.md) |
 | Q07 | HTTP 转上游 WS | 按账号显式启用 `ctx_pool`。默认每次 5 秒、额外 3 次。预热和重试共享建连额度，复用免扣。保留 403 递增暂停、握手限流、同号同代理 HTTP 回退与已派发保护。 | [传输](../../backend/internal/service/openai_http_ws_transport.go) · [建连额度](changes/2026-12-13-ws-dial-budget.md) · [握手限流](changes/2026-12-13-ws-handshake-limits.md) |
-| Q08 | Codex 默认提示词 | 内置身份为 GPT-6。GPT-6.2 Sol 和 Astra 保留稳定的 developer 前缀，尊重用户显式指令，续聊不重复补入，Q02 优先。 | [前缀适配](../../backend/internal/service/openai_codex_stable_instructions.go) · [模板变更](changes/2026-12-15-codex-prompt.md) |
+| Q08 | Codex 默认提示词 | 内置身份为 GPT-6。GPT-6.2 Sol 和 Astra、GPT-6.3 Astra 使用稳定的 developer 前缀，保留开头的工具声明和配置更新。尊重用户显式指令，续聊不重复补入，Q02 优先。 | [前缀适配](../../backend/internal/service/openai_codex_stable_instructions.go) · [模板变更](changes/2026-12-15-codex-prompt.md) |
 | Q09 | OAuth 与插件身份 | 改写前记录客户端身份，插件私有头在消费或回退时剥离，稳定会话按 API Key 隔离，切号保留首次会话标识。 | [身份采集](../../backend/internal/server/middleware/client_identity.go) · [插件接口](../../backend/internal/service/plugin_client_identity.go) |
 
 ## 调度、审核与模型兼容

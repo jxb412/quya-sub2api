@@ -1,6 +1,6 @@
 # 当前自有修改台账
 
-核对日期为 2026-12-16，合并基线为 Quya `aa664a0d06e0` 和官方 `b0d971761`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录；这些测试是复验入口，不表示每项都已完成真实上游或生产数据库验收。列出的官方身份、图像及插件框架等文件也可能是组合验证依赖，不能仅因列入本表就认定整份文件属于本地补丁；净差异另按文末清单核对。
+核对日期为 2026-12-17，合并基线为 Quya `4ef0c3489` 和官方 `bbdd6de93`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
 
 ## 入口、传输与请求内容
 
@@ -13,7 +13,7 @@
 | Q05 非流式正文恢复／保留 | clean EOF 缺终态但有正文时返回 incomplete JSON；优先实际 usage，缺用量按本地可观察内容估算；客户不加估算提示 | `backend/internal/service/openai_nonstream_recovery.go`；`backend/internal/service/openai_nonstream_recovery_output.go`；`backend/internal/service/openai_nonstream_usage_estimate.go`；`backend/internal/service/openai_nonstream_recovered_billing_test.go`；`backend/internal/service/openai_nonstream_missing_terminal_test.go` | 不把超时/reset 当 clean EOF，不伪造 completed 或完整工具参数；余额/订阅只结算一次 |
 | Q06 加密历史恢复／保留、待真实上游验收 | 续聊保留有效父响应或重建完整历史，无法保证时明确报错。只有明确加密拒绝才在同渠道最多恢复一次。HTTP400、明确结构码502、SSE和同步共享预算。恢复已知文字封装，控制清理未知历史；已输出/已计量/ctx_pool已派发不重放 | `backend/internal/service/openai_encrypted_history_recovery.go`；`backend/internal/service/openai_encrypted_content_recovery.go`；`backend/internal/service/openai_nonstream_encrypted_recovery.go`；`backend/internal/service/openai_encrypted_http_review_test.go`；`backend/internal/service/openai_encrypted_ws_review_test.go` | 见[今天记录](changes/2026-12-06-encrypted-recovery.md)。保留普通文字/真实工具结果；失败图片仍正确计费，但不处罚账号；业务判断不受诊断64条限额影响。完全透传不改写请求 |
 | Q07 显式 ctx_pool／保留 | 客户 HTTP 请求按账号显式 ctx_pool 转上游 WS。[连接和恢复策略](changes/2026-12-13-ws-429.md)按账号可配，默认 5000 毫秒、额外 3 次，普通建连失败、握手普通 429 及并发 503 耗尽建连次数后回 HTTP。池满无空位、后台任务直接走 HTTP。不支持缓存默认开启 60 秒，按账号和握手目标隔离 | `backend/internal/service/openai_http_ws_transport.go`；`backend/internal/service/openai_http_ws_policy.go`；`backend/internal/service/openai_http_ws_transport_test.go`；`backend/internal/service/openai_http_ws_policy_test.go`；`backend/internal/service/openai_upstream_connection_reset_quya_test.go` | 已尝试生成后默认禁止重放，显式开启且满足无输出断线等条件时仅限同账号、同代理 HTTP 恢复一次；保持身份、会话、API Key 隔离；同时核对 Q03/Q04/Q10 |
-| Q08 GPT-6.2 缓存前缀／保留、官方替代需对照 | Sol/Astra 的默认指令放稳定 developer 前缀；客户显式 instructions 保留，续聊不重复补；Q02 零新增优先 | `backend/internal/service/openai_codex_stable_instructions.go`；`backend/internal/service/openai_codex_transform.go`；`backend/internal/service/openai_codex_stable_instructions_test.go`；`backend/internal/service/openai_codex_stable_instructions_forward_test.go` | 不能因官方接管价格就删提示词适配；不影响旧模型/compact；缓存命中仍取决于上游 |
+| Q08 GPT-6.2/6.3 缓存前缀／组合保留 | 采用官方 developer 前缀顺序。保留 Quya 日期别名、客户显式 instructions、续聊防重复、GPT-6 身份和 Q02 零新增优先级 | `backend/internal/service/openai_codex_stable_instructions.go`、`backend/internal/service/openai_codex_transform.go`、`backend/internal/service/openai_codex_stable_instructions_test.go`、`backend/internal/service/openai_codex_stable_instructions_forward_test.go` | 旧模型和 compact 沿用原逻辑，缓存命中仍取决于上游 |
 | Q09 OAuth／插件身份／组合保留 | 在网关统一 UA/originator 前保存客户自报身份，供传输插件判定来源；私有转发头只交给插件，插件消费或回退时剥离；稳定会话按 API Key 隔离，不混入上游账号，换号时保留第一次捕获的会话锚点 | `backend/internal/server/middleware/client_identity.go`；`backend/internal/service/openai_codex_identity.go`；`backend/internal/service/openai_codex_account_identity.go`；`backend/internal/service/plugin_client_identity.go`；`backend/internal/service/openai_plugin_transport.go`；`backend/internal/service/plugin_client_identity_test.go`；`backend/internal/service/openai_codex_account_identity_test.go` | 官方指纹/身份改动可吸收，但插件接口、稳定身份及隔离必须重验；不把逐请求追踪 ID 固化为连接身份，不把改写后的上游身份当作客户原始身份 |
 
 ## 调度、风控、协议与价格
@@ -86,6 +86,8 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 后续合并 Q06 续聊、Q07 WebSocket、Q09 身份处理及 Q22 传输插件时，核对父响应映射、无标识时按客户端 API Key 共用绑定、WS 更换显式标识需重连、Live 重连验证原出口，以及不同代理之间的连接隔离。完整的配置变更语义、实现路径与验收记录见 [Q23 专题](changes/2026-12-11-account-proxy-pool.md)。
 
 ## 共享冲突热点
+
+[v0.2.30 视频桥接](changes/2026-12-17-upstream-v0.2.30.md)默认关闭。复验 Q01/Q02/Q03/Q07/Q10/Q23/Q26 时，检查 `backend/internal/service/codex_video_read_bridge_test.go` 的 `TestQuyaVideoReadPolicies`。桥接只接受直连 OAuth 非流式请求，先校验客户入口和输入上限，再走独立 HTTP 轮次，避免 ctx_pool 重放整段视频。
 
 Q08 [默认提示词身份](changes/2026-12-15-codex-prompt.md)使用 GPT-6。合并上游提示词时检查默认模板、Codex 模型清单和 Astra 旧模板匹配，保留客户显式内容和零新增规则。
 
