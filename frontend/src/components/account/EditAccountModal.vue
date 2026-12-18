@@ -2897,6 +2897,39 @@
         </div>
       </div>
 
+      <div
+        v-if="account?.platform === 'openai' && account?.type === 'apikey'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.openai.apiKeyZstd') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.apiKeyZstdDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="openai-api-key-zstd-toggle"
+            role="switch"
+            :aria-label="t('admin.accounts.openai.apiKeyZstd')"
+            :aria-checked="apiKeyZstdEnabled"
+            @click="apiKeyZstdEnabled = !apiKeyZstdEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              apiKeyZstdEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                apiKeyZstdEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <OpenAIOAuth429PolicyFields
         v-if="account?.platform === 'openai' && (account.type === 'oauth' || account.type === 'setup-token')"
         id-prefix="edit-openai-oauth429"
@@ -4566,6 +4599,7 @@ const openAIResponsesOnlyEnabled = ref(false)
 // 2026-11-28: Route client non-streaming requests away from opted-in accounts.
 const openAIDisableSyncEnabled = ref(false)
 const openAISyncUpstreamStreamEnabled = ref(false)
+const apiKeyZstdEnabled = ref(false)
 const codexRequestCompressionEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
@@ -5149,6 +5183,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openAIMaxInputTokens.value = DEFAULT_OPENAI_INPUT_TOKENS
   openAIDisableSyncEnabled.value = false
   openAISyncUpstreamStreamEnabled.value = false
+  apiKeyZstdEnabled.value = false
   codexRequestCompressionEnabled.value = false
   codexFingerprintMode.value = 'off'
   codexImageToolMode.value = 'inherit'
@@ -5232,6 +5267,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
         : DEFAULT_OPENAI_INPUT_TOKENS
       openAIDisableSyncEnabled.value = extra?.openai_disable_sync === true
       openAISyncUpstreamStreamEnabled.value = newAccount.type === 'apikey' && extra?.openai_sync_upstream_stream === true
+      apiKeyZstdEnabled.value = newAccount.type === 'apikey' && extra?.openai_api_key_zstd === true
       codexRequestCompressionEnabled.value = (newAccount.type === 'oauth' || newAccount.type === 'setup-token') && extra?.codex_request_compression === true
     }
     if (newAccount.type === 'oauth') {
@@ -7017,6 +7053,11 @@ const handleSubmit = async () => {
           newExtra.openai_sync_upstream_stream = true
         } else {
           delete newExtra.openai_sync_upstream_stream
+        }
+        if (apiKeyZstdEnabled.value) {
+          newExtra.openai_api_key_zstd = true
+        } else {
+          delete newExtra.openai_api_key_zstd
         }
       }
 

@@ -44,14 +44,24 @@ func isCodexResponsesUpstreamRequest(req *http.Request) bool {
 		strings.TrimSuffix(req.URL.Path, "/") == endpoint.Path
 }
 
-// applyCodexRequestCompression compresses the final body of an upstream request
-// to the ChatGPT Codex Responses endpoint with zstd when the account enables it,
-// as the official Codex client does when signed in with ChatGPT. It must run
-// after every step that reads or rewrites the request body. Requests that
-// already carry a Content-Encoding, have no body, or target other endpoints are
-// left unchanged.
+// API keys have a separate opt-in. Match the final HTTP path, including
+// custom base prefixes, without changing WS frames or multipart uploads.
+func apiKeyRequestCompression(req *http.Request, account *Account) bool {
+	if account == nil || !account.IsOpenAIApiKey() || account.Extra["openai_api_key_zstd"] != true ||
+		req == nil || req.URL == nil || req.Method != http.MethodPost {
+		return false
+	}
+	contentType, _, _ := strings.Cut(req.Header.Get("Content-Type"), ";")
+	if !strings.EqualFold(strings.TrimSpace(contentType), "application/json") {
+		return false
+	}
+	path := strings.TrimSuffix(req.URL.Path, "/")
+	return strings.HasSuffix(path, "/responses") || strings.HasSuffix(path, "/chat/completions")
+}
+
+// Run after all body transformations, including when WS falls back to HTTP.
 func applyCodexRequestCompression(req *http.Request, account *Account) error {
-	if !account.IsCodexRequestCompressionEnabled() || !isCodexResponsesUpstreamRequest(req) {
+	if !apiKeyRequestCompression(req, account) && !(account.IsCodexRequestCompressionEnabled() && isCodexResponsesUpstreamRequest(req)) {
 		return nil
 	}
 	if req.GetBody == nil || strings.TrimSpace(req.Header.Get("Content-Encoding")) != "" {
@@ -76,6 +86,9 @@ func applyCodexRequestCompression(req *http.Request, account *Account) error {
 		return fmt.Errorf("create zstd encoder: %w", err)
 	}
 	compressed := encoder.EncodeAll(body, make([]byte, 0, len(body)/4))
+	if account.IsOpenAIApiKey() && len(compressed) >= len(body) {
+		return nil
+	}
 
 	if req.Body != nil {
 		_ = req.Body.Close()

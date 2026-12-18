@@ -1739,6 +1739,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		service.OpenAIMaxInputTokensExtraKey,
 		// 2026-11-28: forwarding must retain the opt-in upstream SSE policy.
 		"openai_sync_upstream_stream",
+		"openai_api_key_zstd",
 		// 2026-12-02: keep account retry/fallback decisions identical when
 		// selecting from a compact snapshot or a freshly loaded account.
 		service.OpenAIOAuth429RetryEnabledExtraKey,

@@ -1327,6 +1327,53 @@
         </div>
       </div>
 
+      <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between">
+          <label
+            id="bulk-edit-openai-api-key-zstd-label"
+            class="input-label mb-0"
+            for="bulk-edit-openai-api-key-zstd-enabled"
+          >
+            {{ t('admin.accounts.openai.apiKeyZstd') }}
+          </label>
+          <input
+            v-model="enableAPIKeyZstd"
+            id="bulk-edit-openai-api-key-zstd-enabled"
+            type="checkbox"
+            aria-controls="bulk-edit-openai-api-key-zstd"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div
+          id="bulk-edit-openai-api-key-zstd"
+          :class="!enableAPIKeyZstd && 'pointer-events-none opacity-50'"
+        >
+          <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.openai.apiKeyZstdDesc') }}
+          </p>
+          <button
+            id="bulk-edit-openai-api-key-zstd-toggle"
+            type="button"
+            role="switch"
+            :aria-checked="apiKeyZstdEnabled"
+            :disabled="!enableAPIKeyZstd"
+            aria-labelledby="bulk-edit-openai-api-key-zstd-label"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              apiKeyZstdEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+            @click="apiKeyZstdEnabled = !apiKeyZstdEnabled"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                apiKeyZstdEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <OpenAIOAuth429PolicyFields
         v-if="allOpenAIOAuth"
         id-prefix="bulk-openai-oauth429"
@@ -2140,7 +2187,9 @@ const applyOpenAIMaxInputTokens = computed(() => allOpenAICodexRestrictable.valu
 const enableOpenAIDisableSync = ref(false)
 const openAIDisableSyncEnabled = ref(false)
 const enableOpenAISyncUpstreamStream = ref(false)
+const enableAPIKeyZstd = ref(false)
 const openAISyncUpstreamStreamEnabled = ref(false)
+const apiKeyZstdEnabled = ref(false)
 type CodexVideoReadBridgeMode = 'inherit' | 'enabled' | 'disabled'
 const enableCodexVideoReadBridge = ref(false)
 const codexVideoReadBridgeMode = ref<CodexVideoReadBridgeMode>('inherit')
@@ -2592,6 +2641,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     const extra = ensureExtra()
     extra.openai_sync_upstream_stream = openAISyncUpstreamStreamEnabled.value
   }
+  if (enableAPIKeyZstd.value && allOpenAIAPIKey.value) {
+    const extra = ensureExtra()
+    extra.openai_api_key_zstd = apiKeyZstdEnabled.value
+  }
 
   // 子开关从属于 codex_cli_only：仅当同一次批量编辑也把父开关设为开启时才写入，
   // 与 Create/Edit 语义对齐，避免在父开关关闭的账号上写入无意义的孤立字段。
@@ -2790,6 +2843,7 @@ const handleSubmit = async () => {
     applyOpenAIMaxInputTokens.value ||
     (enableOpenAIDisableSync.value && allOpenAICodexRestrictable.value) ||
     (enableOpenAISyncUpstreamStream.value && allOpenAIAPIKey.value) ||
+    (enableAPIKeyZstd.value && allOpenAIAPIKey.value) ||
     enableCodexCLIOnlyAppServer.value ||
     (enableCodexVideoReadBridge.value && allOpenAIOAuthOnly.value) ||
     enableCodexFingerprintMode.value ||
@@ -2998,7 +3052,9 @@ watch(
       Object.assign(openAIOAuth429Policy, readOpenAIOAuth429Policy())
       openAIResponsesOnlyEnabled.value = false
       enableOpenAISyncUpstreamStream.value = false
+      enableAPIKeyZstd.value = false
       openAISyncUpstreamStreamEnabled.value = false
+      apiKeyZstdEnabled.value = false
       enableOpenAIDisableSync.value = false
       enableOpenAIMaxInputTokens.value = false
       openAIInputLimitEnabled.value = true

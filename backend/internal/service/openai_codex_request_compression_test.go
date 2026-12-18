@@ -56,6 +56,48 @@ func codexCompressionTestBody() []byte {
 		`{"type":"message","role":"user","content":[{"type":"input_text","text":"done"}]}],"stream":true}`)
 }
 
+func TestAPIKeyRequestCompression(t *testing.T) {
+	for _, tc := range []struct {
+		path     string
+		flag     any
+		encoding string
+		want     bool
+	}{
+		{"/v1/responses", true, "", true},
+		{"/proxy/v1/chat/completions/", true, "", true},
+		{"/v1/responses/compact", true, "", false},
+		{"/v1/images/generations", true, "", false},
+		{"/v1/responses", false, "", false},
+		{"/v1/responses", "true", "", false},
+		{"/v1/responses", true, "gzip", false},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			body := codexCompressionTestBody()
+			account := newCodexCompressionAccount(AccountTypeAPIKey, map[string]any{"openai_api_key_zstd": tc.flag})
+			upstream := &codexCompressionCaptureUpstream{}
+			svc := &OpenAIGatewayService{httpUpstream: upstream}
+			req := newCodexUpstreamTestRequest(t, "https://provider.example"+tc.path, body)
+			req.Header.Set("Content-Encoding", tc.encoding)
+			resp, err := svc.doOpenAIUpstream(req, "", account)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			require.Equal(t, int64(len(upstream.body)), upstream.length)
+			if tc.want {
+				require.Equal(t, "zstd", upstream.header.Get("Content-Encoding"))
+				require.Equal(t, body, decodeZstd(t, upstream.body))
+				require.NoError(t, applyCodexRequestCompression(req, account))
+				replay, err := req.GetBody()
+				require.NoError(t, err)
+				defer replay.Close()
+				require.Equal(t, upstream.body, readRequestBody(t, replay))
+			} else {
+				require.Equal(t, tc.encoding, upstream.header.Get("Content-Encoding"))
+				require.Equal(t, body, upstream.body)
+			}
+		})
+	}
+}
+
 func TestApplyCodexRequestCompressionCompressesCodexResponses(t *testing.T) {
 	body := codexCompressionTestBody()
 	req := newCodexUpstreamTestRequest(t, chatgptCodexURL, body)

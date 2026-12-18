@@ -790,6 +790,8 @@ export default {
         responsesOnly: 'Responses endpoint only',
         responsesOnlyDesc:
           'This account only accepts /v1/responses (including compact and WebSocket). /v1/chat/completions and /v1/messages exclude it before scheduling. This setting does not inspect client identity.',
+        apiKeyZstd: 'Compress API key requests (Zstd)',
+        apiKeyZstdDesc: 'Compress HTTP JSON bodies for upstream Responses and Chat Completions to reduce upload traffic. Enable only if the upstream supports Zstd. Off by default. WebSocket and compact requests are unaffected.',
         syncUpstreamStream: 'Use upstream streaming for synchronous requests',
         syncUpstreamStreamDesc: 'For non-streaming text requests, use upstream HTTP SSE and aggregate the result into one JSON response for the client. Off by default. Streaming clients, WebSocket, compact, standalone images and video are unchanged. Disable non-streaming requests takes precedence and skips this account when both options are enabled.',
         oauth429Retry: "Retry ordinary 429 on this account",

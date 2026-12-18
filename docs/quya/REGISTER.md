@@ -117,3 +117,7 @@ Q07、Q10 的[指定 502 和 503 消息](changes/2026-12-14-oauth-retry-messages
 - Q27 的规则保存在 `settings` 表中，计数按会员和规则 ID 保存在共享 Redis 中。不新增表或字段。
 - 以上是代码所需结构，不是任何服务器已执行迁移的证明。后续官方 SQL 编号、Ent schema 与已执行校验和需单独核对，不能改写已执行迁移来消除冲突。
 - 完整净差异路径、Ent 生成文件、发布模板及辅助文档另见 [差异清单](UPSTREAM-DIFF-MANIFEST.md)。路径存在不等于功能归属；已上游化的文件不重复列为自有实现。
+
+## Q29 OpenAI API Key 请求压缩
+
+2026-12-18 [Q29 OpenAI API Key 请求压缩](changes/2026-12-18-api-key-zstd.md)。默认关闭，合并时检查调度快照、HTTP 压缩和账号开关独立保存。

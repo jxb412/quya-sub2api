@@ -1,18 +1,18 @@
 # 相对官方的完整净差异路径
 
-2026-12-17 核对。官方基线为 `v0.2.30`（`bbdd6de93857a7c3c1a678488f9a963ba4406896`）。对照 Quya 从 `4ef0c3489` 合入该版本后的[源码与合并记录](changes/2026-12-17-upstream-v0.2.30.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
+2026-12-18 核对。官方基线为 `v0.2.30`（`bbdd6de93857a7c3c1a678488f9a963ba4406896`）。对照 Quya 从 `4ef0c3489` 合入该版本后的[源码与合并记录](changes/2026-12-17-upstream-v0.2.30.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-共 649 个路径，新增 269 个、修改 380 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+共 652 个路径，新增 270 个、修改 382 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 464 |
+| 后端实现、测试与生成文件 | 466 |
 | 前端实现与测试 | 68 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
-| 文档 | 52 |
+| 文档 | 53 |
 | 仓库根文件及其他 | 2 |
 
 ## 重生成方式
@@ -292,6 +292,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/openai_codex_models_prompt_policy.go](../../backend/internal/service/openai_codex_models_prompt_policy.go) |  |
 | A | [backend/internal/service/openai_codex_models_quya_merge_test.go](../../backend/internal/service/openai_codex_models_quya_merge_test.go) |  |
 | M | [backend/internal/service/openai_codex_models_service.go](../../backend/internal/service/openai_codex_models_service.go) |  |
+| M | [backend/internal/service/openai_codex_request_compression.go](../../backend/internal/service/openai_codex_request_compression.go) |  |
+| M | [backend/internal/service/openai_codex_request_compression_test.go](../../backend/internal/service/openai_codex_request_compression_test.go) |  |
 | A | [backend/internal/service/openai_codex_stable_instructions.go](../../backend/internal/service/openai_codex_stable_instructions.go) |  |
 | A | [backend/internal/service/openai_codex_stable_instructions_forward_test.go](../../backend/internal/service/openai_codex_stable_instructions_forward_test.go) |  |
 | A | [backend/internal/service/openai_codex_stable_instructions_test.go](../../backend/internal/service/openai_codex_stable_instructions_test.go) |  |
@@ -697,6 +699,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [docs/quya/changes/2026-12-14-oauth-retry-messages.md](../../docs/quya/changes/2026-12-14-oauth-retry-messages.md) |  |
 | A | [docs/quya/changes/2026-12-15-codex-prompt.md](../../docs/quya/changes/2026-12-15-codex-prompt.md) |  |
 | A | [docs/quya/changes/2026-12-17-upstream-v0.2.30.md](../../docs/quya/changes/2026-12-17-upstream-v0.2.30.md) |  |
+| A | [docs/quya/changes/2026-12-18-api-key-zstd.md](../../docs/quya/changes/2026-12-18-api-key-zstd.md) |  |
 | A | [docs/quya/changes/TEMPLATE.md](../../docs/quya/changes/TEMPLATE.md) |  |
 
 ## 仓库根文件及其他

@@ -316,6 +316,20 @@ describe('BulkEditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it.each([false, true])('submits an explicit API key Zstd=%s only after opt-in', async (enabled) => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    const toggle = wrapper.get('#bulk-edit-openai-api-key-zstd-toggle')
+    expect(toggle.attributes('disabled')).toBeDefined()
+    await wrapper.get('#bulk-edit-openai-api-key-zstd-enabled').setValue(true)
+    if (enabled) await toggle.trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_api_key_zstd: enabled }
+    })
+    wrapper.unmount()
+  })
+
   it('does not include synchronous upstream streaming when editing other settings', async () => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
     await wrapper.get('#bulk-edit-rate-multiplier-enabled').setValue(true)

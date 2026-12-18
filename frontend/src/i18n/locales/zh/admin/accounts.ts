@@ -912,6 +912,8 @@ export default {
         codexCLIOnlyDesc: '对 OpenAI OAuth / Setup Token / API Key 账号生效。开启后仅允许 Codex 官方客户端家族访问；关闭后绕过客户端身份限制。它与“仅允许 Responses 入口”是两个独立设置。',
         responsesOnly: '仅允许 Responses 入口',
         responsesOnlyDesc: '开启后本账号只承接 /v1/responses（包括 compact 和 WebSocket），/v1/chat/completions 与 /v1/messages 会在调度前排除。它不判断客户端身份。',
+        apiKeyZstd: '压缩 API Key 请求（Zstd）',
+        apiKeyZstdDesc: '对发往上游 Responses 和 Chat Completions 的 HTTP JSON 请求体进行压缩，减少长对话上传流量。仅在上游支持 Zstd 时开启。默认关闭，不影响 WebSocket 和 compact。',
         syncUpstreamStream: '同步请求使用上游流式',
         syncUpstreamStreamDesc: '开启后，客户的非流式文本请求使用上游 HTTP SSE，网关汇总后仍向客户返回完整 JSON。默认关闭，不改变流式客户端、WebSocket、compact、独立图片或视频请求。若同时开启“禁用同步调用”，会优先跳过本账号。',
         oauth429Retry: "普通 429 原账号重试",

@@ -1,6 +1,6 @@
 # Quya 自定义功能索引
 
-核对日期为 2026-12-17，比较基线为官方 [v0.2.30](changes/2026-12-17-upstream-v0.2.30.md)。下表按 [台账](REGISTER.md) 的稳定编号列出 28 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
+核对日期为 2026-12-18，比较基线为官方 [v0.2.30](changes/2026-12-17-upstream-v0.2.30.md)。下表按 [台账](REGISTER.md) 的稳定编号列出 29 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
 
 ## 请求入口与传输
 
@@ -49,5 +49,6 @@
 | Q26 | OpenAI 账号最大输入 | 默认开启，未设上限时为 922,000 tokens，账号可调或关闭。按可见内容估算，严格超过才拦截。保留原文，不重试、不切号，原生 WS 每轮检查。 | [账号配置](../../backend/internal/service/account_openai_input_limit.go) · [输入估算](../../backend/internal/service/openai_local_input_limit.go) · [账号界面](../../frontend/src/components/account/OpenAIInputLimitField.vue) |
 | Q27 | 每位会员的模型调用频率 | 网关按会员和规则共用滚动窗口，跨分组、API Key、账号及共享 Redis 的实例。默认 `gpt-6-luna` 和 `gpt-5.6-luna` 合计 60 秒 10 次。HTTP 按请求、原生 WS 按轮计数，内部重试不重复扣，超限返回 400 并提示等待秒数。 | [网关配置](../../backend/internal/service/setting_model_request_limits.go) · [计数逻辑](../../backend/internal/service/model_request_limiter.go) · [Redis 滚动窗口](../../backend/internal/repository/model_request_counter.go) · [设置界面](../../frontend/src/components/admin/settings/ModelRequestLimitsEditor.vue) |
 | Q28 | 视频识别与 429 兜底 | 识别和 API 兜底默认关闭。白名单允许指定会员在总开关关闭时使用。按会员和 OAuth 账号限制并发，会员频次按滚动 60 秒计。上传前可按策略切换，上传后不重放整段视频。 | [设置](../../frontend/src/components/admin/settings/VideoReadPolicyEditor.vue) · [并发](../../backend/internal/repository/video_read_limits.go) · [API 兜底](../../backend/internal/service/openai_video_api_fallback.go) |
+| Q29 | API Key 请求压缩 | 按账号开启 Zstd，默认关闭。 | [Q29 OpenAI API Key 请求压缩](changes/2026-12-18-api-key-zstd.md) |
 
 Q26 按上游账号限制单次输入大小，Q27 按会员限制指定模型的请求次数。Q27 的规则存入现有 `settings` 表的 `model_request_limits` 配置项，清空数组后不再应用默认规则。Q10 管理上游报错后的重试，不处理 Q27 的本地拒绝。
