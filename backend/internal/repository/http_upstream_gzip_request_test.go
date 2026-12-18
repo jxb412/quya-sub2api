@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 func newGzipTestService(hosts ...string) *httpUpstreamService {
@@ -81,6 +82,14 @@ func TestGzipUpstreamRequestBodySkips(t *testing.T) {
 		req  func(t *testing.T) *http.Request
 		svc  *httpUpstreamService
 	}{
+		{
+			name: "uncompressed retry after zstd rejection",
+			svc:  newGzipTestService("opencode.ai"),
+			req: func(t *testing.T) *http.Request {
+				req := newGzipJSONRequest(t, "opencode.ai", bigBody)
+				return req.WithContext(service.WithUpstreamRequestCompressionDisabled(req.Context()))
+			},
+		},
 		{
 			name: "small body",
 			svc:  newGzipTestService("opencode.ai"),

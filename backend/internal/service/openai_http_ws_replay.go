@@ -132,6 +132,15 @@ func (s *OpenAIGatewayService) replayOpenAIHTTPWS(next *http.Request, proxyURL s
 		return nil, err
 	}
 	req.Body = body
+	if account.IsOpenAIApiKey() {
+		return doOpenAIAPIKeyHTTP(req, account, func(wire *http.Request) (*http.Response, error) {
+			if err := r.clientCtx.Err(); err != nil {
+				_ = wire.Body.Close()
+				return nil, err
+			}
+			return s.httpUpstream.Do(wire, proxyURL, account.ID, account.Concurrency)
+		})
+	}
 	if err := applyCodexRequestCompression(req, account); err != nil {
 		_ = body.Close()
 		return nil, err

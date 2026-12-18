@@ -34,6 +34,11 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 	}
 	// Compress only what goes over the wire, after every step that reads or
 	// rewrites the body (including plugins) has run.
+	if account.IsOpenAIApiKey() {
+		return doOpenAIAPIKeyHTTP(request, account, func(req *http.Request) (*http.Response, error) {
+			return s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
+		})
+	}
 	if err := applyCodexRequestCompression(request, account); err != nil {
 		return nil, err
 	}
@@ -49,9 +54,12 @@ func (s *AccountTestService) doOpenAIAccountTestUpstream(
 	useTLSFallback bool,
 ) (*http.Response, error) {
 	if account != nil && account.IsOpenAIApiKey() {
-		if err := applyCodexRequestCompression(request, account); err != nil {
-			return nil, err
-		}
+		return doOpenAIAPIKeyHTTP(request, account, func(req *http.Request) (*http.Response, error) {
+			if useTLSFallback {
+				return s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
+			}
+			return s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
+		})
 	} else if s.pluginManager != nil {
 		restoreClientIdentity := attachPluginClientIdentity(request)
 		response, handled, err := s.pluginManager.RoundTripOpenAIOAuth(request.Context(), request, proxyURL, account)

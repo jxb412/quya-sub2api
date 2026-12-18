@@ -121,3 +121,5 @@ Q07、Q10 的[指定 502 和 503 消息](changes/2026-12-14-oauth-retry-messages
 ## Q29 OpenAI API Key 请求压缩
 
 2026-12-18 [Q29 OpenAI API Key 请求压缩](changes/2026-12-18-api-key-zstd.md)。默认关闭，合并时检查调度快照、HTTP 压缩和账号开关独立保存。
+
+2026-12-18 [Q29 压缩回退](changes/2026-12-18-api-key-zstd.md)。单次请求明确拒绝 Zstd 时原文重试一次，不暂停后续压缩。

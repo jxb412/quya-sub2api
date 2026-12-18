@@ -2,13 +2,13 @@
 
 2026-12-18 核对。官方基线为 `v0.2.30`（`bbdd6de93857a7c3c1a678488f9a963ba4406896`）。对照 Quya 从 `4ef0c3489` 合入该版本后的[源码与合并记录](changes/2026-12-17-upstream-v0.2.30.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-共 654 个路径，新增 270 个、修改 384 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+共 661 个路径，新增 275 个、修改 386 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 468 |
+| 后端实现、测试与生成文件 | 475 |
 | 前端实现与测试 | 68 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
@@ -169,6 +169,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/repository/group_zero_prompt_injection_integration_test.go](../../backend/internal/repository/group_zero_prompt_injection_integration_test.go) |  |
 | M | [backend/internal/repository/http_upstream.go](../../backend/internal/repository/http_upstream.go) |  |
 | M | [backend/internal/repository/http_upstream_body_lifecycle_test.go](../../backend/internal/repository/http_upstream_body_lifecycle_test.go) |  |
+| M | [backend/internal/repository/http_upstream_gzip_request.go](../../backend/internal/repository/http_upstream_gzip_request.go) |  |
+| M | [backend/internal/repository/http_upstream_gzip_request_test.go](../../backend/internal/repository/http_upstream_gzip_request_test.go) |  |
 | M | [backend/internal/repository/http_upstream_test.go](../../backend/internal/repository/http_upstream_test.go) |  |
 | A | [backend/internal/repository/model_request_counter.go](../../backend/internal/repository/model_request_counter.go) |  |
 | A | [backend/internal/repository/quya_proxy_pool_binding.go](../../backend/internal/repository/quya_proxy_pool_binding.go) |  |
@@ -282,6 +284,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/openai_agent_text_envelope_test.go](../../backend/internal/service/openai_agent_text_envelope_test.go) |  |
 | M | [backend/internal/service/openai_alpha_search.go](../../backend/internal/service/openai_alpha_search.go) |  |
 | M | [backend/internal/service/openai_alpha_search_test.go](../../backend/internal/service/openai_alpha_search_test.go) |  |
+| A | [backend/internal/service/openai_api_key_zstd_fallback.go](../../backend/internal/service/openai_api_key_zstd_fallback.go) |  |
+| A | [backend/internal/service/openai_api_key_zstd_fallback_test.go](../../backend/internal/service/openai_api_key_zstd_fallback_test.go) |  |
 | A | [backend/internal/service/openai_background_response_test.go](../../backend/internal/service/openai_background_response_test.go) |  |
 | M | [backend/internal/service/openai_cache_write_ttl_test.go](../../backend/internal/service/openai_cache_write_ttl_test.go) |  |
 | M | [backend/internal/service/openai_capacity_shed_model_rule_test.go](../../backend/internal/service/openai_capacity_shed_model_rule_test.go) |  |
@@ -443,6 +447,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/openai_ws_v2_passthrough_adapter.go](../../backend/internal/service/openai_ws_v2_passthrough_adapter.go) |  |
 | M | [backend/internal/service/openai_ws_v2_passthrough_lifecycle_test.go](../../backend/internal/service/openai_ws_v2_passthrough_lifecycle_test.go) |  |
 | A | [backend/internal/service/openai_zero_prompt_aux_test.go](../../backend/internal/service/openai_zero_prompt_aux_test.go) |  |
+| A | [backend/internal/service/openai_zstd_rejection.go](../../backend/internal/service/openai_zstd_rejection.go) |  |
+| A | [backend/internal/service/openai_zstd_rejection_test.go](../../backend/internal/service/openai_zstd_rejection_test.go) |  |
 | M | [backend/internal/service/ops_upstream_context.go](../../backend/internal/service/ops_upstream_context.go) |  |
 | A | [backend/internal/service/plugin_client_identity.go](../../backend/internal/service/plugin_client_identity.go) |  |
 | A | [backend/internal/service/plugin_client_identity_test.go](../../backend/internal/service/plugin_client_identity_test.go) |  |
@@ -486,6 +492,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/update_service.go](../../backend/internal/service/update_service.go) |  |
 | M | [backend/internal/service/update_service_test.go](../../backend/internal/service/update_service_test.go) |  |
 | M | [backend/internal/service/upstream_protocol_routing.go](../../backend/internal/service/upstream_protocol_routing.go) |  |
+| A | [backend/internal/service/upstream_request_compression_context.go](../../backend/internal/service/upstream_request_compression_context.go) |  |
 | M | [backend/internal/service/user_service_test.go](../../backend/internal/service/user_service_test.go) |  |
 | M | [backend/internal/service/user_subscription_daily_quota_test.go](../../backend/internal/service/user_subscription_daily_quota_test.go) |  |
 | A | [backend/internal/service/video_read_limits.go](../../backend/internal/service/video_read_limits.go) |  |

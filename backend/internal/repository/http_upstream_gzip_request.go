@@ -8,6 +8,8 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 const (
@@ -64,7 +66,7 @@ func (s *httpUpstreamService) gzipUpstreamRequestBody(req *http.Request) *http.R
 	if !upstreamGzipHostAllowed(req.URL.Hostname(), s.cfg.Gateway.UpstreamGzipRequestHosts) {
 		return req
 	}
-	if !compressibleUpstreamJSON(req.Header) {
+	if service.UpstreamRequestCompressionDisabled(req.Context()) || !compressibleUpstreamJSON(req.Header) {
 		return req
 	}
 
