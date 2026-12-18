@@ -595,6 +595,51 @@ func TestAccountTestService_CustomOpenAIAPIKeyResponsesUsesCodexProbeHeaders(t *
 	requireOpenAICodexProbeHeaders(t, req.Header)
 }
 
+func TestAccountTestService_OpenAIAPIKeyZstdCompression(t *testing.T) {
+	for _, tc := range []struct {
+		path     string
+		response string
+	}{
+		{"/v1/responses", "data: {\"type\":\"response.completed\"}\n\n"},
+		{"/v1/chat/completions", "data: [DONE]\n\n"},
+	} {
+		for _, enabled := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/enabled=%t", tc.path, enabled), func(t *testing.T) {
+				ctx, _ := newTestContext()
+				upstream := &queuedHTTPUpstream{responses: []*http.Response{newJSONResponse(http.StatusOK, tc.response)}}
+				svc := &AccountTestService{httpUpstream: upstream, cfg: &config.Config{}}
+				account := &Account{
+					ID:          91,
+					Platform:    PlatformOpenAI,
+					Type:        AccountTypeAPIKey,
+					Credentials: map[string]any{"api_key": "test", "base_url": "https://compat-upstream.example/v1"},
+					Extra: map[string]any{
+						openai_compat.ExtraKeyResponsesSupported: tc.path == "/v1/responses",
+						"openai_api_key_zstd":                    enabled,
+					},
+				}
+				prompt := strings.Repeat("test prompt ", 200)
+				require.NoError(t, svc.testOpenAIAccountConnection(ctx, account, "gpt-5.4", prompt, ""))
+				require.Len(t, upstream.requests, 1)
+				req := upstream.requests[0]
+				require.Equal(t, tc.path, req.URL.Path)
+				body := readRequestBody(t, req.Body)
+				require.Equal(t, int64(len(body)), req.ContentLength)
+				if enabled {
+					require.Equal(t, "zstd", req.Header.Get("Content-Encoding"))
+					body = decodeZstd(t, body)
+				} else {
+					require.Empty(t, req.Header.Get("Content-Encoding"))
+				}
+				require.Equal(t, "gpt-5.4", gjson.GetBytes(body, "model").String())
+				if tc.path == "/v1/chat/completions" {
+					require.Equal(t, strings.TrimSpace(prompt), gjson.GetBytes(body, "messages.0.content").String())
+				}
+			})
+		}
+	}
+}
+
 func TestAccountTestService_OpenAIAPIKeyResponsesUnsupportedUsesChatCompletionsPath(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, recorder := newTestContext()

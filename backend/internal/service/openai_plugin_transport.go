@@ -40,15 +40,19 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 	return s.httpUpstream.Do(request, proxyURL, account.ID, account.Concurrency)
 }
 
-// doOpenAIAccountTestUpstream 让 OpenAI OAuth 账号测试与真实转发使用同一插件路径。
-// API Key 和未命中插件的账号保持各自原有的 HTTPUpstream 行为。
+// Account probes use the same API key compression policy as gateway traffic
+// while retaining the probe's TLS profile and OAuth plugin routing.
 func (s *AccountTestService) doOpenAIAccountTestUpstream(
 	request *http.Request,
 	proxyURL string,
 	account *Account,
 	useTLSFallback bool,
 ) (*http.Response, error) {
-	if s.pluginManager != nil {
+	if account != nil && account.IsOpenAIApiKey() {
+		if err := applyCodexRequestCompression(request, account); err != nil {
+			return nil, err
+		}
+	} else if s.pluginManager != nil {
 		restoreClientIdentity := attachPluginClientIdentity(request)
 		response, handled, err := s.pluginManager.RoundTripOpenAIOAuth(request.Context(), request, proxyURL, account)
 		restoreClientIdentity()

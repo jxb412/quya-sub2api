@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,6 +16,12 @@ import (
 // codexRequestContentEncoding is the encoding the official Codex client uses
 // for Responses request bodies sent to the ChatGPT Codex backend.
 const codexRequestContentEncoding = "zstd"
+
+// Match the upstream gzip limits. Under load, send the original JSON without
+// queueing requests or allocating a full body per waiting goroutine.
+const apiKeyZstdMaxBytes = 64 << 20
+
+var apiKeyZstdSlots = make(chan struct{}, 4)
 
 // codexRequestZstdEncoder is shared by all requests. EncodeAll is safe for
 // concurrent use; SpeedDefault corresponds to zstd level 3, the level used by
@@ -51,12 +58,45 @@ func apiKeyRequestCompression(req *http.Request, account *Account) bool {
 		req == nil || req.URL == nil || req.Method != http.MethodPost {
 		return false
 	}
-	contentType, _, _ := strings.Cut(req.Header.Get("Content-Type"), ";")
-	if !strings.EqualFold(strings.TrimSpace(contentType), "application/json") {
+	if req.Body == nil || req.ContentLength <= 0 || req.ContentLength > apiKeyZstdMaxBytes {
 		return false
 	}
 	path := strings.TrimSuffix(req.URL.Path, "/")
-	return strings.HasSuffix(path, "/responses") || strings.HasSuffix(path, "/chat/completions")
+	return (strings.HasSuffix(path, "/responses") || strings.HasSuffix(path, "/chat/completions")) &&
+		apiKeyZstdHeadersAllowed(req.Header)
+}
+
+// Overrides can preserve non-canonical casing. Never change signed or encoded bytes.
+func apiKeyZstdHeadersAllowed(headers http.Header) bool {
+	isJSON := false
+	for key, values := range headers {
+		switch strings.ToLower(key) {
+		case "content-type":
+			if isJSON || len(values) != 1 {
+				return false
+			}
+			t, _, err := mime.ParseMediaType(values[0])
+			if err != nil || t != "application/json" {
+				return false
+			}
+			isJSON = true
+		case "content-encoding":
+			for _, value := range values {
+				if strings.TrimSpace(value) != "" {
+					return false
+				}
+			}
+		case "content-md5", "digest", "content-digest", "signature", "signature-input", "x-amz-content-sha256":
+			return false
+		case "authorization":
+			for _, value := range values {
+				if strings.HasPrefix(value, "AWS4-") {
+					return false
+				}
+			}
+		}
+	}
+	return isJSON
 }
 
 // Run after all body transformations, including when WS falls back to HTTP.
@@ -69,11 +109,32 @@ func applyCodexRequestCompression(req *http.Request, account *Account) error {
 		return nil
 	}
 
+	if !codexEnabled {
+		select {
+		case apiKeyZstdSlots <- struct{}{}:
+			defer func() { <-apiKeyZstdSlots }()
+		default:
+			return nil
+		}
+	}
+
 	bodyReader, err := req.GetBody()
 	if err != nil {
 		return fmt.Errorf("read codex request body for compression: %w", err)
 	}
-	body, err := io.ReadAll(bodyReader)
+	var body []byte
+	if codexEnabled {
+		body, err = io.ReadAll(bodyReader)
+	} else {
+		// Read one extra byte to detect stale lengths without growing the buffer.
+		buf := make([]byte, req.ContentLength+1)
+		n, readErr := io.ReadFull(bodyReader, buf)
+		if int64(n) != req.ContentLength || readErr != io.ErrUnexpectedEOF {
+			_ = bodyReader.Close()
+			return nil
+		}
+		body = buf[:n]
+	}
 	_ = bodyReader.Close()
 	if err != nil {
 		return fmt.Errorf("read codex request body for compression: %w", err)
@@ -99,7 +160,8 @@ func applyCodexRequestCompression(req *http.Request, account *Account) error {
 		return io.NopCloser(bytes.NewReader(compressed)), nil
 	}
 	req.ContentLength = int64(len(compressed))
-	req.Header.Del("Content-Length")
+	deleteOpenAIHeaderEqualFold(req.Header, "Content-Length")
+	deleteOpenAIHeaderEqualFold(req.Header, "Content-Encoding")
 	req.Header.Set("Content-Encoding", codexRequestContentEncoding)
 	return nil
 }

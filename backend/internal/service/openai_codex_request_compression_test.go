@@ -98,6 +98,40 @@ func TestAPIKeyRequestCompression(t *testing.T) {
 	}
 }
 
+func TestAPIKeyRequestCompressionPreservesOriginal(t *testing.T) {
+	account := newCodexCompressionAccount(AccountTypeAPIKey, map[string]any{"openai_api_key_zstd": true})
+	for _, tc := range []string{"small", "encoded", "signed", "oversize", "short", "long", "busy"} {
+		t.Run(tc, func(t *testing.T) {
+			body := codexCompressionTestBody()
+			if tc == "small" {
+				body = []byte("{}")
+			}
+			req := newCodexUpstreamTestRequest(t, "https://example.org/v1/responses", body)
+			switch tc {
+			case "encoded":
+				req.Header["content-encoding"] = []string{"gzip"}
+			case "signed":
+				req.Header["content-digest"] = []string{"digest"}
+			case "oversize":
+				req.ContentLength = apiKeyZstdMaxBytes + 1
+			case "short":
+				req.ContentLength++
+			case "long":
+				req.ContentLength--
+			case "busy":
+				for range cap(apiKeyZstdSlots) {
+					apiKeyZstdSlots <- struct{}{}
+					defer func() { <-apiKeyZstdSlots }()
+				}
+			}
+			before := req.Header.Clone()
+			require.NoError(t, applyCodexRequestCompression(req, account))
+			require.Equal(t, before, req.Header)
+			require.Equal(t, body, readRequestBody(t, req.Body))
+		})
+	}
+}
+
 func TestApplyCodexRequestCompressionCompressesCodexResponses(t *testing.T) {
 	body := codexCompressionTestBody()
 	req := newCodexUpstreamTestRequest(t, chatgptCodexURL, body)
