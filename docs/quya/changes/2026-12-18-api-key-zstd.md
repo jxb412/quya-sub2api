@@ -21,3 +21,7 @@
 上游内部切换线路时可能仅个别请求拒绝压缩。仅对本次由 Quya 压缩的 API Key 请求，收到标准 415 或明确的编码拒绝类 400/415 后，用同一账号、代理、URL 和原始 JSON 重试一次。重试禁用底层 gzip。下次请求继续按账号开关决定。没有冷却期，无需数据库变更。关闭账号开关即可停用。
 
 参见[传输](../../../backend/internal/service/openai_api_key_zstd_fallback.go)和[拒绝识别](../../../backend/internal/service/openai_zstd_rejection.go)。错误体最大检查 16 KiB，遇到生成内容、用量、SSE、超时、断线、429、5xx 或一般业务错误均不触发压缩回退。原有错误处理继续处理最终结果。覆盖正常转发、账号测试、WS 转 HTTP 路径。
+
+[应用提交 466f2cac2588](https://github.com/jxb412/quya-sub2api/commit/466f2cac2588db2f4ac2d5dcae09e551bcacf576) 的 [CI](https://github.com/jxb412/quya-sub2api/actions/runs/50228378731)、安全扫描与[构建](https://github.com/jxb412/quya-sub2api/actions/runs/50228386388)通过。镜像 `0.4.43-quya.1-ctxpool.466f2cac2588`，摘要 `sha256:87d93e3490c114c47487d2a76f3bab324ed1d6776109843af3be0f003aa82e52`。
+
+测试服用隔离模拟上游分别拒绝第 1 和第 3 笔压缩请求（415、400）。两笔均以原始 JSON 重试一次，内容逐字节相同，其余请求仍压缩。视频白名单、Luna 限频与旧设置回归通过。三台正式服已预拉取并验证镜像、配置和回滚条件，仍运行 0.4.42。
