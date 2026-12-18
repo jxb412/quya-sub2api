@@ -7,3 +7,11 @@
 本地覆盖请求解压还原、调度快照、创建、编辑与批量保存。两条渠道仅实测 Responses 支持 Zstd，启用前还需按实际使用的接口确认兼容性。
 
 复核修订。后台账号测试与实际转发使用同一压缩判断，短探测可能仍发原文。每个进程最多同时执行 4 次 API Key 压缩。请求超过 64 MiB、长度未知或不符、带签名或压缩繁忙时跳过。覆盖大小写混用的编码头和长度头，避免二次编码。关联文件见 [传输](../../../backend/internal/service/openai_codex_request_compression.go)、[探测](../../../backend/internal/service/openai_plugin_transport.go)、[测试](../../../backend/internal/service/account_test_service_openai_test.go)。
+
+## 验证与发布
+
+[应用提交 71381a4dea2d](https://github.com/jxb412/quya-sub2api/commit/71381a4dea2d30327da5f723670081bce324e47c) 的 [CI](https://github.com/jxb412/quya-sub2api/actions/runs/50223298759)、[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/50223298807)和[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/50223303249)均通过。镜像版本为 `0.4.42-quya.1-ctxpool.71381a4dea2d`，摘要为 `sha256:7bb3c27db2212f562ce1d2dfc6ff818f51d3d5062a48efec6d7ccf8b85f274a1`。
+
+测试服在独立数据库和模拟上游验证了两个账号。5 笔按原文转发，5 笔按 Zstd 转发并解压校验。合成重复文本样本由 3678 字节压缩到 112 字节。视频设置、白名单和 Luna 限频验收通过，测试资源已清理。
+
+三台正式服逐台备份、切换和验证，两个公网入口健康和设置接口均返回 200。一个节点的本机探针在切换中记录了约 11.5 秒不可用。另一个节点的临时 BBR 设置随容器重建失效，当前为 CUBIC。未批量开启任何正式账号的 Zstd 开关。
