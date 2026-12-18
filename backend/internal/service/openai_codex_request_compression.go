@@ -61,7 +61,8 @@ func apiKeyRequestCompression(req *http.Request, account *Account) bool {
 
 // Run after all body transformations, including when WS falls back to HTTP.
 func applyCodexRequestCompression(req *http.Request, account *Account) error {
-	if !apiKeyRequestCompression(req, account) && !(account.IsCodexRequestCompressionEnabled() && isCodexResponsesUpstreamRequest(req)) {
+	codexEnabled := account.IsCodexRequestCompressionEnabled() && isCodexResponsesUpstreamRequest(req)
+	if !codexEnabled && !apiKeyRequestCompression(req, account) {
 		return nil
 	}
 	if req.GetBody == nil || strings.TrimSpace(req.Header.Get("Content-Encoding")) != "" {
