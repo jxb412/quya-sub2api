@@ -59,6 +59,33 @@ func TestQuyaContentModerationUserScope(t *testing.T) {
 	check(true)
 }
 
+func TestQuyaOpenAISafetyScope(t *testing.T) {
+	cfg := defaultContentModerationModelFilterTestConfig()
+	cfg.Enabled = false // Evidence is independent of the pre-request moderation switch.
+	cfg.AllGroups = false
+	cfg.GroupIDs = []int64{7}
+	cfg.UserIDs = []int64{12}
+	cfg.AccountIDs = []int64{42}
+	cfg.AccountTypes = []string{AccountTypeAPIKey}
+	cfg.AccountPlanTypes = []string{"pro"}
+	svc, repo := newContentModerationModelFilterTestService(t, cfg)
+	in := OpenAISafetyRecordInput{UserID: 11, GroupID: new(int64(7)), AccountID: 42, Model: "gpt-6.3-astra"}
+	svc.RecordOpenAISafetyEvent(t.Context(), in) // Wrong user.
+	in.UserID, in.GroupID = 12, new(int64(8))
+	svc.RecordOpenAISafetyEvent(t.Context(), in) // Wrong group.
+	in.GroupID, in.AccountID, in.AccountType = new(int64(7)), 43, AccountTypeOAuth
+	svc.RecordOpenAISafetyEvent(t.Context(), in) // No account match.
+	require.Empty(t, repo.snapshotLogs())
+
+	in.AccountPlanType = "pro200"
+	svc.RecordOpenAISafetyEvent(t.Context(), in)
+	in.AccountPlanType, in.AccountType = "", AccountTypeAPIKey
+	svc.RecordOpenAISafetyEvent(t.Context(), in)
+	in.AccountID, in.AccountType = 42, AccountTypeOAuth
+	svc.RecordOpenAISafetyEvent(t.Context(), in)
+	require.Len(t, repo.snapshotLogs(), 3, "any of plan, type or ID suffices for an in-scope user and group")
+}
+
 func TestQuyaContentModerationWorkerUsesUpdatedUserScope(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := defaultContentModerationModelFilterTestConfig()
@@ -94,6 +121,19 @@ func TestQuyaContentModerationWorkerUsesUpdatedUserScope(t *testing.T) {
 		svc.enqueueAsync(in, cfg, ContentModerationInput{Text: "queued text"}, "queued")
 		synctest.Wait()
 		require.Equal(t, 1, calls, "a removed user's pending task must be skipped")
+
+		_, err = svc.UpdateConfig(t.Context(), UpdateContentModerationConfigInput{
+			UserIDs: &[]int64{12}, AccountIDs: &[]int64{42},
+		})
+		require.NoError(t, err)
+		in.AccountID = 43
+		svc.enqueueAsync(in, cfg, ContentModerationInput{Text: "out of scope"}, "account-43")
+		synctest.Wait()
+		require.Equal(t, 1, calls, "a removed account's pending task must be skipped")
+		in.AccountID = 42
+		svc.enqueueAsync(in, cfg, ContentModerationInput{Text: "in scope"}, "account-42")
+		synctest.Wait()
+		require.Equal(t, 2, calls)
 	})
 }
 

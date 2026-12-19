@@ -68,9 +68,13 @@ func TestZeroPromptInjectionCodexManifestPreservesUpstreamProvenance(t *testing.
 	require.False(t, gjson.GetBytes(manifest.Body, "models.0.include_apps_usage_instructions").Bool())
 	require.JSONEq(t, string(source), string(manifest.upstreamSourceBody))
 	require.Equal(t, before, completed)
-	merged, changed, err := mergeConfiguredCodexModelsManifestWithPromptPolicy(manifest.Body, []string{"custom-alias"}, nil, false, false, true)
+	merged, changed, err := mergeConfiguredCodexModelsManifestWithPromptPolicy(manifest.Body, []string{"custom-alias", "blocked-alias"}, nil, false, func(id string) bool {
+		return id != "blocked-alias"
+	}, false, true)
 	require.NoError(t, err)
 	require.True(t, changed)
+	require.Equal(t, int64(2), gjson.GetBytes(merged, "models.#").Int())
+	require.Equal(t, "custom-alias", gjson.GetBytes(merged, "models.1.slug").String())
 	require.Equal(t, "vendor supplied", gjson.GetBytes(merged, "models.0.model_messages.instructions_template").String())
 	require.Empty(t, gjson.GetBytes(merged, "models.1.model_messages.instructions_template").String())
 }

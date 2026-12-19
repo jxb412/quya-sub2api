@@ -1,6 +1,6 @@
 # 当前自有修改台账
 
-核对日期为 2026-12-17，合并基线为 Quya `4ef0c3489` 和官方 `bbdd6de93`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
+核对日期为 2026-12-19，合并基线为 Quya `4428743f2` 和官方 `fd2cd2e02`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
 
 ## 入口、传输与请求内容
 
@@ -57,12 +57,14 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## Q28 视频识别、并发与 429 切换
 
+[官方主线 API Key 中继](changes/2026-12-19-upstream-main.md)与 OAuth 429 兜底分开。直连须账号显式设置 `codex_video_read_bridge=true`，且实际账号不要求本地帧审核。仍检查会员权限、模型、Codex 客户端限制和会员并发；仅 OAuth 占用 OAuth 视频并发槽。上游需要启用文件上传及视频识别。明确拒绝上传可按策略另选账号；上传结果不明或已成功不跨账号重放。未完成视频读取不能把普通文本当作已分析成功。
+
 会员白名单仅绕过视频总开关，按已认证的会员 ID 匹配，保留账号与渠道管控、风控、并发、限频和计费。上传、分析、调度及 API 兜底使用同一权限。删除本人暂存文件仍按文件所有权校验。
 
 
 [网关设置](../../frontend/src/components/admin/settings/VideoReadPolicyEditor.vue) 维护 [video_read_policy](../../backend/internal/service/setting_video_read_policy.go)。每位会员每分钟 1 次、同时 1 次，每个 OAuth 账号同时 1 次。识别及 API 兜底默认关闭。沿用 settings 表，无新迁移。单独保存的总开关关闭时优先于渠道和账号的启用项，未配置时保持官方开关优先级。
 
-[共享 Redis](../../backend/internal/repository/video_read_limits.go) 在入口按会员计数一次，切号不重复计数。账号并发满可另选 OAuth，不触发 API。Q10 的普通账号兜底不会打开视频兜底。只有明确允许且不需要本地审核视频帧时，才允许把暂存视频发往同组 HTTPS API 渠道。见[场景与用例](changes/2026-12-17-upstream-v0.2.30.md)。
+[共享 Redis](../../backend/internal/repository/video_read_limits.go) 在入口按会员计数一次，切号不重复计数。账号并发满可另选 OAuth，不触发 API。Q10 的普通账号兜底不会打开视频兜底。OAuth 429 兜底只有明确允许且不需要本地审核视频帧时，才允许把暂存视频发往同组 HTTPS API 渠道。见[场景与用例](changes/2026-12-17-upstream-v0.2.30.md)。
 
 ## Q27 按会员限制模型调用频率／保留
 
@@ -96,7 +98,7 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## 共享冲突热点
 
-[v0.2.30 视频桥接](changes/2026-12-17-upstream-v0.2.30.md)默认关闭。复验 Q01/Q02/Q03/Q07/Q10/Q23/Q26 时，检查 `backend/internal/service/codex_video_read_bridge_test.go` 的 `TestQuyaVideoReadPolicies` 和 `TestQuyaVideoReadOAuth429RetryBoundary`。桥接只接受直连 OAuth 非流式请求，先校验客户入口和输入上限，再走独立 HTTP 轮次。上传前创建文件收到普通 429 时沿用账号重试策略，上传后禁止重放整段视频。
+[v0.2.30 视频桥接](changes/2026-12-17-upstream-v0.2.30.md)默认关闭。复验 Q01/Q02/Q03/Q07/Q10/Q23/Q26 时，检查 `backend/internal/service/codex_video_read_bridge_test.go` 的 `TestQuyaVideoReadPolicies` 和 `TestQuyaVideoReadOAuth429RetryBoundary`。该版本桥接只接受直连 OAuth 非流式请求；主线新增 API Key 中继后按 Q28 分流，先校验客户入口和输入上限，再走独立 HTTP 轮次。上传前创建文件收到普通 429 时沿用账号重试策略，上传后禁止重放整段视频。
 
 Q08 [默认提示词身份](changes/2026-12-15-codex-prompt.md)使用 GPT-6。合并上游提示词时检查默认模板、Codex 模型清单和 Astra 旧模板匹配，保留客户显式内容和零新增规则。
 

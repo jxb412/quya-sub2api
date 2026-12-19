@@ -29,7 +29,8 @@ import (
 
 const (
 	// CodexVideoReadBridgeExtraKey is the canonical account.extra key for
-	// per-account OpenAI OAuth server-side video_read bridge overrides.
+	// per-account OpenAI server-side video_read bridge overrides (direct OAuth
+	// tri-state override and explicit opt-in for OAuth-backed API key relays).
 	CodexVideoReadBridgeExtraKey = "codex_video_read_bridge"
 	// CodexVideoReadBridgeLegacyExtraKey is the legacy alias for
 	// CodexVideoReadBridgeExtraKey.
@@ -283,8 +284,11 @@ func (s *OpenAIGatewayService) isCodexVideoReadBridgeEnabledForGroupID(ctx conte
 }
 
 // IsCodexVideoReadBridgeEnabled evaluates account -> channel -> global precedence
-// for OpenAI OAuth server-side video_read bridging. When account is nil, only
-// channel and global settings are consulted.
+// for OpenAI server-side video_read bridging. Direct OAuth accounts inherit
+// channel/global policy when unset; API key accounts require an explicit
+// per-account opt-in (codex_video_read_bridge=true) for direct relay. The
+// separately enabled, group-pinned pre-upload OAuth 429 fallback keeps its
+// own policy when no override is set. Explicit account vetoes win in both.
 func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabled(ctx context.Context, account *Account, apiKey *APIKey) bool {
 	if p := s.VideoReadPolicy(ctx); p.Configured && !p.Enabled {
 		return false
@@ -295,6 +299,12 @@ func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabled(ctx context.Context
 		}
 		if override := account.CodexVideoReadBridgeOverride(); override != nil {
 			return *override
+		}
+		if account.Type == AccountTypeAPIKey {
+			if !openAIOAuth429APIKeyFallbackFromContext(ctx) || !s.VideoReadPolicy(ctx).APIKeyFallback ||
+				!openAIOAuth429APIKeyFallbackAllowsAccount(ctx, account) {
+				return false
+			}
 		}
 	}
 	var groupID *int64
@@ -431,6 +441,9 @@ func openAIVideoReadAccountBridgeVetoReason(
 		}
 		return ""
 	}
+	if account.Type == AccountTypeAPIKey {
+		return "video_read_bridge_disabled"
+	}
 	if svc == nil {
 		return ""
 	}
@@ -466,7 +479,8 @@ func isOpenAIVideoReadModelUnsupportedForAccount(
 
 // OpenAIVideoReadLacksCompatibleCredential reports whether the caller's group
 // has persistently configured OpenAI accounts, none of which is an enabled
-// direct (non-plugin) OAuth credential capable of executing video_read.
+// direct (non-plugin) OAuth or opted-in API key credential capable of executing
+// video_read.
 func (s *OpenAIGatewayService) OpenAIVideoReadLacksCompatibleCredential(ctx context.Context, apiKey *APIKey) bool {
 	if s == nil || apiKey == nil {
 		return false
@@ -572,9 +586,10 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 	if s.httpUpstream == nil {
 		return nil, s.writeOpenAIVideoLocalError(c, http.StatusBadGateway, "upstream_error", "Video upstream client is not configured", errors.New("httpUpstream is nil"))
 	}
-
-	if _, err := s.prepareCodexAccountIdentitySource(ctx, c, account); err != nil {
-		return nil, err
+	if account.Type != AccountTypeAPIKey {
+		if _, err := s.prepareCodexAccountIdentitySource(ctx, c, account); err != nil {
+			return nil, err
+		}
 	}
 	restrictionResult := s.detectCodexClientRestriction(c, account, body)
 	logCodexCLIOnlyDetection(ctx, c, account, getAPIKeyIDFromContext(c), restrictionResult, body)
@@ -587,6 +602,9 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 			CodexClientRestrictionMessage(restrictionResult),
 			errors.New("codex_cli_only restriction: only codex official clients are allowed"),
 		)
+	}
+	if account.Type == AccountTypeAPIKey {
+		return s.forwardOpenAIAPIKeyVideoRead(ctx, c, account, body, startTime)
 	}
 
 	forwardInputModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())

@@ -223,9 +223,77 @@ func TestSupportsOpenAIEndpointCapabilityCodexVideoRead(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "apikey account is unsupported",
+			name: "apikey account without explicit opt-in is unsupported",
 			mutate: func(a *Account) *Account {
 				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test"}
+				return a
+			},
+			want: false,
+		},
+		{
+			name: "apikey account with explicit opt-in is supported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test", "base_url": "https://relay.example.com"}
+				a.Extra = map[string]any{"codex_video_read_bridge": true}
+				return a
+			},
+			want: true,
+		},
+		{
+			name: "apikey account with explicit opt-in and passthrough is supported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test", "base_url": "https://relay.example.com"}
+				a.Extra = map[string]any{"codex_video_read_bridge": true, "openai_passthrough": true}
+				return a
+			},
+			want: true,
+		},
+		{
+			name: "apikey account with explicit false is unsupported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test"}
+				a.Extra = map[string]any{"codex_video_read_bridge": false}
+				return a
+			},
+			want: false,
+		},
+		{
+			name: "apikey account with opt-in but responses disabled is unsupported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test"}
+				a.Extra = map[string]any{
+					"codex_video_read_bridge": true,
+					"openai_responses_mode":   "force_chat_completions",
+				}
+				return a
+			},
+			want: false,
+		},
+		{
+			name: "apikey account with opt-in but embeddings-only capabilities is unsupported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{
+					"api_key":             "sk-test",
+					"openai_capabilities": []string{"embeddings"},
+				}
+				a.Extra = map[string]any{"codex_video_read_bridge": true}
+				return a
+			},
+			want: false,
+		},
+		{
+			name: "non-openai apikey account with opt-in is unsupported",
+			mutate: func(a *Account) *Account {
+				a.Platform = PlatformAnthropic
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-ant"}
+				a.Extra = map[string]any{"codex_video_read_bridge": true}
 				return a
 			},
 			want: false,
@@ -400,19 +468,44 @@ func TestCodexVideoReadBridgeFeatureGatePrecedence(t *testing.T) {
 		require.False(t, svcGlobalOn.IsCodexVideoReadBridgeEnabled(ctx, &optOutAcc, openAIKey))
 	})
 
-	t.Run("apikey account opt-in does not enable staging", func(t *testing.T) {
-		apiKeyAcc := Account{
+	t.Run("apikey account requires explicit opt-in and never inherits channel or global", func(t *testing.T) {
+		apiKeyDefault := Account{
+			ID:          201,
+			Platform:    PlatformOpenAI,
+			Type:        AccountTypeAPIKey,
+			Status:      StatusActive,
+			Schedulable: true,
+			GroupIDs:    []int64{groupID},
+			Credentials: map[string]any{"api_key": "sk-default"},
+		}
+		svcGlobalOn := makeService(true, boolPtr(true), []Account{apiKeyDefault})
+		require.False(t, svcGlobalOn.IsCodexVideoReadBridgeEnabled(ctx, &apiKeyDefault, openAIKey))
+		require.Equal(t, "video_read_bridge_disabled", openAIVideoReadAccountBridgeVetoReason(ctx, svcGlobalOn, &groupID, &apiKeyDefault))
+
+		apiKeyOptIn := Account{
 			ID:          202,
 			Platform:    PlatformOpenAI,
 			Type:        AccountTypeAPIKey,
 			Status:      StatusActive,
 			Schedulable: true,
 			GroupIDs:    []int64{groupID},
-			Credentials: map[string]any{"api_key": "sk-test"},
+			Credentials: map[string]any{"api_key": "sk-optin"},
 			Extra:       map[string]any{"codex_video_read_bridge": true},
 		}
-		svc := makeService(false, nil, []Account{apiKeyAcc})
-		require.False(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
+		svcGlobalOff := makeService(false, boolPtr(false), []Account{apiKeyOptIn})
+		require.True(t, svcGlobalOff.IsCodexVideoReadBridgeEnabled(ctx, &apiKeyOptIn, openAIKey))
+		require.Empty(t, openAIVideoReadAccountBridgeVetoReason(ctx, svcGlobalOff, &groupID, &apiKeyOptIn))
+		require.True(t, svcGlobalOff.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
+		require.False(t, svcGlobalOff.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, anthropicKey))
+
+		// An API key account whose Responses API is disabled must not enable group staging.
+		apiKeyChatOnly := apiKeyOptIn
+		apiKeyChatOnly.Extra = map[string]any{
+			"codex_video_read_bridge": true,
+			"openai_responses_mode":   "force_chat_completions",
+		}
+		svcChatOnly := makeService(false, nil, []Account{apiKeyChatOnly})
+		require.False(t, svcChatOnly.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
 	})
 }
 
@@ -787,6 +880,43 @@ func TestForwardOpenAICodexVideoReadRejectsIneligibleBeforeUpload(t *testing.T) 
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		require.Empty(t, upstream.snapshot())
 	})
+
+	for _, tc := range []struct {
+		name     string
+		fallback bool
+		wantCode int
+	}{
+		{"direct API respects Codex-only clients", false, http.StatusForbidden},
+		{"disabled 429 fallback cannot become direct API", true, http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &scriptedVideoUpstream{handler: func(*http.Request, []byte, int) (*http.Response, error) {
+				t.Fatal("unexpected upload")
+				return nil, nil
+			}}
+			cfg := &config.Config{}
+			cfg.Gateway.CodexVideoReadBridgeEnabled = true
+			svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
+			account := &Account{
+				ID: 11, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+				Credentials: map[string]any{"api_key": "sk-test", "base_url": "https://example.com"},
+				Extra:       map[string]any{"codex_video_read_bridge": true, "codex_cli_only": !tc.fallback},
+			}
+			body := newReqBody("gpt-6.3-astra")
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+			ctx := openaivideo.WithFile(req.Context(), stagedFileID, videoBytes)
+			if tc.fallback {
+				ctx = WithOpenAIOAuth429FallbackGroup(ctx, nil)
+			}
+			c.Request = req.WithContext(ctx)
+			_, err := svc.Forward(ctx, c, account, body)
+			require.Error(t, err)
+			require.Equal(t, tc.wantCode, rec.Code)
+			require.Empty(t, upstream.snapshot())
+		})
+	}
 
 	t.Run("apikey account rejected with 422 before upload", func(t *testing.T) {
 		upstream := &scriptedVideoUpstream{

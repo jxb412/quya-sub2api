@@ -1,18 +1,18 @@
 # 相对官方的完整净差异路径
 
-2026-12-18 核对。官方基线为 `v0.2.30`（`bbdd6de93857a7c3c1a678488f9a963ba4406896`）。对照 Quya 从 `4ef0c3489` 合入该版本后的[源码与合并记录](changes/2026-12-17-upstream-v0.2.30.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
+2026-12-19 核对。官方基线为 `main`（`fd2cd2e02eb9d99059b4f32a175a044f060eb21f`）。对照 Quya 从 `4428743f2` 合入该版本后的[源码与合并记录](changes/2026-12-19-upstream-main.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-共 661 个路径，新增 275 个、修改 386 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+共 667 个路径，新增 276 个、修改 391 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 475 |
+| 后端实现、测试与生成文件 | 480 |
 | 前端实现与测试 | 68 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
-| 文档 | 53 |
+| 文档 | 54 |
 | 仓库根文件及其他 | 2 |
 
 ## 重生成方式
@@ -20,8 +20,8 @@
 在仓库根目录对照官方提交。前两条命令分别列出已跟踪文件的状态和忽略行尾空白后的变化。第三条列出尚未跟踪且未忽略的文件，经核对属于本次变更后以新增状态并入。按相对路径去重，分区内按路径排序。
 
 ```sh
-git -c core.quotepath=false diff --no-renames --name-status bbdd6de93857a7c3c1a678488f9a963ba4406896
-git -c core.quotepath=false diff --no-renames --numstat --ignore-space-at-eol bbdd6de93857a7c3c1a678488f9a963ba4406896
+git -c core.quotepath=false diff --no-renames --name-status fd2cd2e02eb9d99059b4f32a175a044f060eb21f
+git -c core.quotepath=false diff --no-renames --numstat --ignore-space-at-eol fd2cd2e02eb9d99059b4f32a175a044f060eb21f
 git -c core.quotepath=false ls-files --others --exclude-standard
 ```
 
@@ -79,6 +79,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/dto/settings.go](../../backend/internal/handler/dto/settings.go) |  |
 | M | [backend/internal/handler/dto/types.go](../../backend/internal/handler/dto/types.go) |  |
 | M | [backend/internal/handler/failover_loop.go](../../backend/internal/handler/failover_loop.go) |  |
+| M | [backend/internal/handler/gateway_claude_safeguard.go](../../backend/internal/handler/gateway_claude_safeguard.go) |  |
+| M | [backend/internal/handler/gateway_claude_safeguard_test.go](../../backend/internal/handler/gateway_claude_safeguard_test.go) |  |
 | M | [backend/internal/handler/gateway_handler.go](../../backend/internal/handler/gateway_handler.go) |  |
 | M | [backend/internal/handler/gateway_handler_chat_completions.go](../../backend/internal/handler/gateway_handler_chat_completions.go) |  |
 | M | [backend/internal/handler/gateway_handler_responses.go](../../backend/internal/handler/gateway_handler_responses.go) |  |
@@ -246,6 +248,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/cn_providers_test.go](../../backend/internal/service/cn_providers_test.go) |  |
 | A | [backend/internal/service/codex_antigravity_tiers.go](../../backend/internal/service/codex_antigravity_tiers.go) |  |
 | A | [backend/internal/service/codex_antigravity_tiers_test.go](../../backend/internal/service/codex_antigravity_tiers_test.go) |  |
+| M | [backend/internal/service/codex_video_read_apikey_relay.go](../../backend/internal/service/codex_video_read_apikey_relay.go) |  |
+| M | [backend/internal/service/codex_video_read_apikey_relay_test.go](../../backend/internal/service/codex_video_read_apikey_relay_test.go) |  |
 | M | [backend/internal/service/codex_video_read_bridge.go](../../backend/internal/service/codex_video_read_bridge.go) |  |
 | M | [backend/internal/service/codex_video_read_bridge_test.go](../../backend/internal/service/codex_video_read_bridge_test.go) |  |
 | M | [backend/internal/service/concurrency_service.go](../../backend/internal/service/concurrency_service.go) |  |
@@ -254,6 +258,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/content_moderation_cyber_test.go](../../backend/internal/service/content_moderation_cyber_test.go) |  |
 | M | [backend/internal/service/content_moderation_image_safety.go](../../backend/internal/service/content_moderation_image_safety.go) |  |
 | M | [backend/internal/service/content_moderation_image_safety_test.go](../../backend/internal/service/content_moderation_image_safety_test.go) |  |
+| M | [backend/internal/service/content_moderation_openai_safety.go](../../backend/internal/service/content_moderation_openai_safety.go) |  |
 | A | [backend/internal/service/content_moderation_pro_plan_test.go](../../backend/internal/service/content_moderation_pro_plan_test.go) |  |
 | A | [backend/internal/service/content_moderation_quya_exclusion_scope_test.go](../../backend/internal/service/content_moderation_quya_exclusion_scope_test.go) |  |
 | M | [backend/internal/service/content_moderation_test.go](../../backend/internal/service/content_moderation_test.go) |  |
@@ -709,6 +714,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [docs/quya/changes/2026-12-15-codex-prompt.md](../../docs/quya/changes/2026-12-15-codex-prompt.md) |  |
 | A | [docs/quya/changes/2026-12-17-upstream-v0.2.30.md](../../docs/quya/changes/2026-12-17-upstream-v0.2.30.md) |  |
 | A | [docs/quya/changes/2026-12-18-api-key-zstd.md](../../docs/quya/changes/2026-12-18-api-key-zstd.md) |  |
+| A | [docs/quya/changes/2026-12-19-upstream-main.md](../../docs/quya/changes/2026-12-19-upstream-main.md) |  |
 | A | [docs/quya/changes/TEMPLATE.md](../../docs/quya/changes/TEMPLATE.md) |  |
 
 ## 仓库根文件及其他
