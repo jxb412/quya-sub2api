@@ -26,3 +26,10 @@
 ## 发布前检查
 
 前端 vue-tsc、ESLint、Vite 构建及 Vitest（404 个测试文件、3,540 项）通过。后端使用 Go 1.27.5、unit 标签，专项覆盖视频、WS、零新增、压缩、上游风控和账号范围。Windows 本地备份测试依赖 sh，加入 Git 自带的 sh 后整个 repository 测试包通过。变更 Go 文件已检查 gofmt，Git 差异检查通过。正式发布结果按实际验收单独补录。
+
+## 发布与验收
+
+- 应用提交 [a43b7bbe6d35](https://github.com/jxb412/quya-sub2api/commit/a43b7bbe6d35983a91caed8f78d3ffbe0d1ce573)；[CI](https://github.com/jxb412/quya-sub2api/actions/runs/50506258582) 单元、集成、前端、脚本和 lint 通过；[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/50506258638) 通过。
+- [镜像工作流](https://github.com/jxb412/quya-sub2api/actions/runs/50506307994) 验证通过，发布 Linux amd64 `0.4.44-quya.1-ctxpool.a43b7bbe6d35`，清单摘要 `sha256:2dd434659488bd7471d5fd01a60c0081f1084fcc0c2c2e4080440184fb1ea7a8`。
+- 测试服升级后，独立临时 PostgreSQL、Redis 与模拟上游验证白名单、API Key 明确授权、文件 ID 替换、读取完成、删除及每分钟限制。低余额样例快速重发时先触发在途预留返回 403；使用余额充足的测试用户后，连续两次超额请求均返回 429，Redis 计数 1，上游只收到一次上传、一次读取和一次删除。Luna 第 11 次返回 400，未访问上游。Zstd 原文重试及后续恢复压缩通过。临时资源已清理。
+- 北京时间 2026-12-19 至 12-20，三台正式应用从 0.4.42 依次切到上述同一摘要。逐台独立检查通过，全部健康、重启次数 0，两条公网入口的健康和设置接口均为 HTTP 200，版本一致。PostgreSQL 启动时间及迁移记录保持不变，其他容器未发生切换。保留各节点回退依据。未修改线上账号策略。
