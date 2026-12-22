@@ -60,6 +60,11 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 	requireColumn(t, tx, "groups", "force_openai_fast", "boolean", 0, false)
 	requireColumn(t, tx, "groups", "force_openai_ultrafast", "boolean", 0, false)
 	requireColumn(t, tx, "groups", "free_openai_fast", "boolean", 0, false)
+	// Two independent 253 migrations must both survive a rerun after Quya's 254.
+	requireColumn(t, tx, "groups", "image_price_8k", "numeric", 0, true)
+	requireColumn(t, tx, "subscription_renewal_activations", "old_subscription_id", "bigint", 0, false)
+	requireColumn(t, tx, "groups", "openai_zero_prompt_injection", "boolean", 0, false)
+	requireColumnDefaultContains(t, tx, "groups", "openai_zero_prompt_injection", "false")
 
 	// api_keys: key length should be 128
 	requireColumn(t, tx, "api_keys", "key", "character varying", 128, false)

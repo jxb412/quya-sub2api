@@ -1,6 +1,6 @@
 # 当前自有修改台账
 
-核对日期为 2026-12-19，合并基线为 Quya `4428743f2` 和官方 `fd2cd2e02`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
+核对日期为 2026-12-22，合并基线为 Quya `abd27924d` 和官方 `998890b2d`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
 
 ## 入口、传输与请求内容
 
@@ -98,6 +98,8 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## 共享冲突热点
 
+[官方 v0.2.32](changes/2026-12-22-upstream-v0.2.32.md)：Q02 的零新增和 8K 价格同时进鉴权快照 v30。Q18 自动重置关闭时按累计值展示，不附加倒计时。Q28 叠加视频套餐动态探测，区分暂时满载与无合格渠道。Q05/Q06/Q07/Q10/Q25 保留输出与计费边界，响应不完整、已有用量或密文拒绝时禁止通过删除字段重放。
+
 [v0.2.30 视频桥接](changes/2026-12-17-upstream-v0.2.30.md)默认关闭。复验 Q01/Q02/Q03/Q07/Q10/Q23/Q26 时，检查 `backend/internal/service/codex_video_read_bridge_test.go` 的 `TestQuyaVideoReadPolicies` 和 `TestQuyaVideoReadOAuth429RetryBoundary`。该版本桥接只接受直连 OAuth 非流式请求；主线新增 API Key 中继后按 Q28 分流，先校验客户入口和输入上限，再走独立 HTTP 轮次。上传前创建文件收到普通 429 时沿用账号重试策略，上传后禁止重放整段视频。
 
 Q08 [默认提示词身份](changes/2026-12-15-codex-prompt.md)使用 GPT-6。合并上游提示词时检查默认模板、Codex 模型清单和 Astra 旧模板匹配，保留客户显式内容和零新增规则。
@@ -112,6 +114,7 @@ Q07、Q10 的[指定 502 和 503 消息](changes/2026-12-14-oauth-retry-messages
 
 ## 数据库与文档边界
 
+- 官方 v0.2.32：`backend/migrations/253_group_image_price_8k.sql`，可空 8K 单价；与 Q17 迁移按完整文件名并存。
 - Q17：`backend/migrations/253_quya_subscription_renewal_activations.sql`，续购激活回执表。
 - Q02：`backend/migrations/254_group_openai_zero_prompt_injection.sql`，`groups.openai_zero_prompt_injection`。
 - Q23：配置复用 `accounts.credentials`，运行时绑定使用 Redis，无 SQL 迁移。

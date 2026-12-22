@@ -202,7 +202,7 @@ func (s *OpenAIGatewayService) prepareVideoAPIRequest(ctx context.Context, accou
 	return updated, nil
 }
 
-// ForwardVideoReadAPIKey runs only after an OAuth file-create 429. Starting
+// ForwardVideoReadAPIKey runs only after a pre-upload OAuth 429. Starting
 // the multipart POST commits the attempt to one channel, even when no reply
 // arrives. No error below may restart the video on another account.
 func (s *OpenAIGatewayService) ForwardVideoReadAPIKey(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {

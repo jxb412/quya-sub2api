@@ -1,18 +1,18 @@
 # 相对官方的完整净差异路径
 
-2026-12-19 核对。官方基线为 `main`（`fd2cd2e02eb9d99059b4f32a175a044f060eb21f`）。对照 Quya 从 `4428743f2` 合入该版本后的[源码与合并记录](changes/2026-12-19-upstream-main.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
+2026-12-22 核对。官方基线为 `v0.2.32`（`998890b2d8841464191cea06a297b27d39adb2f6`）。对照 Quya 从 `abd27924d` 合入该版本后的[源码与合并记录](changes/2026-12-22-upstream-v0.2.32.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-共 667 个路径，新增 276 个、修改 391 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+共 674 个路径，新增 278 个、修改 396 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 480 |
+| 后端实现、测试与生成文件 | 486 |
 | 前端实现与测试 | 68 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
-| 文档 | 54 |
+| 文档 | 55 |
 | 仓库根文件及其他 | 2 |
 
 ## 重生成方式
@@ -20,8 +20,8 @@
 在仓库根目录对照官方提交。前两条命令分别列出已跟踪文件的状态和忽略行尾空白后的变化。第三条列出尚未跟踪且未忽略的文件，经核对属于本次变更后以新增状态并入。按相对路径去重，分区内按路径排序。
 
 ```sh
-git -c core.quotepath=false diff --no-renames --name-status fd2cd2e02eb9d99059b4f32a175a044f060eb21f
-git -c core.quotepath=false diff --no-renames --numstat --ignore-space-at-eol fd2cd2e02eb9d99059b4f32a175a044f060eb21f
+git -c core.quotepath=false diff --no-renames --name-status 998890b2d8841464191cea06a297b27d39adb2f6
+git -c core.quotepath=false diff --no-renames --numstat --ignore-space-at-eol 998890b2d8841464191cea06a297b27d39adb2f6
 git -c core.quotepath=false ls-files --others --exclude-standard
 ```
 
@@ -88,6 +88,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/gateway_web_search.go](../../backend/internal/handler/gateway_web_search.go) |  |
 | M | [backend/internal/handler/gemini_cached_contents_billing_test.go](../../backend/internal/handler/gemini_cached_contents_billing_test.go) |  |
 | M | [backend/internal/handler/gemini_cached_contents_handler.go](../../backend/internal/handler/gemini_cached_contents_handler.go) |  |
+| M | [backend/internal/handler/gemini_interactions_handler.go](../../backend/internal/handler/gemini_interactions_handler.go) |  |
+| M | [backend/internal/handler/gemini_interactions_handler_test.go](../../backend/internal/handler/gemini_interactions_handler_test.go) |  |
 | M | [backend/internal/handler/gemini_v1beta_handler.go](../../backend/internal/handler/gemini_v1beta_handler.go) |  |
 | M | [backend/internal/handler/grok_audio.go](../../backend/internal/handler/grok_audio.go) |  |
 | M | [backend/internal/handler/grok_media.go](../../backend/internal/handler/grok_media.go) |  |
@@ -116,6 +118,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/openai_ws_current_turn_replay_failover_test.go](../../backend/internal/handler/openai_ws_current_turn_replay_failover_test.go) |  |
 | M | [backend/internal/handler/security_audit_helper.go](../../backend/internal/handler/security_audit_helper.go) |  |
 | M | [backend/internal/handler/setting_handler.go](../../backend/internal/handler/setting_handler.go) |  |
+| M | [backend/internal/handler/subscription_progress_test.go](../../backend/internal/handler/subscription_progress_test.go) |  |
 | A | [backend/internal/handler/subscription_reset.go](../../backend/internal/handler/subscription_reset.go) |  |
 | A | [backend/internal/handler/subscription_reset_test.go](../../backend/internal/handler/subscription_reset_test.go) |  |
 | M | [backend/internal/handler/usage_handler.go](../../backend/internal/handler/usage_handler.go) |  |
@@ -174,6 +177,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/repository/http_upstream_gzip_request.go](../../backend/internal/repository/http_upstream_gzip_request.go) |  |
 | M | [backend/internal/repository/http_upstream_gzip_request_test.go](../../backend/internal/repository/http_upstream_gzip_request_test.go) |  |
 | M | [backend/internal/repository/http_upstream_test.go](../../backend/internal/repository/http_upstream_test.go) |  |
+| M | [backend/internal/repository/migrations_schema_integration_test.go](../../backend/internal/repository/migrations_schema_integration_test.go) |  |
 | A | [backend/internal/repository/model_request_counter.go](../../backend/internal/repository/model_request_counter.go) |  |
 | A | [backend/internal/repository/quya_proxy_pool_binding.go](../../backend/internal/repository/quya_proxy_pool_binding.go) |  |
 | A | [backend/internal/repository/quya_proxy_pool_binding_test.go](../../backend/internal/repository/quya_proxy_pool_binding_test.go) |  |
@@ -277,7 +281,6 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/gpt63_astra_pricing_test.go](../../backend/internal/service/gpt63_astra_pricing_test.go) |  |
 | M | [backend/internal/service/group.go](../../backend/internal/service/group.go) |  |
 | M | [backend/internal/service/model_pricing_resolver.go](../../backend/internal/service/model_pricing_resolver.go) |  |
-| M | [backend/internal/service/model_protocol_catalog_test.go](../../backend/internal/service/model_protocol_catalog_test.go) |  |
 | A | [backend/internal/service/model_request_limiter.go](../../backend/internal/service/model_request_limiter.go) |  |
 | M | [backend/internal/service/openai_access_state_failover_test.go](../../backend/internal/service/openai_access_state_failover_test.go) |  |
 | M | [backend/internal/service/openai_account_runtime_block_fastpath.go](../../backend/internal/service/openai_account_runtime_block_fastpath.go) |  |
@@ -407,9 +410,12 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/openai_prompt_policy_test.go](../../backend/internal/service/openai_prompt_policy_test.go) |  |
 | A | [backend/internal/service/openai_prompt_policy_ws_test.go](../../backend/internal/service/openai_prompt_policy_ws_test.go) |  |
 | M | [backend/internal/service/openai_proxy_stream_circuit.go](../../backend/internal/service/openai_proxy_stream_circuit.go) |  |
+| A | [backend/internal/service/openai_quya_buffered_terminal_test.go](../../backend/internal/service/openai_quya_buffered_terminal_test.go) |  |
 | A | [backend/internal/service/openai_responses_image_rejection_test.go](../../backend/internal/service/openai_responses_image_rejection_test.go) |  |
 | M | [backend/internal/service/openai_responses_ingress_compat.go](../../backend/internal/service/openai_responses_ingress_compat.go) |  |
 | M | [backend/internal/service/openai_responses_input_compat_test.go](../../backend/internal/service/openai_responses_input_compat_test.go) |  |
+| M | [backend/internal/service/openai_responses_rejected_field_retry.go](../../backend/internal/service/openai_responses_rejected_field_retry.go) |  |
+| M | [backend/internal/service/openai_responses_rejected_field_retry_test.go](../../backend/internal/service/openai_responses_rejected_field_retry_test.go) |  |
 | M | [backend/internal/service/openai_responses_tools_failover_test.go](../../backend/internal/service/openai_responses_tools_failover_test.go) |  |
 | M | [backend/internal/service/openai_routing_hint_test.go](../../backend/internal/service/openai_routing_hint_test.go) |  |
 | M | [backend/internal/service/openai_setup_token_compat_test.go](../../backend/internal/service/openai_setup_token_compat_test.go) |  |
@@ -466,7 +472,6 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/quya_proxy_pool_config_test.go](../../backend/internal/service/quya_proxy_pool_config_test.go) |  |
 | M | [backend/internal/service/rate_limit_429_cooldown_test.go](../../backend/internal/service/rate_limit_429_cooldown_test.go) |  |
 | M | [backend/internal/service/ratelimit_service.go](../../backend/internal/service/ratelimit_service.go) |  |
-| M | [backend/internal/service/ratelimit_service_ollama_429_test.go](../../backend/internal/service/ratelimit_service_ollama_429_test.go) |  |
 | M | [backend/internal/service/redeem_service.go](../../backend/internal/service/redeem_service.go) |  |
 | A | [backend/internal/service/redeem_subscription_transaction_cache_test.go](../../backend/internal/service/redeem_subscription_transaction_cache_test.go) |  |
 | A | [backend/internal/service/setting_gateway_write_timeout.go](../../backend/internal/service/setting_gateway_write_timeout.go) |  |
@@ -483,6 +488,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/setting_video_read_policy_test.go](../../backend/internal/service/setting_video_read_policy_test.go) |  |
 | M | [backend/internal/service/settings_view.go](../../backend/internal/service/settings_view.go) |  |
 | A | [backend/internal/service/subscription_auto_reset_disabled_test.go](../../backend/internal/service/subscription_auto_reset_disabled_test.go) |  |
+| M | [backend/internal/service/subscription_calculate_progress_test.go](../../backend/internal/service/subscription_calculate_progress_test.go) |  |
 | M | [backend/internal/service/subscription_daily_midnight_reset_test.go](../../backend/internal/service/subscription_daily_midnight_reset_test.go) |  |
 | M | [backend/internal/service/subscription_monthly_window_test.go](../../backend/internal/service/subscription_monthly_window_test.go) |  |
 | A | [backend/internal/service/subscription_native_reset.go](../../backend/internal/service/subscription_native_reset.go) |  |
@@ -715,6 +721,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [docs/quya/changes/2026-12-17-upstream-v0.2.30.md](../../docs/quya/changes/2026-12-17-upstream-v0.2.30.md) |  |
 | A | [docs/quya/changes/2026-12-18-api-key-zstd.md](../../docs/quya/changes/2026-12-18-api-key-zstd.md) |  |
 | A | [docs/quya/changes/2026-12-19-upstream-main.md](../../docs/quya/changes/2026-12-19-upstream-main.md) |  |
+| A | [docs/quya/changes/2026-12-22-upstream-v0.2.32.md](../../docs/quya/changes/2026-12-22-upstream-v0.2.32.md) |  |
 | A | [docs/quya/changes/TEMPLATE.md](../../docs/quya/changes/TEMPLATE.md) |  |
 
 ## 仓库根文件及其他

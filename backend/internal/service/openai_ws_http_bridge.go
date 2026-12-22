@@ -710,8 +710,12 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			break
 		}
 
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes+1))
 		_ = resp.Body.Close()
+		complete := readErr == nil && len(respBody) <= openAIWSHTTPBridgeErrorBodyLimitBytes
+		if len(respBody) > openAIWSHTTPBridgeErrorBodyLimitBytes {
+			respBody = respBody[:openAIWSHTTPBridgeErrorBodyLimitBytes]
+		}
 		if !markOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, nil) {
 			MarkOpenAIUpstreamSafetyEvent(c, resp.StatusCode, respBody, resp.Header.Get("x-request-id"))
 		}
@@ -727,7 +731,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if retryErr != nil {
 			return nil, fmt.Errorf("normalize websocket http bridge rejected field retry: %w", retryErr)
 		}
-		if changed && !invalidEncryptedFailure && !measuredFailure && rejectedFieldRetryState.Allow(retryBody) {
+		if complete && changed && !invalidEncryptedFailure && !measuredFailure && rejectedFieldRetryState.Allow(retryBody) {
 			logOpenAIWSModeInfo(
 				"ingress_ws_http_bridge_rejected_field_retry account_id=%d turn=%d reason=%s",
 				account.ID,

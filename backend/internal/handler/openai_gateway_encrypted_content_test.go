@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,7 +33,9 @@ func TestOpenAIEncryptedContentAccountFailureAttribution(t *testing.T) {
 		{name: "upstream timeout", err: context.DeadlineExceeded, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			require.Equal(t, tc.want, shouldReportOpenAIForwardAccountFailure(tc.err))
+			require.Equal(t, tc.want, shouldReportOpenAIHTTPAccountFailure(c, tc.err))
 			require.Equal(t, tc.want, shouldReportOpenAIWSProxyAccountFailure(tc.err))
 		})
 	}

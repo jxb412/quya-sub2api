@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math"
 	"math/rand/v2"
 	"strconv"
 	"strings"
@@ -937,22 +938,25 @@ func normalizeExpiredWindows(subs []UserSubscription) {
 
 func normalizeExpiredWindowsAt(subs []UserSubscription, now time.Time) {
 	for i := range subs {
-		sub := &subs[i]
-		// 日窗口过期：清零展示数据
-		if sub.canAutomaticallyResetDailyAt(now) {
-			sub.DailyWindowStart = nil
-			sub.DailyUsageUSD = 0
-		}
-		// 周窗口过期：清零展示数据
-		if sub.canAutomaticallyResetWeeklyAt(now) {
-			sub.WeeklyWindowStart = nil
-			sub.WeeklyUsageUSD = 0
-		}
-		// 月窗口过期：清零展示数据
-		if sub.canAutomaticallyResetMonthlyAt(now) {
-			sub.MonthlyWindowStart = nil
-			sub.MonthlyUsageUSD = 0
-		}
+		normalizeSubscriptionWindowsAt(&subs[i], now)
+	}
+}
+
+func normalizeSubscriptionWindowsAt(sub *UserSubscription, now time.Time) {
+	// 日窗口过期：清零展示数据
+	if sub.canAutomaticallyResetDailyAt(now) {
+		sub.DailyWindowStart = nil
+		sub.DailyUsageUSD = 0
+	}
+	// 周窗口过期：清零展示数据
+	if sub.canAutomaticallyResetWeeklyAt(now) {
+		sub.WeeklyWindowStart = nil
+		sub.WeeklyUsageUSD = 0
+	}
+	// 月窗口过期：清零展示数据
+	if sub.canAutomaticallyResetMonthlyAt(now) {
+		sub.MonthlyWindowStart = nil
+		sub.MonthlyUsageUSD = 0
 	}
 }
 
@@ -1224,27 +1228,56 @@ type UsageWindowProgress struct {
 	UsedUSD         float64   `json:"used_usd"`
 	RemainingUSD    float64   `json:"remaining_usd"`
 	Percentage      float64   `json:"percentage"`
-	WindowStart     time.Time `json:"window_start"`
-	ResetsAt        time.Time `json:"resets_at"`
-	ResetsInSeconds int64     `json:"resets_in_seconds"`
+	WindowStart     time.Time `json:"window_start,omitzero"`
+	ResetsAt        time.Time `json:"resets_at,omitzero"`
+	ResetsInSeconds int64     `json:"resets_in_seconds,omitempty"`
 }
 
 // GetSubscriptionProgress 获取订阅使用进度
 func (s *SubscriptionService) GetSubscriptionProgress(ctx context.Context, subscriptionID int64) (*SubscriptionProgress, error) {
 	sub, err := s.userSubRepo.GetByID(ctx, subscriptionID)
-	if err != nil {
+	if err != nil || sub == nil {
 		return nil, ErrSubscriptionNotFound
 	}
+	// 与列表使用相同的展示窗口，但不修改仓库返回的对象。
+	snapshot := *sub
+	if s.autoResetEnabled {
+		normalizeSubscriptionWindowsAt(&snapshot, time.Now())
+	}
+	return s.ProgressForSubscription(ctx, &snapshot)
+}
 
+// ProgressForSubscription 根据传入的订阅快照计算进度。列表已处理过期窗口并预加载分组，
+// 不能再次读取原始订阅，否则进度会展示上个窗口的用量。
+func (s *SubscriptionService) ProgressForSubscription(ctx context.Context, sub *UserSubscription) (*SubscriptionProgress, error) {
+	if sub == nil {
+		return nil, ErrSubscriptionNotFound
+	}
 	group := sub.Group
 	if group == nil {
+		var err error
 		group, err = s.groupRepo.GetByID(ctx, sub.GroupID)
 		if err != nil {
 			return nil, err
 		}
+		if group == nil {
+			return nil, ErrGroupNotFound
+		}
 	}
-
 	return s.calculateProgress(sub, group), nil
+}
+
+// 关闭自动重置时，订阅列表会隐藏窗口时间，但已累计的额度仍然有效。
+func accumulatedUsageProgress(limit *float64, used float64) *UsageWindowProgress {
+	if limit == nil || *limit <= 0 {
+		return nil
+	}
+	return &UsageWindowProgress{
+		LimitUSD:     *limit,
+		UsedUSD:      used,
+		RemainingUSD: math.Max(0, *limit-used),
+		Percentage:   min(100, used / *limit * 100),
+	}
 }
 
 // calculateProgress 根据已加载的订阅和分组数据计算使用进度（纯内存计算，无 DB 查询）
@@ -1254,6 +1287,12 @@ func (s *SubscriptionService) calculateProgress(sub *UserSubscription, group *Gr
 		GroupName:     group.Name,
 		ExpiresAt:     sub.ExpiresAt,
 		ExpiresInDays: sub.DaysRemaining(),
+	}
+	if !s.autoResetEnabled {
+		progress.Daily = accumulatedUsageProgress(group.DailyLimitUSD, sub.DailyUsageUSD)
+		progress.Weekly = accumulatedUsageProgress(group.WeeklyLimitUSD, sub.WeeklyUsageUSD)
+		progress.Monthly = accumulatedUsageProgress(group.MonthlyLimitUSD, sub.MonthlyUsageUSD)
+		return progress
 	}
 
 	// 日进度
@@ -1342,8 +1381,7 @@ func (s *SubscriptionService) calculateProgress(sub *UserSubscription, group *Gr
 
 // GetUserSubscriptionsWithProgress 获取用户所有订阅及进度
 func (s *SubscriptionService) GetUserSubscriptionsWithProgress(ctx context.Context, userID int64) ([]SubscriptionProgress, error) {
-	// ListActiveByUserID 已使用 .WithGroup() eager-load Group 关联，1 次查询获取所有数据
-	subs, err := s.userSubRepo.ListActiveByUserID(ctx, userID)
+	subs, err := s.ListActiveUserSubscriptions(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
