@@ -77,7 +77,9 @@ func TestSyncMislabeledJSONGenerationBoundaries(t *testing.T) {
 		}{
 			{"empty_without_usage", `{"id":"resp_test","object":"response","status":"completed","output":[]}`, 0, 0, 0, true},
 			{"empty_with_zero_usage", `{"id":"resp_test","object":"response","status":"completed","output":[],"usage":{"input_tokens":0,"output_tokens":0}}`, 0, 0, 0, true},
-			{"visible_without_usage", `{"id":"resp_test","object":"response","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]}]}`, 200, 0, 0, false},
+			// Q30: a mislabeled but complete GPT response follows normal JSON
+			// metering. "hi" and "answer" each encode to one token.
+			{"visible_without_usage", `{"id":"resp_test","object":"response","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]}]}`, 200, 1, 1, false},
 			{"billed_reasoning", `{"id":"resp_test","object":"response","status":"completed","output":[{"type":"reasoning","encrypted_content":"hidden"}],"usage":{"input_tokens":12,"output_tokens":4}}`, 502, 12, 4, false},
 			{"physical_sse_failed_with_usage", "event: response.failed\n" + `data: {"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"too many concurrent requests"},"usage":{"input_tokens":3,"output_tokens":1}}}` + "\n\n", 502, 3, 1, false},
 		} {
@@ -101,6 +103,9 @@ func TestSyncMislabeledJSONGenerationBoundaries(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 					require.Contains(t, rec.Body.String(), "answer")
+					require.EqualValues(t, tc.input, gjson.GetBytes(rec.Body.Bytes(), "usage.input_tokens").Int())
+					require.EqualValues(t, tc.output, gjson.GetBytes(rec.Body.Bytes(), "usage.output_tokens").Int())
+					require.EqualValues(t, tc.input+tc.output, gjson.GetBytes(rec.Body.Bytes(), "usage.total_tokens").Int())
 				} else {
 					require.Error(t, err)
 					require.NotEmpty(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
