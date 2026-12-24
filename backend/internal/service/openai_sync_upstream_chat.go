@@ -124,7 +124,7 @@ func (choices syncChatChoices) add(deltaChoice gjson.Result) error {
 	} {
 		v := delta.Get(field.name)
 		if v.Type == gjson.String {
-			field.dst.WriteString(v.Str)
+			_, _ = field.dst.WriteString(v.Str)
 		} else if v.Exists() && v.Type != gjson.Null {
 			return errors.New("unsupported chat delta content")
 		}
@@ -151,14 +151,14 @@ func (choices syncChatChoices) add(deltaChoice gjson.Result) error {
 		if name := tool.Get("function.name").String(); name != "" {
 			target.Function.Name = name
 		}
-		target.arguments.WriteString(tool.Get("function.arguments").String())
+		_, _ = target.arguments.WriteString(tool.Get("function.arguments").String())
 	}
 	if fn := delta.Get("function_call"); fn.IsObject() {
 		if choice.legacy == nil {
 			choice.legacy = &apicompat.ChatFunctionCall{}
 		}
 		choice.legacy.Name += fn.Get("name").String()
-		choice.legacyArguments.WriteString(fn.Get("arguments").String())
+		_, _ = choice.legacyArguments.WriteString(fn.Get("arguments").String())
 	}
 	return nil
 }

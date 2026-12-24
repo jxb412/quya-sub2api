@@ -43,3 +43,7 @@ Redis 与后台路由：backend/internal/repository/zstd_stats.go、wire.go、ba
 ## 本地验收
 
 前端 ESLint、类型检查、407 个测试文件共 3,569 项用例、中英文键完整性、vue-tsc -b 和 Vite 构建通过。Windows 本地使用 pnpm --ignore-workspace 单独执行各构建步骤。
+
+应用提交 [8ea385f0a](https://github.com/jxb412/quya-sub2api/commit/8ea385f0aefca7aeee5cc583f5fd39a9b0077c9f)。Go 1.27.5 用 go test -tags=unit -p 2 ./... -timeout=600s 完成全量回归，63 个包通过。更新后台设置的两处 API 契约预期。专项覆盖并发占满、调整时的在途请求、空请求体、长度不匹配、本地读取失败、超大请求、回退、跨进程分钟快照更新、Redis 超时后恢复、过期清理与加权平均。
+
+首次远端检查发现既有依赖版本及 Go 静态检查问题。前端仅更新 axios 1.21.0 与 es-toolkit 1.53.1，按原有规则验证依赖审计，通过冻结锁文件安装、3,569 项测试、类型检查和构建。Go 统一统计错误文案，显式忽略 strings.Builder.WriteString 恒为 nil 的错误返回；保留原 Chat 拼接逻辑。

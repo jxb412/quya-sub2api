@@ -169,7 +169,7 @@ func zstdAccountStats(id int64, c ZstdCounters) ZstdAccountStats {
 
 func (s *SettingService) APIKeyZstdStats(ctx context.Context) (*ZstdStats, error) {
 	if s == nil || s.zstdStats == nil || s.zstdStats.store == nil {
-		return nil, errors.New("Zstd statistics unavailable")
+		return nil, errors.New("zstd statistics unavailable")
 	}
 	now := time.Now().Unix()
 	last := now / 60
