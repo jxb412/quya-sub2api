@@ -1,7 +1,7 @@
 # 2026-12-24：OpenAI API Key Zstd 并发与统计
 
 - 台账编号：Q31。
-- 状态：0.4.47-quya.1 候选，发布与部署进度按实际验收记录。
+- 状态：0.4.47-quya.1 已通过测试服验收；正式服已预拉，未切换。
 - 基础版本：Quya 0.4.46-quya.1（e116187bc），官方 v0.2.32（998890b2d）。
 - 原因：此前每个进程固定 4 个压缩名额，没有空闲名额时静默按原文发送，后台无法判断实际覆盖率。
 - 默认值：每个网关进程 16 个并发；后台范围为 1–32。
@@ -47,3 +47,13 @@ Redis 与后台路由：backend/internal/repository/zstd_stats.go、wire.go、ba
 应用提交 [8ea385f0a](https://github.com/jxb412/quya-sub2api/commit/8ea385f0aefca7aeee5cc583f5fd39a9b0077c9f)。Go 1.27.5 用 go test -tags=unit -p 2 ./... -timeout=600s 完成全量回归，63 个包通过。更新后台设置的两处 API 契约预期。专项覆盖并发占满、调整时的在途请求、空请求体、长度不匹配、本地读取失败、超大请求、回退、跨进程分钟快照更新、Redis 超时后恢复、过期清理与加权平均。
 
 首次远端检查发现既有依赖版本及 Go 静态检查问题。前端仅更新 axios 1.21.0 与 es-toolkit 1.53.1，按原有规则验证依赖审计，通过冻结锁文件安装、3,569 项测试、类型检查和构建。Go 统一统计错误文案，显式忽略 strings.Builder.WriteString 恒为 nil 的错误返回；保留原 Chat 拼接逻辑。
+
+## 合并镜像验收
+
+应用提交 [8904ae8d7](https://github.com/jxb412/quya-sub2api/commit/8904ae8d72166ec4b56b350eadb1d9e7a943f33e)，包含 Q31 和 Q32。[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/51567812198)通过，版本 0.4.47-quya.1-ctxpool.8904ae8d7216，Linux amd64 清单摘要 sha256:732e7ed8b53cb59f537acdb3debbe5a025e6320b67a22ce1666f9303563d7f6e。
+
+[CI](https://github.com/jxb412/quya-sub2api/actions/runs/51567776739) 的 Linux 单元与集成、Go 静态检查、前端、发布工具测试通过，独立安全扫描通过。macOS 部署脚本任务因 GitHub 托管执行机容量不足未获取机器，已单独重跑；相同部署脚本及工作流在[前一提交](https://github.com/jxb412/quya-sub2api/actions/runs/51566582671/job/159374607821)通过。
+
+隔离测试服已升级，校验版本、页面资源、健康状态与原有数据库、Redis。一次性容器使用合成数据验收，已清理。三台正式服均已按相同摘要预拉并复查，健康、配置和回滚条件正常，仍运行 0.4.46-quya.1-ctxpool.e2aaa5fa378b，未切换。
+
+使用独立测试账号确认默认 16，改为 3、1 均生效；0、33、非整数拒绝，旧版保存保留现值。重复文本合成样本 5/5 压缩，原始 18,386 B、压缩后 554 B、压缩体积减少 96.99%，平均 1.45 ms。明确拒绝 2 次后原文回退 2 次，分母仍为 5；另 5 笔未开压缩的请求未计入。上限改为 1 后，6 笔并发有 4 笔压缩、2 笔忙跳过，实收字节及计数相符。合成样本不代表生产节省率或实际首字变化。

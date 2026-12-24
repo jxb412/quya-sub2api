@@ -17,3 +17,13 @@
 服务：backend/internal/service/group_degrade_{check,probe,answer}.go 及对应测试。存储：backend/internal/repository/group_degrade_{check,settings}.go、account_repo.go 和 group_degrade_check_test.go。入口：backend/internal/handler/admin/group_degrade_check.go、server/routes/admin.go、wire 与应用生命周期。管理端：frontend/src/views/admin/GroupsView.vue、components/admin/group/GroupDegradeCheckModal.vue、components/account/AccountStatusIndicator.vue 和 api/admin/groups.ts。
 
 管理员接口：GET、PUT /api/v1/admin/groups/:id/degrade-check；POST 同路径 /run 异步启动。校验策略修订号，禁止过期表单覆盖。用合成 HTTP/WS、独立 PostgreSQL 和前端测试覆盖档位、异常边界、独立答题、连续失败、跨节点互斥、原子暂停和手动恢复。
+
+## 合并镜像验收
+
+应用提交 [8904ae8d7](https://github.com/jxb412/quya-sub2api/commit/8904ae8d72166ec4b56b350eadb1d9e7a943f33e)，包含 Q31 和 Q32。[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/51567812198)通过，版本 0.4.47-quya.1-ctxpool.8904ae8d7216，Linux amd64 清单摘要 sha256:732e7ed8b53cb59f537acdb3debbe5a025e6320b67a22ce1666f9303563d7f6e。
+
+[CI](https://github.com/jxb412/quya-sub2api/actions/runs/51567776739) 的 Linux 单元与集成、Go 静态检查、前端、发布工具测试通过，独立安全扫描通过。macOS 部署脚本任务因 GitHub 托管执行机容量不足未获取机器，已单独重跑；相同部署脚本及工作流在[前一提交](https://github.com/jxb412/quya-sub2api/actions/runs/51566582671/job/159374607821)通过。
+
+隔离测试服已升级，校验版本、页面资源、健康状态与原有数据库、Redis。一次性容器使用合成数据验收，已清理。三台正式服均已按相同摘要预拉并复查，健康、配置和回滚条件正常，仍运行 0.4.46-quya.1-ctxpool.e2aaa5fa378b，未切换。
+
+初版 [5a27a3484](https://github.com/jxb412/quya-sub2api/commit/5a27a348410e6ef44fc52f9701de9e514dcc4a09)，修订版补齐三处测试类型断言、简化推理档位识别条件。隔离 PostgreSQL 三组测试通过。浏览器用合成管理员验证两种模式和保存；测试镜像通过默认设置、取值范围、策略冲突、间隔切换、手动启动和 API Key 排除验证。判定逻辑使用模拟上游，未对真实 OAuth 账号做质量结论。
