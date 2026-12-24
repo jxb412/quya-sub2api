@@ -310,6 +310,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		ClaudeCodeVersionAutoSyncEnabled:                       settings.ClaudeCodeVersionAutoSyncEnabled,
 		ModelRequestLimits:                                     settings.ModelRequestLimits,
 		VideoReadPolicy:                                        settings.VideoReadPolicy,
+		OpenAIAPIKeyZstdConcurrency:                            settings.OpenAIAPIKeyZstdConcurrency,
 		DownstreamWriteTimeoutSeconds:                          settings.DownstreamWriteTimeoutSeconds,
 		ImageDownstreamWriteTimeoutSeconds:                     settings.ImageDownstreamWriteTimeoutSeconds,
 		MinCodexVersion:                                        settings.MinCodexVersion,

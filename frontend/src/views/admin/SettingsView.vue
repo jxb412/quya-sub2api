@@ -5246,6 +5246,11 @@
             v-model="form.video_read_policy"
             @update:model-value="videoPolicyEdited = true"
           />
+          <OpenAIKeyZstdSettings
+            v-if="activeTab === 'gateway'"
+            v-model="form.openai_api_key_zstd_concurrency"
+            @update:model-value="zstdConcurrencyEdited = true"
+          />
 
           <!-- Gateway Forwarding Behavior -->
           <div class="card">
@@ -9047,6 +9052,7 @@ import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue"
 import RechargeBonusTierEditor from "@/components/admin/settings/RechargeBonusTierEditor.vue";
 import ModelRequestLimitsEditor from "@/components/admin/settings/ModelRequestLimitsEditor.vue";
 import VideoReadPolicyEditor from "@/components/admin/settings/VideoReadPolicyEditor.vue";
+import OpenAIKeyZstdSettings from "@/components/admin/settings/OpenAIKeyZstdSettings.vue";
 import { normalizeModelRequestLimits } from "@/components/admin/settings/modelRequestLimits";
 import {
   normalizeRechargeBonusMode,
@@ -9759,6 +9765,7 @@ type SettingsForm = Omit<
   google_oauth_client_secret: string;
   force_email_on_third_party_signup: boolean;
   openai_low_upstream_rate_priority_enabled: boolean;
+  openai_api_key_zstd_concurrency: number;
   openai_oauth_scheduling_rate_multiplier: number | "" | null;
   openai_advanced_scheduler_enabled: boolean;
   openai_advanced_scheduler_sticky_weighted_enabled: boolean;
@@ -10033,6 +10040,7 @@ const form = reactive<SettingsForm>({
   openai_advanced_scheduler_weight_previous_response: "",
   openai_advanced_scheduler_weight_session_sticky: "",
   // Gateway forwarding behavior
+  openai_api_key_zstd_concurrency: 16,
   downstream_write_timeout_seconds: 120,
   image_downstream_write_timeout_seconds: 600,
   openai_ttft_mode: "semantic",
@@ -11066,6 +11074,7 @@ const claudeSyncedVersionLabel = computed(() => {
 // An unconfigured server may inherit account and channel overrides. Only
 // editing the video card should turn its displayed defaults into a master policy.
 const videoPolicyEdited = ref(false);
+const zstdConcurrencyEdited = ref(false);
 
 // Other tabs can save this form too. Only send a security switch if the
 // operator changed it since the last successful load or save in this view.
@@ -11089,6 +11098,7 @@ async function loadSettings() {
   try {
     const settings = await adminAPI.settings.getSettings();
     videoPolicyEdited.value = false;
+    zstdConcurrencyEdited.value = false;
     form.video_read_policy = settings.video_read_policy;
     settings.payment_load_balance_strategy =
       settings.payment_load_balance_strategy || "round-robin";
@@ -11381,6 +11391,11 @@ async function saveSettings() {
     }
     if ("error" in limits) {
       appStore.showError(t(`admin.settings.modelRequestLimits.${limits.error}`, limits.params));
+      return;
+    }
+    const concurrency = form.openai_api_key_zstd_concurrency;
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32) {
+      appStore.showError(t("admin.settings.apiKeyZstd.invalidLimit"));
       return;
     }
     if ([form.downstream_write_timeout_seconds, form.image_downstream_write_timeout_seconds]
@@ -11880,6 +11895,9 @@ async function saveSettings() {
     if (videoPolicyEdited.value && video) {
       payload.video_read_policy = { ...video, allowed_user_ids: [...videoUsers] };
     }
+    if (zstdConcurrencyEdited.value) {
+      payload.openai_api_key_zstd_concurrency = concurrency;
+    }
 
     // 仅当 openai_fast_policy_settings 已成功从后端加载时才回写，
     // 否则省略整个字段，让后端保留既有规则（含默认值）。
@@ -11929,6 +11947,7 @@ async function saveSettings() {
       adminAPI.settings.updateSettings(payload),
     );
     videoPolicyEdited.value = false;
+    zstdConcurrencyEdited.value = false;
     for (const [key, value] of Object.entries(updated)) {
       if (key === "openai_fast_policy_settings") continue;
       if (value !== null && value !== undefined) {

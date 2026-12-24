@@ -646,7 +646,8 @@ func TestAccountTestService_OpenAIAPIKeyZstdCompression(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/enabled=%t", tc.path, enabled), func(t *testing.T) {
 				ctx, _ := newTestContext()
 				upstream := &queuedHTTPUpstream{responses: []*http.Response{newJSONResponse(http.StatusOK, tc.response)}}
-				svc := &AccountTestService{httpUpstream: upstream, cfg: &config.Config{}}
+				settings := &SettingService{zstdStats: newZstdStatsCollector()}
+				svc := &AccountTestService{httpUpstream: upstream, cfg: &config.Config{}, settingService: settings}
 				account := &Account{
 					ID:          91,
 					Platform:    PlatformOpenAI,
@@ -667,8 +668,11 @@ func TestAccountTestService_OpenAIAPIKeyZstdCompression(t *testing.T) {
 				if enabled {
 					require.Equal(t, "zstd", req.Header.Get("Content-Encoding"))
 					body = decodeZstd(t, body)
+					require.EqualValues(t, 1, zstdTestCounters(settings, account.ID).Requests)
+					require.EqualValues(t, 1, zstdTestCounters(settings, account.ID).Compressed)
 				} else {
 					require.Empty(t, req.Header.Get("Content-Encoding"))
+					require.Zero(t, zstdTestCounters(settings, account.ID))
 				}
 				require.Equal(t, "gpt-5.4", gjson.GetBytes(body, "model").String())
 				if tc.path == "/v1/chat/completions" {

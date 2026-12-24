@@ -528,6 +528,28 @@ export default {
         saved: 'OpenCode Go usage refresh settings saved',
         saveFailed: 'Failed to save OpenCode Go usage refresh settings'
       },
+      apiKeyZstd: {
+        title: 'OpenAI API key request compression (Zstd)',
+        description: 'Applies to HTTP JSON requests to upstream Responses and Chat Completions endpoints for API key accounts with Zstd enabled.',
+        limit: 'Concurrent compressions per gateway process',
+        limitHint: 'Range: 1–32. Default: 16. At capacity, requests are sent without waiting for compression.',
+        invalidLimit: 'The Zstd concurrency limit must be an integer between 1 and 32.',
+        window: 'Last 60 minutes · All nodes',
+        delay: 'About 5 seconds behind',
+        loadFailed: 'Could not load the latest statistics. Refresh to try again.',
+        empty: 'No eligible requests in this period.',
+        total: 'Total',
+        account: 'Upstream account',
+        requests: 'Requests',
+        compressed: 'Compressed / rate',
+        busy: 'Skipped: busy',
+        too_large: 'Skipped: oversized',
+        other: 'Other skips',
+        fallbacks: 'Rejection fallbacks',
+        traffic: 'Payload before → after / savings',
+        avg: 'Avg. compression time',
+        scope: 'The rate counts requests encoded with Zstd for their first send, including requests later rejected upstream. Payload sizes and time measure local compression output and may include transport failures. Plain fallback retries are counted separately and excluded from these byte totals.'
+      },
       videoReadPolicy: {
         title: 'Video analysis (video_read)',
         description: 'Once you edit and save this card, the switch controls video analysis for the entire site. Each analysis counts once across all of a member’s keys.',

@@ -6,7 +6,7 @@
 
 本地覆盖请求解压还原、调度快照、创建、编辑与批量保存。两条渠道仅实测 Responses 支持 Zstd，启用前还需按实际使用的接口确认兼容性。
 
-复核修订。后台账号测试与实际转发使用同一压缩判断，短探测可能仍发原文。每个进程最多同时执行 4 次 API Key 压缩。请求超过 64 MiB、长度未知或不符、带签名或压缩繁忙时跳过。覆盖大小写混用的编码头和长度头，避免二次编码。关联文件见 [传输](../../../backend/internal/service/openai_codex_request_compression.go)、[探测](../../../backend/internal/service/openai_plugin_transport.go)、[测试](../../../backend/internal/service/account_test_service_openai_test.go)。
+复核修订。后台账号测试与实际转发使用同一压缩判断，短探测可能仍发原文。初版每个进程最多同时执行 4 次 API Key 压缩；现行可调并发及运行统计见 [Q31](2026-12-24-api-key-zstd-stats.md)。请求超过 64 MiB、长度未知或不符、带签名或压缩繁忙时跳过。覆盖大小写混用的编码头和长度头，避免二次编码。关联文件见 [传输](../../../backend/internal/service/openai_codex_request_compression.go)、[探测](../../../backend/internal/service/openai_plugin_transport.go)、[测试](../../../backend/internal/service/account_test_service_openai_test.go)。
 
 ## 验证与发布
 

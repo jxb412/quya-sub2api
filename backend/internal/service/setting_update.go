@@ -86,6 +86,9 @@ func (s *SettingService) UpdateSettingsWithAuthSourceDefaultsOmitting(ctx contex
 // it omitted, so in that case the caches are rebuilt from storage rather than
 // from the request struct.
 func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, settings *SystemSettings, omitted OmittedSettingKeys) {
+	if _, skip := omitted[SettingKeyOpenAIAPIKeyZstdConcurrency]; !skip && settings.OpenAIAPIKeyZstdConcurrency != 0 {
+		s.publishAPIKeyZstdConcurrency(settings.OpenAIAPIKeyZstdConcurrency)
+	}
 	if _, skip := omitted[SettingKeyModelRequestLimits]; !skip && settings.ModelRequestLimits != nil {
 		s.publishModelRequestLimits(settings.ModelRequestLimits)
 	}
@@ -533,9 +536,16 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 		}
 		updates[SettingKeyVideoReadPolicy] = string(raw)
 	}
-	// codex_cli_only 加固
+	// Zero means omitted for legacy service callers; explicit zero is rejected at the HTTP boundary.
+	if limit := settings.OpenAIAPIKeyZstdConcurrency; limit != 0 {
+		if !ValidAPIKeyZstdConcurrency(limit) {
+			return nil, infraerrors.BadRequest("INVALID_ZSTD_CONCURRENCY", "OpenAI API Key Zstd concurrency must be an integer between 1 and 32")
+		}
+		updates[SettingKeyOpenAIAPIKeyZstdConcurrency] = strconv.Itoa(limit)
+	}
 	updates[SettingKeyDownstreamWriteTimeoutSeconds] = strconv.Itoa(settings.DownstreamWriteTimeoutSeconds)
 	updates[SettingKeyImageDownstreamWriteTimeoutSeconds] = strconv.Itoa(settings.ImageDownstreamWriteTimeoutSeconds)
+	// codex_cli_only 加固
 	updates[SettingKeyMinCodexVersion] = strings.TrimSpace(settings.MinCodexVersion)
 	updates[SettingKeyMaxCodexVersion] = strings.TrimSpace(settings.MaxCodexVersion)
 	updates[SettingKeyCodexCLIOnlyBlacklist] = strings.TrimSpace(settings.CodexCLIOnlyBlacklist)

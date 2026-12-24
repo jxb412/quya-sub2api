@@ -417,6 +417,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if req.VideoReadPolicy.Configured && !reflect.DeepEqual(before.VideoReadPolicy, after.VideoReadPolicy) {
 		changed = append(changed, service.SettingKeyVideoReadPolicy)
 	}
+	if req.OpenAIAPIKeyZstdConcurrency != 0 && before.OpenAIAPIKeyZstdConcurrency != after.OpenAIAPIKeyZstdConcurrency {
+		changed = append(changed, service.SettingKeyOpenAIAPIKeyZstdConcurrency)
+	}
 	if before.DownstreamWriteTimeoutSeconds != after.DownstreamWriteTimeoutSeconds {
 		changed = append(changed, "downstream_write_timeout_seconds")
 	}

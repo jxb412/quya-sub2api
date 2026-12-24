@@ -225,6 +225,8 @@ type SystemSettings struct {
 	ModelRequestLimits []service.ModelRequestLimitRule `json:"model_request_limits"`
 	VideoReadPolicy    service.VideoReadPolicy         `json:"video_read_policy"`
 
+	OpenAIAPIKeyZstdConcurrency int `json:"openai_api_key_zstd_concurrency"`
+
 	// 网关下游写入超时
 	DownstreamWriteTimeoutSeconds      int `json:"downstream_write_timeout_seconds"`
 	ImageDownstreamWriteTimeoutSeconds int `json:"image_downstream_write_timeout_seconds"`

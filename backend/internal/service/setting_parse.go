@@ -909,6 +909,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	// codex_cli_only 加固
 	result.ModelRequestLimits = parseModelRequestLimits(settings)
 	result.VideoReadPolicy = s.parseVideoReadPolicy(settings)
+	result.OpenAIAPIKeyZstdConcurrency = parseAPIKeyZstdConcurrency(settings)
 	result.DownstreamWriteTimeoutSeconds, result.ImageDownstreamWriteTimeoutSeconds = s.parseGatewayWriteTimeouts(settings)
 	result.MinCodexVersion = settings[SettingKeyMinCodexVersion]
 	result.MaxCodexVersion = settings[SettingKeyMaxCodexVersion]

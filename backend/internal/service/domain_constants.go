@@ -638,6 +638,7 @@ const (
 	SettingKeyMinClaudeCodeVersion               = "min_claude_code_version"
 	SettingKeyModelRequestLimits                 = "model_request_limits"
 	SettingKeyVideoReadPolicy                    = "video_read_policy"
+	SettingKeyOpenAIAPIKeyZstdConcurrency        = "openai_api_key_zstd_concurrency"
 	SettingKeyDownstreamWriteTimeoutSeconds      = "downstream_write_timeout_seconds"
 	SettingKeyImageDownstreamWriteTimeoutSeconds = "image_downstream_write_timeout_seconds"
 	// SettingKeyMinCodexVersion 最低 Codex 引擎版本要求 (semver, 如 "0.141.0"，空值=不检查)

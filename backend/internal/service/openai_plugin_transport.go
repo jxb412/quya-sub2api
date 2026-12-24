@@ -35,7 +35,7 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 	// Compress only what goes over the wire, after every step that reads or
 	// rewrites the body (including plugins) has run.
 	if account.IsOpenAIApiKey() {
-		return doOpenAIAPIKeyHTTP(request, account, func(req *http.Request) (*http.Response, error) {
+		return doOpenAIAPIKeyHTTP(request, account, s.settingService, func(req *http.Request) (*http.Response, error) {
 			return s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
 		})
 	}
@@ -54,7 +54,7 @@ func (s *AccountTestService) doOpenAIAccountTestUpstream(
 	useTLSFallback bool,
 ) (*http.Response, error) {
 	if account != nil && account.IsOpenAIApiKey() {
-		return doOpenAIAPIKeyHTTP(request, account, func(req *http.Request) (*http.Response, error) {
+		return doOpenAIAPIKeyHTTP(request, account, s.settingService, func(req *http.Request) (*http.Response, error) {
 			if useTLSFallback {
 				return s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
 			}

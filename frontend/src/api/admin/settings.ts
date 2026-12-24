@@ -672,6 +672,7 @@ export interface SystemSettings {
   // Gateway forwarding behavior
   downstream_write_timeout_seconds: number;
   image_downstream_write_timeout_seconds: number;
+  openai_api_key_zstd_concurrency?: number;
   model_request_limits?: ModelRequestLimit[];
   video_read_policy?: VideoReadPolicy;
   openai_ttft_mode: string;
@@ -1005,6 +1006,7 @@ export interface UpdateSettingsRequest {
   allow_ungrouped_key_scheduling?: boolean;
   downstream_write_timeout_seconds?: number;
   image_downstream_write_timeout_seconds?: number;
+  openai_api_key_zstd_concurrency?: number;
   model_request_limits?: ModelRequestLimit[];
   video_read_policy?: VideoReadPolicy;
   openai_ttft_mode?: string;
@@ -1128,6 +1130,31 @@ export interface UpdateSettingsRequest {
  */
 export async function getSettings(): Promise<SystemSettings> {
   const { data } = await apiClient.get<SystemSettings>("/admin/settings");
+  return data;
+}
+
+export interface OpenAIKeyZstdCounters {
+  account_id: number;
+  requests: number;
+  compressed: number;
+  busy: number;
+  too_large: number;
+  other: number;
+  fallbacks: number;
+  original_bytes: number;
+  compressed_bytes: number;
+  avg_ms: number;
+}
+
+export interface OpenAIKeyZstdStats {
+  window_start: number;
+  window_end: number;
+  total: OpenAIKeyZstdCounters;
+  accounts: OpenAIKeyZstdCounters[];
+}
+
+export async function getOpenAIKeyZstdStats(): Promise<OpenAIKeyZstdStats> {
+  const { data } = await apiClient.get<OpenAIKeyZstdStats>("/admin/settings/openai-api-key-zstd-stats");
   return data;
 }
 
@@ -1667,6 +1694,7 @@ export async function resetWebSearchUsage(payload: {
 
 export const settingsAPI = {
   getSettings,
+  getOpenAIKeyZstdStats,
   updateSettings,
   testSmtpConnection,
   sendTestEmail,

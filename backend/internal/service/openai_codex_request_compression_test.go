@@ -56,6 +56,16 @@ func codexCompressionTestBody() []byte {
 		`{"type":"message","role":"user","content":[{"type":"input_text","text":"done"}]}],"stream":true}`)
 }
 
+func zstdTestCounters(s *SettingService, id int64) ZstdCounters {
+	s.zstdStats.mu.Lock()
+	defer s.zstdStats.mu.Unlock()
+	var got ZstdCounters
+	for _, bucket := range s.zstdStats.minutes {
+		got = got.plus(bucket[id])
+	}
+	return got
+}
+
 func TestAPIKeyRequestCompression(t *testing.T) {
 	for _, tc := range []struct {
 		path     string
@@ -75,7 +85,8 @@ func TestAPIKeyRequestCompression(t *testing.T) {
 			body := codexCompressionTestBody()
 			account := newCodexCompressionAccount(AccountTypeAPIKey, map[string]any{"openai_api_key_zstd": tc.flag})
 			upstream := &codexCompressionCaptureUpstream{}
-			svc := &OpenAIGatewayService{httpUpstream: upstream}
+			settings := &SettingService{zstdStats: newZstdStatsCollector()}
+			svc := &OpenAIGatewayService{httpUpstream: upstream, settingService: settings}
 			req := newCodexUpstreamTestRequest(t, "https://provider.example"+tc.path, body)
 			req.Header.Set("Content-Encoding", tc.encoding)
 			resp, err := svc.doOpenAIUpstream(req, "", account)
@@ -85,7 +96,8 @@ func TestAPIKeyRequestCompression(t *testing.T) {
 			if tc.want {
 				require.Equal(t, "zstd", upstream.header.Get("Content-Encoding"))
 				require.Equal(t, body, decodeZstd(t, upstream.body))
-				require.NoError(t, applyCodexRequestCompression(req, account))
+				require.False(t, apiKeyZstdCandidate(req, account), "already compressed body must not be compressed again")
+				require.EqualValues(t, 1, zstdTestCounters(settings, account.ID).Compressed)
 				replay, err := req.GetBody()
 				require.NoError(t, err)
 				defer replay.Close()
@@ -93,6 +105,7 @@ func TestAPIKeyRequestCompression(t *testing.T) {
 			} else {
 				require.Equal(t, tc.encoding, upstream.header.Get("Content-Encoding"))
 				require.Equal(t, body, upstream.body)
+				require.Zero(t, zstdTestCounters(settings, account.ID))
 			}
 		})
 	}
@@ -100,36 +113,117 @@ func TestAPIKeyRequestCompression(t *testing.T) {
 
 func TestAPIKeyRequestCompressionPreservesOriginal(t *testing.T) {
 	account := newCodexCompressionAccount(AccountTypeAPIKey, map[string]any{"openai_api_key_zstd": true})
-	for _, tc := range []string{"small", "encoded", "signed", "oversize", "short", "long", "busy"} {
+	for _, tc := range []string{"small", "encoded", "signed", "oversize", "short", "long", "unknown size", "no replay", "plain retry"} {
 		t.Run(tc, func(t *testing.T) {
 			body := codexCompressionTestBody()
 			if tc == "small" {
 				body = []byte("{}")
 			}
 			req := newCodexUpstreamTestRequest(t, "https://example.org/v1/responses", body)
+			want := ZstdCounters{Requests: 1, Other: 1}
 			switch tc {
 			case "encoded":
 				req.Header["content-encoding"] = []string{"gzip"}
+				want = ZstdCounters{}
 			case "signed":
 				req.Header["content-digest"] = []string{"digest"}
+				want = ZstdCounters{}
 			case "oversize":
 				req.ContentLength = apiKeyZstdMaxBytes + 1
+				want = ZstdCounters{Requests: 1, TooLarge: 1}
 			case "short":
 				req.ContentLength++
 			case "long":
 				req.ContentLength--
-			case "busy":
-				for range cap(apiKeyZstdSlots) {
-					apiKeyZstdSlots <- struct{}{}
-					defer func() { <-apiKeyZstdSlots }()
-				}
+			case "unknown size":
+				req.ContentLength = -1
+			case "no replay":
+				req.GetBody = nil
+			case "plain retry":
+				req = req.WithContext(WithUpstreamRequestCompressionDisabled(req.Context()))
+				want = ZstdCounters{}
 			}
 			before := req.Header.Clone()
-			require.NoError(t, applyCodexRequestCompression(req, account))
-			require.Equal(t, before, req.Header)
-			require.Equal(t, body, readRequestBody(t, req.Body))
+			settings := &SettingService{zstdStats: newZstdStatsCollector()}
+			upstream := &codexCompressionCaptureUpstream{}
+			svc := &OpenAIGatewayService{httpUpstream: upstream, settingService: settings}
+			resp, err := svc.doOpenAIUpstream(req, "", account)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			require.Equal(t, before, upstream.header)
+			require.Equal(t, body, upstream.body)
+			require.Equal(t, want, zstdTestCounters(settings, account.ID))
 		})
 	}
+}
+
+func TestAPIKeyZstdStatisticsClassifyBodylessRequest(t *testing.T) {
+	account := newCodexCompressionAccount(AccountTypeAPIKey, map[string]any{"openai_api_key_zstd": true})
+	req := newCodexUpstreamTestRequest(t, "https://example.org/v1/responses", []byte("{}"))
+	req.Body = nil
+	// Stale metadata must never cause a missing request body to be replayed.
+	settings := &SettingService{zstdStats: newZstdStatsCollector()}
+	require.True(t, apiKeyZstdCandidate(req, account))
+	plain, counters, err := compressAPIKeyRequest(req, settings)
+	require.NoError(t, err)
+	require.Nil(t, plain)
+	require.Equal(t, ZstdCounters{Requests: 1, Other: 1}, counters)
+}
+
+func TestAPIKeyZstdLiveLimitSharedByHTTPProbesAndReplay(t *testing.T) {
+	settings := &SettingService{zstdStats: newZstdStatsCollector()}
+	settings.publishAPIKeyZstdConcurrency(1)
+	upstream := &codexCompressionCaptureUpstream{}
+	svc := &OpenAIGatewayService{httpUpstream: upstream, settingService: settings}
+	probes := &AccountTestService{httpUpstream: upstream, settingService: settings}
+	account := newCodexCompressionAccount(AccountTypeAPIKey, map[string]any{
+		"openai_api_key_zstd": true, OpenAIWSHTTPReplayEnabledExtraKey: true,
+	})
+	other := newCodexCompressionAccount(AccountTypeAPIKey, account.Extra)
+	other.ID = account.ID + 1
+	body := codexCompressionTestBody()
+	request := func() *http.Request {
+		return newCodexUpstreamTestRequest(t, "https://provider.example/v1/responses", body)
+	}
+	probe := func(encoding string) {
+		resp, err := probes.doOpenAIAccountTestUpstream(request(), "", other, false)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		require.Equal(t, encoding, upstream.header.Get("Content-Encoding"))
+		if encoding == "" {
+			require.Equal(t, body, upstream.body)
+		}
+	}
+
+	// Nested sends while GetBody owns the only slot deterministically model
+	// contention without timing the compressor or filling a test-only pool.
+	req := request()
+	getBody := req.GetBody
+	req.GetBody = func() (io.ReadCloser, error) {
+		probe("")
+		settings.publishAPIKeyZstdConcurrency(2)
+		original := request()
+		defer original.Body.Close()
+		replay := &openAIHTTPWSReplay{original: original, accountID: other.ID, clientCtx: t.Context()}
+		resp, err := svc.replayOpenAIHTTPWS(request(), "", other, replay)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		require.Equal(t, "zstd", upstream.header.Get("Content-Encoding"))
+		settings.publishAPIKeyZstdConcurrency(1)
+		probe("")
+		return getBody()
+	}
+	resp, err := svc.doOpenAIUpstream(req, "", account)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, body, decodeZstd(t, upstream.body))
+	probe("zstd")
+
+	require.EqualValues(t, 1, zstdTestCounters(settings, account.ID).Compressed)
+	got := zstdTestCounters(settings, other.ID)
+	require.EqualValues(t, 4, got.Requests)
+	require.EqualValues(t, 2, got.Compressed)
+	require.EqualValues(t, 2, got.Busy)
 }
 
 func TestApplyCodexRequestCompressionCompressesCodexResponses(t *testing.T) {

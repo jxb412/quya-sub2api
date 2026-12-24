@@ -12,6 +12,7 @@ import SettingsView from "../SettingsView.vue";
 
 const {
   getSettings,
+  getOpenAIKeyZstdStats,
   updateSettings,
   getWebSearchEmulationConfig,
   updateWebSearchEmulationConfig,
@@ -40,6 +41,7 @@ const {
   showSuccess,
 } = vi.hoisted(() => ({
   getSettings: vi.fn(),
+  getOpenAIKeyZstdStats: vi.fn(),
   updateSettings: vi.fn(),
   getWebSearchEmulationConfig: vi.fn(),
   updateWebSearchEmulationConfig: vi.fn(),
@@ -87,6 +89,7 @@ vi.mock("@/api", () => ({
   adminAPI: {
     settings: {
       getSettings,
+      getOpenAIKeyZstdStats,
       updateSettings,
       getWebSearchEmulationConfig,
       updateWebSearchEmulationConfig,
@@ -637,6 +640,12 @@ describe("admin SettingsView email domain quota copy", () => {
 describe("admin SettingsView payment visible method controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
+    getOpenAIKeyZstdStats.mockReset().mockResolvedValue({
+      window_start: 1700000000,
+      window_end: 1700003600,
+      total: { requests: 0, fallbacks: 0 },
+      accounts: [],
+    });
     updateSettings.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
@@ -1533,6 +1542,74 @@ describe("admin SettingsView payment visible method controls", () => {
       expect(showError).toHaveBeenLastCalledWith("admin.settings.modelRequestLimits." + error);
       expect(updateSettings).not.toHaveBeenCalled();
     }
+  });
+
+  it("loads Zstd stats on the gateway tab, distinguishes skips from retries, and refreshes without saving", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    expect(getOpenAIKeyZstdStats).not.toHaveBeenCalled();
+    await openGatewayTab(wrapper);
+    expect(wrapper.text()).toContain("admin.settings.apiKeyZstd.empty");
+    expect(wrapper.get<HTMLInputElement>("#api-key-zstd-concurrency").element.value).toBe("16");
+    const section = wrapper.get("#api-key-zstd-concurrency").element.closest("section")!;
+    const refresh = section.querySelector("button")!;
+    getOpenAIKeyZstdStats.mockRejectedValueOnce(new Error("temporarily unavailable"));
+    refresh.click();
+    await flushPromises();
+    expect(section.querySelector('[role="alert"]')?.textContent).toContain("admin.settings.apiKeyZstd.loadFailed");
+    const total = {
+      account_id: 0, requests: 20, compressed: 10, busy: 5, too_large: 3, other: 2,
+      fallbacks: 1, original_bytes: 4096, compressed_bytes: 1024, avg_ms: 2.375,
+    };
+    getOpenAIKeyZstdStats.mockResolvedValueOnce({
+      window_start: 1700000000,
+      window_end: 1700003600,
+      total,
+      accounts: [
+        { ...total, account_id: 42, busy: 0, requests: 15 },
+        { ...total, account_id: 43, requests: 5, compressed: 0, too_large: 0, other: 0,
+          fallbacks: 0, original_bytes: 0, compressed_bytes: 0, avg_ms: 0 },
+      ],
+    });
+    refresh.click();
+    await flushPromises();
+    expect(section.querySelector('[role="alert"]')).toBeNull();
+    const [summary, first, second] = section.querySelectorAll("tbody tr");
+    expect(Array.from(summary.querySelectorAll("td"), (el) => el.textContent?.trim())).toEqual([
+      "20", "10 50%", "5", "3", "2", "1", "4 KB → 1 KB 75%", "2.38 ms",
+    ]);
+    expect(first.textContent).toContain("#42");
+    expect(first.textContent).toContain("66.667%");
+    expect(second.textContent).toContain("#43");
+    expect(second.textContent).not.toMatch(/NaN|Infinity|0\.00 ms/);
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("validates integer Zstd limits before save and preserves unchanged gateway settings", async () => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, openai_api_key_zstd_concurrency: 8 });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const input = wrapper.get<HTMLInputElement>("#api-key-zstd-concurrency");
+    expect(input.element.value).toBe("8");
+    for (const value of ["", "0", "1.5", "33"]) {
+      await input.setValue(value);
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(showError).toHaveBeenLastCalledWith("admin.settings.apiKeyZstd.invalidLimit");
+      expect(updateSettings).not.toHaveBeenCalled();
+    }
+    for (const value of [1, 32]) {
+      await input.setValue(String(value));
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ openai_api_key_zstd_concurrency: value }),
+      );
+    }
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings.mock.calls[2][0]).not.toHaveProperty("openai_api_key_zstd_concurrency");
   });
 
   it("loads and saves separate downstream write limits, including zero", async () => {

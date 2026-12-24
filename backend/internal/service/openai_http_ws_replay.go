@@ -133,7 +133,7 @@ func (s *OpenAIGatewayService) replayOpenAIHTTPWS(next *http.Request, proxyURL s
 	}
 	req.Body = body
 	if account.IsOpenAIApiKey() {
-		return doOpenAIAPIKeyHTTP(req, account, func(wire *http.Request) (*http.Response, error) {
+		return doOpenAIAPIKeyHTTP(req, account, s.settingService, func(wire *http.Request) (*http.Response, error) {
 			if err := r.clientCtx.Err(); err != nil {
 				_ = wire.Body.Close()
 				return nil, err

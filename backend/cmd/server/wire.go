@@ -205,6 +205,7 @@ func provideCleanup(
 		openAIAutoReset,
 		promptAudit,
 		pluginManager,
+		nil,
 	).Cleanup
 }
 
@@ -261,6 +262,7 @@ func provideAppLifecycle(
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
+	settings *service.SettingService,
 ) *AppLifecycle {
 	type cleanupStep struct {
 		name string
@@ -610,6 +612,9 @@ func provideAppLifecycle(
 			}
 
 			infraSteps := []cleanupStep{
+				{"ZstdStats", func() error {
+					return settings.StopZstdStats()
+				}},
 				{"Redis", func() error {
 					if rdb == nil {
 						return nil

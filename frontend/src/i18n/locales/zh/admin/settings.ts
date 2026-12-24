@@ -521,6 +521,28 @@ export default {
         saved: 'OpenCode Go 用量刷新设置已保存',
         saveFailed: '保存 OpenCode Go 用量刷新设置失败'
       },
+      apiKeyZstd: {
+        title: 'OpenAI API Key 请求压缩（Zstd）',
+        description: '仅适用于已开启 Zstd 的 API Key 账号，压缩发往上游 Responses 和 Chat Completions 的 HTTP JSON 请求体。',
+        limit: '每个网关进程的压缩并发上限',
+        limitHint: '可设 1–32，默认 16。并发已满时跳过压缩，直接发送，不排队。',
+        invalidLimit: 'Zstd 压缩并发上限须为 1 到 32 的整数。',
+        window: '最近 60 分钟 · 全部节点',
+        delay: '数据约延迟 5 秒',
+        loadFailed: '未能获取最新统计，请刷新重试。',
+        empty: '此时段没有符合压缩条件的请求。',
+        total: '合计',
+        account: '上游账号',
+        requests: '请求数',
+        compressed: '压缩成功 / 占比',
+        busy: '并发满跳过',
+        too_large: '过大跳过',
+        other: '其他跳过',
+        fallbacks: '上游拒绝回退',
+        traffic: '压缩前请求体 → 压缩后 / 节省比例',
+        avg: '平均压缩耗时',
+        scope: '压缩占比按成功生成 Zstd 后首次发送的请求计算，包含后来被上游拒绝的请求。请求体大小和耗时按本地压缩结果统计，可能包含传输失败；原文回退重发不计入这些字节，单独计次。'
+      },
       videoReadPolicy: {
         title: '视频识别（video_read）',
         description: '首次修改并保存后，此开关控制全站视频识别。每位会员的所有 Key 共享限额，一次视频分析只计一次。',

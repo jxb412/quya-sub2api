@@ -264,6 +264,8 @@ type UpdateSettingsRequest struct {
 	ModelRequestLimits []service.ModelRequestLimitRule `json:"model_request_limits"`
 	VideoReadPolicy    service.VideoReadPolicy         `json:"video_read_policy"`
 
+	OpenAIAPIKeyZstdConcurrency int `json:"openai_api_key_zstd_concurrency"`
+
 	// 网关下游写入超时
 	DownstreamWriteTimeoutSeconds      int `json:"downstream_write_timeout_seconds" binding:"min=0,max=3600"`
 	ImageDownstreamWriteTimeoutSeconds int `json:"image_downstream_write_timeout_seconds" binding:"min=0,max=3600"`
@@ -514,6 +516,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			response.BadRequest(c, key+" must be an integer between 0 and 3600")
 			return
 		}
+	}
+	if _, sent := sentFields[service.SettingKeyOpenAIAPIKeyZstdConcurrency]; sent && !service.ValidAPIKeyZstdConcurrency(req.OpenAIAPIKeyZstdConcurrency) {
+		response.BadRequest(c, "openai_api_key_zstd_concurrency must be an integer between 1 and 32")
+		return
 	}
 	if _, sent := sentFields[service.SettingKeyModelRequestLimits]; sent && req.ModelRequestLimits == nil {
 		response.BadRequest(c, "model_request_limits must be an array")
@@ -1835,6 +1841,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		}(),
 		ModelRequestLimits:                 req.ModelRequestLimits,
 		VideoReadPolicy:                    req.VideoReadPolicy,
+		OpenAIAPIKeyZstdConcurrency:        req.OpenAIAPIKeyZstdConcurrency,
 		DownstreamWriteTimeoutSeconds:      req.DownstreamWriteTimeoutSeconds,
 		ImageDownstreamWriteTimeoutSeconds: req.ImageDownstreamWriteTimeoutSeconds,
 		MinCodexVersion:                    strings.TrimSpace(req.MinCodexVersion),
@@ -2395,6 +2402,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		ClaudeCodeVersionAutoSyncEnabled:                       updatedSettings.ClaudeCodeVersionAutoSyncEnabled,
 		ModelRequestLimits:                                     updatedSettings.ModelRequestLimits,
 		VideoReadPolicy:                                        updatedSettings.VideoReadPolicy,
+		OpenAIAPIKeyZstdConcurrency:                            updatedSettings.OpenAIAPIKeyZstdConcurrency,
 		DownstreamWriteTimeoutSeconds:                          updatedSettings.DownstreamWriteTimeoutSeconds,
 		ImageDownstreamWriteTimeoutSeconds:                     updatedSettings.ImageDownstreamWriteTimeoutSeconds,
 		MinCodexVersion:                                        updatedSettings.MinCodexVersion,

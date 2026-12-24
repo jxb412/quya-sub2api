@@ -1,0 +1,45 @@
+# 2026-12-24：OpenAI API Key Zstd 并发与统计
+
+- 台账编号：Q31。
+- 状态：0.4.47-quya.1 候选，发布与部署进度按实际验收记录。
+- 基础版本：Quya 0.4.46-quya.1（e116187bc），官方 v0.2.32（998890b2d）。
+- 原因：此前每个进程固定 4 个压缩名额，没有空闲名额时静默按原文发送，后台无法判断实际覆盖率。
+- 默认值：每个网关进程 16 个并发；后台范围为 1–32。
+- 数据库：复用现有 settings 键 openai_api_key_zstd_concurrency；没有 schema 或 SQL 迁移。统计使用共享 Redis 分钟快照。
+
+## 最终行为
+
+在「网关设置 → OpenAI API Key 请求压缩（Zstd）」中显示 Zstd 并发配置和最近 60 分钟、全部网关实例的统计。后台可查看请求总数、首次压缩次数及比例、并发满跳过、超 64 MiB 跳过、其他跳过、上游明确拒绝后的原文回退、压缩前后请求体字节和节省比例、平均压缩耗时。可以手动刷新。
+
+计数只针对明确启用了 openai_api_key_zstd 的 OpenAI API Key 账号，最终上游路径为 Responses 或 Chat Completions、POST JSON、没有已有内容编码和签名。每个适用请求进入分母一次。成功压缩是指本机成功生成 Zstd 请求体准备首发，后续被上游拒绝也仍保留该次数；按既有规则明确拒绝后改发原文时只增加单独的回退计数，不再扩大分母。达到并发上限、超过 64 MiB 或其他条件不符均分开计数。请求体字节和耗时反映本地压缩结果，不保证对应上游已完整收到；原文回退的字节不加入 Zstd 节省率。
+
+每进程用非阻塞原子并发门控。降低设置时，已在执行的压缩会正常结束，后续请求使用新上限。请求路径不等待数据库或 Redis。配置保存在 settings；当前节点保存后立即使用，其他节点经过约 5 秒的缓存周期更新。统计以账号和 UTC 分钟保存在 Redis 约 65 分钟，通过写入完整累计快照实现重试幂等；所有节点共用 Redis 时后台聚合显示集群总数。不会存储请求正文、密钥、用户名或 IP。
+
+## 代码及回归
+
+运行配置与缓存：backend/internal/service/setting_api_key_zstd.go、setting_update.go、setting_parse.go、settings_view.go、backend/internal/handler/dto/settings.go、backend/internal/handler/admin/setting_handler_update.go。
+
+压缩和计数：backend/internal/service/openai_codex_request_compression.go、openai_api_key_zstd_fallback.go、openai_http_ws_replay.go、openai_plugin_transport.go、openai_zstd_stats.go、setting_service.go、wire.go。
+
+Redis 与后台路由：backend/internal/repository/zstd_stats.go、wire.go、backend/internal/handler/admin/setting_zstd_stats.go、backend/internal/server/routes/admin.go。
+
+设置页：frontend/src/components/admin/settings/OpenAIKeyZstdSettings.vue、frontend/src/views/admin/SettingsView.vue、frontend/src/api/admin/settings.ts 和管理设置中英文本。
+
+管理员查询：GET /api/v1/admin/settings/openai-api-key-zstd-stats，当前分钟及之前 59 分钟。接口读取最近一次已发布快照，每 5 秒异步上报；回退按实际触发时间归属。上报失败按分钟保留在内存至窗口结束，恢复时重复发布同一进程的累计快照，读取失败返回 503。正常退出在关闭 Redis 前刷新；非正常退出可能损失尚未同步的统计。仅供运行观察，不参与计费、调度或重试判定。
+
+## 检查重点
+
+- 初次保存默认 16，设为 1 和 32 生效，0、非整数与超范围拒绝。
+- 部分设置请求遗漏并发字段时不重置用户保存值。
+- 并发满时请求不等待，原文仍走原 HTTP 发送路径。
+- 大于 64 MiB 单独计数；小请求、已有编码或签名不会误当成成功压缩。
+- 账号测试、普通 HTTP 和 WS→HTTP 回放使用同一上限。
+- 400/415 中符合既有明确拒绝判定时，同账号原文最多回退一次；回退不重复计请求数，并在分母外单独显示。
+- Redis 多节点快照按进程字段覆盖，不重复累加；管理员读接口只返回汇总数字并标为不可缓存。
+- OAuth 压缩没有被本次 API Key 并发设置改变。API Key 账号压缩开关仍默认关闭且互相独立。
+- 合计平均耗时按所有压缩请求的耗时之和除以压缩次数，不能直接平均各账号均值。
+
+
+## 本地验收
+
+前端 ESLint、类型检查、407 个测试文件共 3,569 项用例、中英文键完整性、vue-tsc -b 和 Vite 构建通过。Windows 本地使用 pnpm --ignore-workspace 单独执行各构建步骤。

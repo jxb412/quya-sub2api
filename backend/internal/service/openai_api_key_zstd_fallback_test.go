@@ -17,7 +17,9 @@ func TestAPIKeyZstdFallbackPerRequest(t *testing.T) {
 	for _, path := range []string{"/v1/responses", "/v1/chat/completions"} {
 		t.Run(path, func(t *testing.T) {
 			payload := codexCompressionTestBody()
+			settings := &SettingService{zstdStats: newZstdStatsCollector()}
 			var encodings []string
+			var compressedBytes int64
 			send := func(r *http.Request) (*http.Response, error) {
 				require.Equal(t, "client-tag", r.Header.Get("X-Test"))
 				require.Equal(t, "https://example.org"+path, r.URL.String())
@@ -31,6 +33,7 @@ func TestAPIKeyZstdFallbackPerRequest(t *testing.T) {
 				require.Equal(t, data, readRequestBody(t, replay))
 				_ = replay.Close()
 				if enc != "" {
+					compressedBytes += int64(len(data))
 					data = decodeZstd(t, data)
 				}
 				require.Equal(t, payload, data)
@@ -43,14 +46,34 @@ func TestAPIKeyZstdFallbackPerRequest(t *testing.T) {
 			for _, want := range []int{415, 200} {
 				req := newCodexUpstreamTestRequest(t, "https://example.org"+path, payload)
 				req.Header.Set("X-Test", "client-tag")
-				resp, err := doOpenAIAPIKeyHTTP(req, account, send)
+				resp, err := doOpenAIAPIKeyHTTP(req, account, settings, send)
 				require.NoError(t, err)
 				require.Equal(t, want, resp.StatusCode)
 				_ = resp.Body.Close()
 			}
 			require.Equal(t, []string{"zstd", "", "zstd"}, encodings)
+			got := zstdTestCounters(settings, account.ID)
+			require.GreaterOrEqual(t, got.DurationNS, int64(0)) // Some Windows timers have coarse resolution.
+			require.Equal(t, ZstdCounters{
+				Requests: 2, Compressed: 2, Fallbacks: 1,
+				OriginalBytes: int64(2 * len(payload)), CompressedBytes: compressedBytes,
+				DurationNS: got.DurationNS,
+			}, got)
 		})
 	}
+}
+
+func TestAPIKeyZstdReadFailureCountedOnce(t *testing.T) {
+	account := newCodexCompressionAccount(AccountTypeAPIKey, map[string]any{"openai_api_key_zstd": true})
+	settings := &SettingService{zstdStats: newZstdStatsCollector()}
+	req := newCodexUpstreamTestRequest(t, "https://example.org/v1/responses", codexCompressionTestBody())
+	req.GetBody = func() (io.ReadCloser, error) { return nil, io.ErrUnexpectedEOF }
+	_, err := doOpenAIAPIKeyHTTP(req, account, settings, func(*http.Request) (*http.Response, error) {
+		t.Fatal("failed body read must not send or replay")
+		return nil, nil
+	})
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.Equal(t, ZstdCounters{Requests: 1, Other: 1}, zstdTestCounters(settings, account.ID))
 }
 
 func TestAPIKeyZstdFallbackSkipsUnsafeRetry(t *testing.T) {
@@ -67,7 +90,8 @@ func TestAPIKeyZstdFallbackSkipsUnsafeRetry(t *testing.T) {
 				req = newCodexUpstreamTestRequest(t, req.URL.String(), []byte("{}"))
 			}
 			calls := 0
-			resp, err := doOpenAIAPIKeyHTTP(req.WithContext(ctx), account, func(r *http.Request) (*http.Response, error) {
+			settings := &SettingService{zstdStats: newZstdStatsCollector()}
+			resp, err := doOpenAIAPIKeyHTTP(req.WithContext(ctx), account, settings, func(r *http.Request) (*http.Response, error) {
 				calls++
 				switch tc {
 				case "cancelled":
@@ -81,6 +105,7 @@ func TestAPIKeyZstdFallbackSkipsUnsafeRetry(t *testing.T) {
 				return &http.Response{StatusCode: 415, Body: http.NoBody, Request: r}, nil
 			})
 			require.Equal(t, 1, calls)
+			require.Zero(t, zstdTestCounters(settings, account.ID).Fallbacks)
 			if tc == "transport" {
 				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 				return

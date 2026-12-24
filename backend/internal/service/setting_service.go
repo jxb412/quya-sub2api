@@ -117,6 +117,9 @@ type WebSearchManagerBuilder func(cfg *WebSearchEmulationConfig, proxyURLs map[i
 
 // SettingService 系统设置服务
 type SettingService struct {
+	zstdStats                   *ZstdStatsCollector
+	zstdConcurrencyCache        atomic.Pointer[cachedAPIKeyZstdConcurrency]
+	zstdConcurrencyRefreshing   atomic.Bool
 	modelRequestLimitsCache     atomic.Pointer[cachedModelRequestLimits]
 	modelRequestLimitsMu        sync.Mutex
 	videoReadPolicyCache        cachedVideoReadPolicy

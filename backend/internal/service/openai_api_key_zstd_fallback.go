@@ -7,20 +7,19 @@ import (
 
 // send is the final HTTP transport. Retrying here preserves account, proxy,
 // TLS and request transformations without re-entering routing or WS.
-func doOpenAIAPIKeyHTTP(req *http.Request, account *Account, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
-	if !apiKeyRequestCompression(req, account) || req.GetBody == nil || UpstreamRequestCompressionDisabled(req.Context()) {
+func doOpenAIAPIKeyHTTP(req *http.Request, account *Account, settings *SettingService, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	if !apiKeyZstdCandidate(req, account) {
 		return send(req)
 	}
-	// Clone the metadata, not the payload. GetBody recreates the final,
-	// uncompressed JSON even after the first transport closes its request.
-	plainCtx := WithUpstreamRequestCompressionDisabled(req.Context())
-	plain := req.Clone(plainCtx)
-	if err := applyCodexRequestCompression(req, account); err != nil {
+	plain, delta, err := compressAPIKeyRequest(req, settings)
+	settings.recordZstd(account.ID, delta)
+	if err != nil {
 		return nil, err
 	}
-	if req.Header.Get("Content-Encoding") != codexRequestContentEncoding {
+	if plain == nil {
 		return send(req)
 	}
+	plainCtx := plain.Context()
 	resp, err := send(req)
 	if err != nil || resp == nil || plainCtx.Err() != nil ||
 		(resp.StatusCode != http.StatusUnsupportedMediaType && resp.StatusCode != http.StatusBadRequest) ||
@@ -42,5 +41,6 @@ func doOpenAIAPIKeyHTTP(req *http.Request, account *Account, send func(*http.Req
 	plain.Body = body
 	slog.InfoContext(plainCtx, "openai.api_key.zstd_fallback", "account_id", account.ID,
 		"upstream_status", resp.StatusCode)
+	settings.recordZstd(account.ID, ZstdCounters{Fallbacks: 1})
 	return send(plain)
 }

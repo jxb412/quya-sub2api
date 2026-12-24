@@ -257,6 +257,7 @@ type SystemSettings struct {
 	ClaudeCodeVersionAutoSyncEnabled       bool   // 是否启用 Claude Code 客户端版本号自动同步（默认 true）
 	ModelRequestLimits                     []ModelRequestLimitRule
 	VideoReadPolicy                        VideoReadPolicy
+	OpenAIAPIKeyZstdConcurrency            int
 	DownstreamWriteTimeoutSeconds          int
 	ImageDownstreamWriteTimeoutSeconds     int
 	MinCodexVersion                        string // codex_cli_only 最低 Codex 引擎版本；空=不检查
