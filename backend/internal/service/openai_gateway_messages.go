@@ -573,11 +573,12 @@ func (s *OpenAIGatewayService) forwardAsAnthropicPrepared(
 	// Upstream is always streaming; choose response format based on client preference.
 	var result *OpenAIForwardResult
 	var handleErr error
+	fallback := newHTTPGPTUsageFallback(account, resp.StatusCode, upstreamModel, responsesBody)
 	if clientStream {
-		result, handleErr = s.handleAnthropicStreamingResponse(resp, c, account, originalModel, billingModel, upstreamModel, startTime)
+		result, handleErr = s.handleAnthropicStreamingResponse(resp, c, account, originalModel, billingModel, upstreamModel, startTime, fallback)
 	} else {
 		// Client wants JSON: buffer the streaming response and assemble a JSON reply.
-		result, handleErr = s.handleAnthropicBufferedStreamingResponse(resp, c, account, originalModel, billingModel, upstreamModel, startTime)
+		result, handleErr = s.handleAnthropicBufferedStreamingResponseWithUsage(resp, c, account, originalModel, billingModel, upstreamModel, startTime, fallback)
 	}
 
 	// cyber_policy：标记已设、error 已按 Anthropic 格式发给客户端。丢弃 result、返回哨兵，
@@ -653,6 +654,12 @@ func (s *OpenAIGatewayService) handleAnthropicErrorResponse(
 // This is used when the client requested stream=false but the upstream is always
 // streaming.
 func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
+	resp *http.Response, c *gin.Context, account *Account, originalModel, billingModel, upstreamModel string, startTime time.Time,
+) (*OpenAIForwardResult, error) {
+	return s.handleAnthropicBufferedStreamingResponseWithUsage(resp, c, account, originalModel, billingModel, upstreamModel, startTime, nil)
+}
+
+func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponseWithUsage(
 	resp *http.Response,
 	c *gin.Context,
 	account *Account,
@@ -660,10 +667,11 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 	billingModel string,
 	upstreamModel string,
 	startTime time.Time,
+	fallback *gptUsageFallback,
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 
-	finalResponse, usage, acc, prior, terminalEventType, terminalRawPayload, err := s.readOpenAICompatBufferedTerminal(resp, c, account, "openai messages buffered", requestID)
+	finalResponse, usage, acc, prior, terminalEventType, terminalRawPayload, err := s.readOpenAICompatBufferedTerminal(resp, c, account, "openai messages buffered", requestID, fallback)
 	if err != nil {
 		var readErr *openAICompatBufferedReadError
 		if errors.As(err, &readErr) && readErr != nil {
@@ -1030,6 +1038,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 	account *Account,
 	logPrefix string,
 	requestID string,
+	fallback ...*gptUsageFallback,
 ) (*apicompat.ResponsesResponse, OpenAIUsage, *openAICompatBufferedAccumulator, openAICompatPriorModelAudit, string, []byte, error) {
 	acc := &openAICompatBufferedAccumulator{BufferedResponseAccumulator: apicompat.NewBufferedResponseAccumulator()}
 	acc.XAIServerSideSearch = account != nil && account.IsGrok()
@@ -1121,7 +1130,8 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 			if !ok {
 				if frame, ok := parser.Finish(); ok {
 					payload := openAICompatPayloadWithEventType(frame.Data, frame.EventType)
-					payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
+					data := patchGPTCompatUsage(c, false, []byte(payload), &usage, fallback)
+					payload = string(restoreCodexToolNamesFromContext(c, data))
 					outputSlots.Observe([]byte(payload))
 					var event apicompat.ResponsesStreamEvent
 					if err := json.Unmarshal([]byte(payload), &event); err == nil {
@@ -1165,7 +1175,8 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 				continue
 			}
 			payload := openAICompatPayloadWithEventType(frame.Data, frame.EventType)
-			payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
+			data := patchGPTCompatUsage(c, false, []byte(payload), &usage, fallback)
+			payload = string(restoreCodexToolNamesFromContext(c, data))
 			outputSlots.Observe([]byte(payload))
 
 			var event apicompat.ResponsesStreamEvent
@@ -1220,6 +1231,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	billingModel string,
 	upstreamModel string,
 	startTime time.Time,
+	fallback ...*gptUsageFallback,
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
@@ -1315,7 +1327,8 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 
 	// processDataLine handles a single "data: ..." SSE line from upstream.
 	processDataLine := func(payload string) bool {
-		payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
+		data := patchGPTCompatUsage(c, clientDisconnected, []byte(payload), &usage, fallback)
+		payload = string(restoreCodexToolNamesFromContext(c, data))
 		if firstChunk {
 			firstChunk = false
 			ms := int(time.Since(startTime).Milliseconds())

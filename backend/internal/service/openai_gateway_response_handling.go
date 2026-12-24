@@ -55,9 +55,8 @@ func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp
 }
 
 // handleStreamingResponseWithReasoning consumes an upstream Responses SSE body.
-// requestBody is the exact upstream request payload for the current attempt; it
-// is only consulted on terminal errors to decide whether the existing
-// invalid_encrypted_content recovery can strip anything (nil disables that).
+// requestBody is the exact upstream request payload for the current attempt,
+// used for encrypted-content recovery and missing-usage estimation.
 func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel, reasoningEffort string, requestBody []byte, encryptedRecoveryAllowed ...bool) (*openaiStreamingResult, error) {
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
@@ -168,6 +167,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	}
 
 	usage := &OpenAIUsage{}
+	meter := newHTTPGPTUsageFallback(account, resp.StatusCode, mappedModel, requestBody)
 	imageCounter := newOpenAIImageOutputCounter()
 	responseID := ""
 	var firstOutputScanGuard atomic.Bool
@@ -797,6 +797,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			if responsesStreamEventMayContributeToOutput(eventType) {
 				var streamEvent apicompat.ResponsesStreamEvent
 				if err := json.Unmarshal(dataBytes, &streamEvent); err == nil {
+					streamEvent.Type = eventType
 					streamOutputAccumulator.ProcessEvent(&streamEvent)
 				}
 			}
@@ -838,10 +839,6 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				data = string(stampedData)
 				line = "data: " + data
 			}
-			// Replace model in response if needed.
-			if needModelReplace {
-				line = s.replaceModelInSSELine(line, mappedModel, originalModel)
-			}
 			startsClientOutput := forceFlushFailedEvent || openAIStreamDataStartsClientOutput(data, eventType)
 			startsVisibleOutput := openAIStreamDataStartsVisibleOutput(data, eventType)
 			startsTTFTOutput := openAIStreamDataStartsTTFT(data, eventType, forceFlushFailedEvent, ttftMode)
@@ -872,6 +869,20 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
 				streamEarlyErr = emptyOpenAIResponsesTerminalError(c, account, upstreamRequestID, encryptedReplayUnsafeUsage || openAIStreamResetHasBillableResult(resultWithUsage()))
 				return
+			}
+
+			if meter != nil && (eventType == "response.completed" || eventType == "response.done") &&
+				!clientDisconnected && !gptUsageClientCanceled(c) && !sawFailedEvent && !failureDelivered && !suppressCurrentEvent {
+				meter.acc, meter.items = streamOutputAccumulator, streamDoneItems
+				if patched := meter.completeEvent(dataBytes, eventType, usage); !bytes.Equal(patched, dataBytes) {
+					dataBytes = patched
+					line = "data: " + string(patched)
+				}
+			} else {
+				meter.observeUsage(dataBytes)
+			}
+			if needModelReplace {
+				line = s.replaceModelInSSELine(line, mappedModel, originalModel)
 			}
 
 			// 写入客户端（客户端断开后继续 drain 上游）
@@ -2013,6 +2024,10 @@ func (s *OpenAIGatewayService) handleNonStreamingResponseWithEncryptedRecovery(c
 			return nil, fmt.Errorf("convert Grok compact response: %w", err)
 		}
 	}
+	meter := newHTTPGPTUsageFallback(account, resp.StatusCode, mappedModel, requestBody...)
+	if !gptUsageClientCanceled(c) {
+		body = meter.complete(body, nil)
+	}
 	usageValue, usageOK := extractOpenAIUsageFromJSONBytes(body)
 	// A background submission can return its job ID before usage exists.
 	// Keep the ordinary missing-usage checks for all other JSON responses.
@@ -2252,7 +2267,7 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.
 	finalResponse = supplementCompactionItemFromSSE(c, finalResponse, bodyText)
 	if !recovered {
 		var usageErr error
-		finalResponse, usageErr = ensureOpenAISyncUpstreamUsage(c, account, finalResponse, bodyText, mappedModel, usage, requestBody...)
+		finalResponse, usageErr = ensureBufferedResponsesUsage(c, account, resp.StatusCode, finalResponse, bodyText, terminalType, mappedModel, usage, requestBody...)
 		if usageErr != nil {
 			return nil, usageErr
 		}

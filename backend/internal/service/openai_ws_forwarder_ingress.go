@@ -1241,6 +1241,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				mappedModelBytes = []byte(mappedModel)
 			}
 		}
+		usageFallback := newGPTUsageFallback(upstreamPayload, mappedModel)
 		invalidEncryptedFailure := false
 		replayUnsafe := false
 		turnResult := func(terminalEvent string, isTerminalEvent bool) *OpenAIForwardResult {
@@ -1456,6 +1457,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			imageCounter.AddSSEData(upstreamMessage)
 
 			if !clientDisconnected {
+				upstreamMessage = applyOpenAIWSUsageFallback(usageFallback, eventType, upstreamMessage, &usage)
 				if needModelReplace && len(mappedModelBytes) > 0 && openAIWSEventMayContainModel(eventType) && bytes.Contains(upstreamMessage, mappedModelBytes) {
 					upstreamMessage = replaceOpenAIWSMessageModel(upstreamMessage, mappedModel, originalModel)
 				}

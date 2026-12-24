@@ -61,11 +61,17 @@ func writeSyncUpstreamIncompleteError(c *gin.Context) {
 	c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"type": "upstream_error", "code": openAINonStreamingIncompleteCode, "message": "Upstream stream ended without usable completion output"}})
 }
 
+type syncChatTool struct {
+	apicompat.ChatToolCall
+	arguments strings.Builder
+}
+
 type syncChatChoice struct {
 	content, refusal, reasoningContent, reasoning strings.Builder
-	tools                                         map[int]*apicompat.ChatToolCall
+	tools                                         map[int]*syncChatTool
 	lastToolIndex, nextToolIndex                  int
 	legacy                                        *apicompat.ChatFunctionCall
+	legacyArguments                               strings.Builder
 	finish                                        string
 }
 
@@ -93,9 +99,134 @@ func (choice *syncChatChoice) toolSlot(tool gjson.Result) (int, error) {
 	return index, nil
 }
 
+// Keep only semantic deltas rather than retaining every SSE envelope. Both
+// synchronous recovery and normal streaming use the same tool-slot rules.
+type syncChatChoices map[int]*syncChatChoice
+
+func (choices syncChatChoices) add(deltaChoice gjson.Result) error {
+	i := deltaChoice.Get("index")
+	if i.Type != gjson.Number || i.Int() < 0 || i.Float() != float64(i.Int()) {
+		return errors.New("invalid choice index")
+	}
+	index := int(i.Int())
+	choice := choices[index]
+	if choice == nil {
+		choice = &syncChatChoice{tools: map[int]*syncChatTool{}, lastToolIndex: -1}
+		choices[index] = choice
+	}
+	delta := deltaChoice.Get("delta")
+	for _, field := range [...]struct {
+		name string
+		dst  *strings.Builder
+	}{
+		{"content", &choice.content}, {"refusal", &choice.refusal},
+		{"reasoning_content", &choice.reasoningContent}, {"reasoning", &choice.reasoning},
+	} {
+		v := delta.Get(field.name)
+		if v.Type == gjson.String {
+			field.dst.WriteString(v.Str)
+		} else if v.Exists() && v.Type != gjson.Null {
+			return errors.New("unsupported chat delta content")
+		}
+	}
+	if f := deltaChoice.Get("finish_reason"); f.Type == gjson.String {
+		choice.finish = f.Str
+	}
+	for _, tool := range delta.Get("tool_calls").Array() {
+		index, err := choice.toolSlot(tool)
+		if err != nil {
+			return err
+		}
+		target := choice.tools[index]
+		if target == nil {
+			target = &syncChatTool{ChatToolCall: apicompat.ChatToolCall{Type: "function"}}
+			choice.tools[index] = target
+		}
+		if id := tool.Get("id").String(); id != "" {
+			target.ID = id
+		}
+		if typ := tool.Get("type").String(); typ != "" {
+			target.Type = typ
+		}
+		if name := tool.Get("function.name").String(); name != "" {
+			target.Function.Name = name
+		}
+		target.arguments.WriteString(tool.Get("function.arguments").String())
+	}
+	if fn := delta.Get("function_call"); fn.IsObject() {
+		if choice.legacy == nil {
+			choice.legacy = &apicompat.ChatFunctionCall{}
+		}
+		choice.legacy.Name += fn.Get("name").String()
+		choice.legacyArguments.WriteString(fn.Get("arguments").String())
+	}
+	return nil
+}
+
+func (choices syncChatChoices) finish() ([]apicompat.ChatChoice, bool) {
+	incomplete := false
+	indices := make([]int, 0, len(choices))
+	for i := range choices {
+		indices = append(indices, i)
+	}
+	sort.Ints(indices)
+	out := make([]apicompat.ChatChoice, 0, len(indices))
+	for _, i := range indices {
+		choice := choices[i]
+		message := apicompat.ChatMessage{Role: "assistant", Refusal: choice.refusal.String(), ReasoningContent: choice.reasoningContent.String(), Reasoning: choice.reasoning.String()}
+		if choice.content.Len() > 0 {
+			message.Content, _ = json.Marshal(choice.content.String())
+		} else {
+			message.Content = json.RawMessage("null")
+		}
+		finished := choice.finish == "stop" || choice.finish == "tool_calls" || choice.finish == "function_call"
+		invalidTools := false
+		toolIndices := make([]int, 0, len(choice.tools))
+		for i := range choice.tools {
+			toolIndices = append(toolIndices, i)
+		}
+		sort.Ints(toolIndices)
+		for _, ti := range toolIndices {
+			tool := choice.tools[ti]
+			tool.Function.Arguments = tool.arguments.String()
+			if finished && tool.Type == "function" && tool.ID != "" && syncChatCompleteFunction(tool.Function) {
+				message.ToolCalls = append(message.ToolCalls, tool.ChatToolCall)
+			} else {
+				incomplete = true
+				invalidTools = true
+				choice.finish = "length"
+			}
+		}
+		if choice.legacy != nil {
+			choice.legacy.Arguments = choice.legacyArguments.String()
+			if finished && syncChatCompleteFunction(*choice.legacy) {
+				message.FunctionCall = choice.legacy
+			} else {
+				incomplete = true
+				invalidTools = true
+				choice.finish = "length"
+			}
+		}
+		if invalidTools {
+			// Do not let a client execute only part of a tool-call batch.
+			message.ToolCalls, message.FunctionCall = nil, nil
+		}
+		if choice.finish == "" {
+			incomplete = true
+			choice.finish = "length"
+		}
+		out = append(out, apicompat.ChatChoice{Index: i, Message: message, FinishReason: choice.finish})
+	}
+	return out, incomplete
+}
+
 func aggregateSyncUpstreamChat(body, requestBody []byte, model string) ([]byte, bool, bool, error) {
 	var result map[string]any
 	observed, incomplete := false, false
+	hasUsage := syncChatUsageObserved
+	if isGPTUsageModel(model) {
+		hasUsage = hasGPTUsageNumbers
+	}
 	if !bodyHasSSEFraming(body) {
 		if !gjson.ValidBytes(body) || !gjson.GetBytes(body, "choices").IsArray() || gjson.GetBytes(body, "error").Exists() {
 			return nil, false, false, errors.New("invalid upstream chat JSON")
@@ -103,10 +234,10 @@ func aggregateSyncUpstreamChat(body, requestBody []byte, model string) ([]byte, 
 		if err := json.Unmarshal(body, &result); err != nil {
 			return nil, false, false, err
 		}
-		observed = syncChatUsageObserved(gjson.GetBytes(body, "usage"))
+		observed = hasUsage(gjson.GetBytes(body, "usage"))
 	} else {
 		result = map[string]any{"object": "chat.completion", "model": model}
-		choices := map[int]*syncChatChoice{}
+		choices := syncChatChoices{}
 		var parseErr error
 		forEachOpenAISSEFrame(string(body), func(event string, data []byte) {
 			if parseErr != nil {
@@ -122,119 +253,21 @@ func aggregateSyncUpstreamChat(body, requestBody []byte, model string) ([]byte, 
 					result[key] = v.Value()
 				}
 			}
-			if u := root.Get("usage"); syncChatUsageObserved(u) {
+			if u := root.Get("usage"); hasUsage(u) {
 				result["usage"] = u.Value()
 				observed = true
 			}
 			for _, deltaChoice := range root.Get("choices").Array() {
-				i := deltaChoice.Get("index")
-				if i.Type != gjson.Number || i.Int() < 0 || i.Float() != float64(i.Int()) {
-					parseErr = errors.New("invalid choice index")
+				if parseErr = choices.add(deltaChoice); parseErr != nil {
 					return
-				}
-				index := int(i.Int())
-				choice := choices[index]
-				if choice == nil {
-					choice = &syncChatChoice{tools: map[int]*apicompat.ChatToolCall{}, lastToolIndex: -1}
-					choices[index] = choice
-				}
-				delta := deltaChoice.Get("delta")
-				for key, dst := range map[string]*strings.Builder{"content": &choice.content, "refusal": &choice.refusal, "reasoning_content": &choice.reasoningContent, "reasoning": &choice.reasoning} {
-					v := delta.Get(key)
-					if v.Type == gjson.String {
-						_, _ = dst.WriteString(v.Str)
-					} else if v.Exists() && v.Type != gjson.Null {
-						parseErr = errors.New("unsupported chat delta content")
-						return
-					}
-				}
-				if f := deltaChoice.Get("finish_reason"); f.Type == gjson.String {
-					choice.finish = f.Str
-				}
-				for _, tool := range delta.Get("tool_calls").Array() {
-					index, err := choice.toolSlot(tool)
-					if err != nil {
-						parseErr = err
-						return
-					}
-					target := choice.tools[index]
-					if target == nil {
-						target = &apicompat.ChatToolCall{Type: "function"}
-						choice.tools[index] = target
-					}
-					if id := tool.Get("id").String(); id != "" {
-						target.ID = id
-					}
-					if typ := tool.Get("type").String(); typ != "" {
-						target.Type = typ
-					}
-					if name := tool.Get("function.name").String(); name != "" {
-						target.Function.Name = name
-					}
-					target.Function.Arguments += tool.Get("function.arguments").String()
-				}
-				if fn := delta.Get("function_call"); fn.IsObject() {
-					if choice.legacy == nil {
-						choice.legacy = &apicompat.ChatFunctionCall{}
-					}
-					choice.legacy.Name += fn.Get("name").String()
-					choice.legacy.Arguments += fn.Get("arguments").String()
 				}
 			}
 		})
 		if parseErr != nil {
 			return nil, false, observed, parseErr
 		}
-		indices := make([]int, 0, len(choices))
-		for i := range choices {
-			indices = append(indices, i)
-		}
-		sort.Ints(indices)
-		out := make([]apicompat.ChatChoice, 0, len(indices))
-		for _, i := range indices {
-			choice := choices[i]
-			message := apicompat.ChatMessage{Role: "assistant", Refusal: choice.refusal.String(), ReasoningContent: choice.reasoningContent.String(), Reasoning: choice.reasoning.String()}
-			if choice.content.Len() > 0 {
-				message.Content, _ = json.Marshal(choice.content.String())
-			} else {
-				message.Content = json.RawMessage("null")
-			}
-			finished := choice.finish == "stop" || choice.finish == "tool_calls" || choice.finish == "function_call"
-			invalidTools := false
-			toolIndices := make([]int, 0, len(choice.tools))
-			for i := range choice.tools {
-				toolIndices = append(toolIndices, i)
-			}
-			sort.Ints(toolIndices)
-			for _, ti := range toolIndices {
-				tool := choice.tools[ti]
-				if finished && tool.Type == "function" && tool.ID != "" && syncChatCompleteFunction(tool.Function) {
-					message.ToolCalls = append(message.ToolCalls, *tool)
-				} else {
-					incomplete = true
-					invalidTools = true
-					choice.finish = "length"
-				}
-			}
-			if choice.legacy != nil {
-				if finished && syncChatCompleteFunction(*choice.legacy) {
-					message.FunctionCall = choice.legacy
-				} else {
-					incomplete = true
-					invalidTools = true
-					choice.finish = "length"
-				}
-			}
-			if invalidTools {
-				// Do not let a client execute only part of a tool-call batch.
-				message.ToolCalls, message.FunctionCall = nil, nil
-			}
-			if choice.finish == "" {
-				incomplete = true
-				choice.finish = "length"
-			}
-			out = append(out, apicompat.ChatChoice{Index: i, Message: message, FinishReason: choice.finish})
-		}
+		var out []apicompat.ChatChoice
+		out, incomplete = choices.finish()
 		result["choices"] = out
 	}
 	encoded, err := json.Marshal(result)
@@ -293,6 +326,9 @@ func lastSyncOpenAIResponsesUsage(body []byte) (OpenAIUsage, *apicompat.Response
 }
 
 func estimateSyncUpstreamChatUsage(requestBody, response []byte, model string) (OpenAIUsage, error) {
+	if isGPTUsageModel(model) {
+		requestBody = gptUsageTextRequest(requestBody)
+	}
 	var req apicompat.ChatCompletionsRequest
 	if err := json.Unmarshal(requestBody, &req); err != nil {
 		return OpenAIUsage{}, err

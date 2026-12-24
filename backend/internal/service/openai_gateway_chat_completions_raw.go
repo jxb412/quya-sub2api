@@ -293,14 +293,14 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	var result *OpenAIForwardResult
 	var forwardErr error
 	if clientStream {
-		result, forwardErr = s.streamRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, len(body))
+		result, forwardErr = s.streamRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, len(body), upstreamBody)
 	} else {
 		if forcedStream {
 			if err := s.bufferSyncUpstreamChatJSON(c, resp, account, upstreamBody, upstreamModel); err != nil {
 				return nil, err
 			}
 		}
-		result, forwardErr = s.bufferRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+		result, forwardErr = s.bufferRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, upstreamBody)
 	}
 	if result != nil {
 		addOpenAIUsage(&result.Usage, bridgeUsage)
@@ -338,6 +338,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	serviceTier *string,
 	startTime time.Time,
 	requestBodyLen int,
+	requestBody ...[]byte,
 ) (*OpenAIForwardResult, error) {
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
@@ -369,6 +370,8 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	pendingLines := make([]string, 0, 8)
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var terminal openAIRawStreamTerminalState
+	fallback := newGPTRawChatUsageFallback(resp, account, upstreamModel, resolveUpstreamResponseReadLimit(s.cfg), requestBody...)
+	gptRequest := fallback != nil
 
 	writeLine := func(line string) {
 		if clientDisconnected {
@@ -402,16 +405,39 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		}
 	}
 
+	needsSeparator := false
+	writeMissingUsage := func() {
+		if fallback == nil || clientDisconnected || gptUsageClientCanceled(c) {
+			return
+		}
+		chunk := fallback.chunk(originalModel, &usage)
+		fallback = nil
+		if len(chunk) > 0 {
+			if needsSeparator {
+				writeLine("")
+			}
+			writeLine("data: " + string(chunk) + "\n")
+			flushPending = true
+		}
+	}
 	handleLine := func(line string) {
 		refusalDetector.ObserveSSELine(line)
+		if fallback != nil && strings.HasPrefix(line, "event:") && strings.TrimSpace(line[len("event:"):]) == "error" {
+			fallback = nil
+		}
 		if payload, ok := extractOpenAISSEDataLine(line); ok {
 			trimmedPayload := strings.TrimSpace(payload)
 			terminal.ObserveDataLine(trimmedPayload)
-			if trimmedPayload != "[DONE]" {
+			if trimmedPayload == "[DONE]" {
+				writeMissingUsage()
+			} else {
+				if fallback != nil && (clientDisconnected || !fallback.observe(trimmedPayload)) {
+					fallback = nil
+				}
 				observer.ObserveOpenAI([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
 				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), requestID)
 				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
-				if u := extractCCStreamUsage(payload); u != nil {
+				if u := extractCCStreamUsage(payload); u != nil && (!gptRequest || hasGPTUsageNumbers(gjson.Get(payload, "usage"))) {
 					usage = *u
 				}
 				if firstTokenMs == nil && !usageOnlyChunk {
@@ -425,6 +451,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 
 		line = s.replaceModelInSSELine(line, upstreamModel, originalModel)
 		writeLine(line)
+		needsSeparator = line != ""
 		// 不逐行 flush：scanner 下次向上游读取前统一 flush（见 flushBeforeUpstreamRead）。
 		flushPending = true
 	}
@@ -452,6 +479,9 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				flushToClient()
 			}
 		}
+	}
+	if scanErr == nil && terminal.sawFinishReason {
+		writeMissingUsage()
 	}
 	flushToClient()
 
@@ -605,6 +635,7 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	reasoningEffort *string,
 	serviceTier *string,
 	startTime time.Time,
+	requestBody ...[]byte,
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 
@@ -630,6 +661,14 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	if requiresBillableGrokChatUsage(account, billingModel, upstreamModel, responseModel) && !hasBillableGrokChatUsage(usage) {
 		upstreamRequestID := firstNonEmpty(requestID, resp.Header.Get("xai-request-id"))
 		return nil, newGrokMissingUsageFailoverError(c, account, upstreamRequestID)
+	}
+	fallback := newGPTRawChatUsageFallback(resp, account, upstreamModel, resolveUpstreamResponseReadLimit(s.cfg), requestBody...)
+	priorLength := len(respBody)
+	if !gptUsageClientCanceled(c) {
+		respBody = fallback.patchJSON(respBody, &usage)
+	}
+	if len(respBody) != priorLength {
+		resp.Header.Del("Content-Length")
 	}
 	respBody = applyRawChatCompletionsReasoningCompatResponse(account, upstreamModel, respBody)
 	respBody = s.replaceModelInResponseBody(respBody, upstreamModel, originalModel)

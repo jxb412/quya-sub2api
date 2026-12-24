@@ -178,6 +178,19 @@ func openAIWSMessageShouldParseUsage(eventType string, message []byte) bool {
 	return openAIWSEventShouldParseUsage(eventType) || openAIEncryptedErrorHasReportedUsage(message)
 }
 
+// Observe only this turn's upstream frames. Never synthesize a successful
+// terminal for a failed, interrupted, or cancelled generation.
+func applyOpenAIWSUsageFallback(tracker *gptUsageFallback, eventType string, message []byte, usage *OpenAIUsage) []byte {
+	if tracker == nil {
+		return message
+	}
+	if eventType == "response.completed" || eventType == "response.done" {
+		return tracker.completeEvent(message, eventType, usage)
+	}
+	tracker.observe(message)
+	return message
+}
+
 func parseOpenAIWSEventEnvelope(message []byte) (eventType string, responseID string, response gjson.Result) {
 	if len(message) == 0 {
 		return "", "", gjson.Result{}

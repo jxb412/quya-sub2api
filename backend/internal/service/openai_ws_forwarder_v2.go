@@ -362,6 +362,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	}
 
 	usage := &OpenAIUsage{}
+	usageFallback := newGPTUsageFallback(nil, mappedModel)
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
 	responseID := ""
@@ -699,6 +700,19 @@ readLoop:
 		}
 
 		if !clientDisconnected {
+			if usageFallback != nil && (eventType == "response.completed" || eventType == "response.done") {
+				// WriteJSON already serialized this map for transport. Only pay
+				// that cost again when a successful response omitted usage.
+				if usageFallback.needsEstimate(message) {
+					usageFallback.requestBody = payloadAsJSONBytes(payload)
+				}
+				message = usageFallback.completeEvent(message, eventType, usage)
+				if !reqStream {
+					responseField = gjson.GetBytes(message, "response")
+				}
+			} else {
+				usageFallback.observe(message)
+			}
 			if needModelReplace && len(mappedModelBytes) > 0 && openAIWSEventMayContainModel(eventType) && bytes.Contains(message, mappedModelBytes) {
 				message = replaceOpenAIWSMessageModel(message, mappedModel, originalModel)
 			}

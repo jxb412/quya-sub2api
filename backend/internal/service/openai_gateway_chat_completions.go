@@ -545,7 +545,8 @@ func (s *OpenAIGatewayService) forwardAsChatCompletionsPrepared(
 	var result *OpenAIForwardResult
 	var handleErr error
 	if clientStream {
-		result, handleErr = s.handleChatStreamingResponse(resp, c, account, originalModel, billingModel, upstreamModel, startTime, len(body))
+		fallback := newHTTPGPTUsageFallback(account, resp.StatusCode, upstreamModel, responsesBody)
+		result, handleErr = s.handleChatStreamingResponse(resp, c, account, originalModel, billingModel, upstreamModel, startTime, len(body), fallback)
 	} else {
 		result, handleErr = s.handleChatBufferedStreamingResponseWithRequest(resp, c, account, originalModel, billingModel, upstreamModel, startTime, responsesBody)
 	}
@@ -826,12 +827,13 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponseWithRequest(
 			}
 		}
 	}
+	fallback := newHTTPGPTUsageFallback(account, resp.StatusCode, upstreamModel, requestBody)
 	if captureEnabled {
 		capture = &syncOpenAIBoundedCapture{limit: resolveUpstreamResponseReadLimit(s.cfg)}
 		resp.Body = &syncOpenAICaptureBody{Reader: io.TeeReader(resp.Body, capture), Closer: resp.Body}
 	}
 
-	finalResponse, usage, acc, priorModels, terminalEventType, terminalRawPayload, err := s.readOpenAICompatBufferedTerminal(resp, c, account, "openai chat_completions buffered", requestID)
+	finalResponse, usage, acc, priorModels, terminalEventType, terminalRawPayload, err := s.readOpenAICompatBufferedTerminal(resp, c, account, "openai chat_completions buffered", requestID, fallback)
 	if err != nil {
 		return nil, s.newOpenAICompatBufferedReadFailoverError(c, account, resp, requestID, err)
 	}
@@ -947,7 +949,9 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponseWithRequest(
 	if !recovered {
 		acc.SupplementResponseOutput(finalResponse)
 	}
-	if capture != nil && !recovered {
+	// GPT usage was resolved from the raw terminal event before decoding.
+	// Never re-estimate it after aggregation or overwrite explicit zero counts.
+	if capture != nil && !recovered && fallback == nil {
 		encoded, marshalErr := json.Marshal(finalResponse)
 		if marshalErr != nil {
 			return nil, marshalErr
@@ -1055,6 +1059,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	upstreamModel string,
 	startTime time.Time,
 	requestBodyLen int,
+	fallback ...*gptUsageFallback,
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
@@ -1124,7 +1129,8 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	}
 
 	processDataLine := func(payload string) bool {
-		payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
+		data := patchGPTCompatUsage(c, clientDisconnected, []byte(payload), &usage, fallback)
+		payload = string(restoreCodexToolNamesFromContext(c, data))
 		if firstChunk {
 			firstChunk = false
 			ms := int(time.Since(startTime).Milliseconds())

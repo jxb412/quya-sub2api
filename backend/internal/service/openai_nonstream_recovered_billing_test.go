@@ -23,12 +23,13 @@ func TestOpenAINonStreamingRecoveredUsageUsesLocalPricesAndMultipliers(t *testin
 		if passthrough {
 			path = "passthrough"
 		}
-		for _, observed := range []bool{false, true} {
-			usageName := "estimated_usage"
+		for _, usageName := range []string{"estimated_usage", "upstream_usage", "completed_no_usage"} {
+			observed := usageName == "upstream_usage"
 			body := nonstreamMissingTerminalDelta
 			if observed {
-				usageName = "upstream_usage"
 				body += usageFrame
+			} else if usageName == "completed_no_usage" {
+				body += "data: " + `{"type":"response.completed","response":{"id":"resp_synthetic","status":"completed","output":[]}}` + "\n\n"
 			}
 			for _, userOverride := range []bool{false, true} {
 				rateName := "group_rate"
@@ -37,7 +38,15 @@ func TestOpenAINonStreamingRecoveredUsageUsesLocalPricesAndMultipliers(t *testin
 				}
 				t.Run(path+"/"+usageName+"/"+rateName, func(t *testing.T) {
 					parsed := replayNonstreamTerminalFixture(t, passthrough, "text/event-stream", body)
-					requireNonstreamRecoveredJSON(t, parsed)
+					if usageName == "completed_no_usage" {
+						require.NoError(t, parsed.err)
+						require.NotNil(t, parsed.usage)
+						require.Contains(t, parsed.recorder.Body.String(), `"status":"completed"`)
+						require.Positive(t, parsed.usage.InputTokens)
+						require.Positive(t, parsed.usage.OutputTokens)
+					} else {
+						requireNonstreamRecoveredJSON(t, parsed)
+					}
 					usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 					userRepo := &openAIRecordUsageUserRepoStub{}
 					rateRepo := &openAIUserGroupRateRepoStub{}

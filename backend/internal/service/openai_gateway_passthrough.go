@@ -484,7 +484,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		}
 
 		if reqStream {
-			result, handleErr := s.handleStreamingResponsePassthrough(ctx, resp, c, account, startTime, reqModel, actualModel)
+			result, handleErr := s.handleStreamingResponsePassthrough(ctx, resp, c, account, startTime, reqModel, actualModel, body)
 			if handleErr != nil && result != nil && (errors.Is(handleErr, ErrOpenAIInvalidEncryptedContent) || openAIUsageHasTokens(result.usage) || result.imageCount > 0) {
 				responseErr, handleErr = stopOpenAIFailoverAfterUsage(handleErr), nil
 			}
@@ -2376,6 +2376,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 	startTime time.Time,
 	originalModel string,
 	mappedModel string,
+	requestBody ...[]byte,
 ) (returnResult *openaiStreamingResultPassthrough, returnErr error) {
 	invalidEncryptedFailure := false
 	defer func() {
@@ -2405,6 +2406,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 	}
 
 	usage := &OpenAIUsage{}
+	meter := newHTTPGPTUsageFallback(account, resp.StatusCode, mappedModel, requestBody...)
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
 	responseID := ""
@@ -2746,6 +2748,15 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				ms := int(time.Since(startTime).Milliseconds())
 				firstTokenMs = &ms
 			}
+			if meter != nil && (eventType == "response.completed" || eventType == "response.done") &&
+				!clientDisconnected && !gptUsageClientCanceled(c) && !sawFailedEvent && !failureDelivered && !suppressCurrentEvent {
+				if patched := meter.completeEvent(dataBytes, eventType, usage); !bytes.Equal(patched, dataBytes) {
+					dataBytes = patched
+					line = "data: " + string(patched)
+				}
+			} else {
+				meter.observeEvent(dataBytes, eventType)
+			}
 			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
 		}
 		if line == "" {
@@ -2910,6 +2921,10 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 
 	usage := &OpenAIUsage{}
 	usageParsed := false
+	meter := newHTTPGPTUsageFallback(account, resp.StatusCode, mappedModel, requestBody...)
+	if !gptUsageClientCanceled(c) {
+		body = meter.complete(body, nil)
+	}
 	if len(body) > 0 {
 		if parsedUsage, ok := extractOpenAIUsageFromJSONBytes(body); ok {
 			*usage = parsedUsage
@@ -3030,7 +3045,7 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 	finalResponse = supplementCompactionItemFromSSE(c, finalResponse, bodyText)
 	if !recovered {
 		var usageErr error
-		finalResponse, usageErr = ensureOpenAISyncUpstreamUsage(c, account, finalResponse, bodyText, mappedModel, usage, requestBody...)
+		finalResponse, usageErr = ensureBufferedResponsesUsage(c, account, resp.StatusCode, finalResponse, bodyText, terminalType, mappedModel, usage, requestBody...)
 		if usageErr != nil {
 			return nil, usageErr
 		}
