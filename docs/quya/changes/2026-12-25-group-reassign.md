@@ -13,3 +13,9 @@
 ## 验证
 
 本地 Go 服务专项 `^TestGroupDegrade`、隔离 PostgreSQL `^TestGroupDegradePostgres`（5 组）通过，覆盖多目标替换、已有优先级、手动暂停、不确定及过期结果、转组环、上限和回滚。前端弹窗和文案 15 项测试、类型检查与 ESLint 通过。
+
+## 发布记录
+
+- [应用提交 05167a02d](https://github.com/jxb412/quya-sub2api/commit/05167a02d64dfca06c13e3186cfc0eaf2481c6a2)；[CI](https://github.com/jxb412/quya-sub2api/actions/runs/51628415962)（macOS 执行机首次未分配，重跑通过）、安全扫描与[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/51628453637)通过。版本 `0.4.49-quya.1-ctxpool.05167a02d64d`，镜像 `ghcr.io/jxb412/sub2api:ctx-pool-05167a02d64dfca06c13e3186cfc0eaf2481c6a2`，摘要 `sha256:b689bae95514ac10f2ee5da92af51c8903b16a29628436f63979152571f3a416`。
+- 测试服升级通过。验证管理端资源、双目标写入和回读、拒绝失效分组及互斥冲突、循环保护和清空操作；一次性测试环境已清理。真实绑定替换及回滚通过隔离 PostgreSQL 的合成数据验证。
+- 三台正式服完成预拉、摘要、健康、配置、回退及迁移记录复查。此时仍运行 0.4.48，未开启自动转组。
