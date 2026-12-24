@@ -31,3 +31,11 @@
 ## 正式升级
 
 按用户指令逐台切换到上述已验收镜像。三台应用及两个公网入口均通过健康和版本复查。容器重启计数为 0；WS、运行配置、依赖容器和数据库迁移记录不变，已保留原镜像和回滚配置。切换期间各节点本地健康探针分别约 12.3、12.4、14.6 秒不可用，不能据此推断公网中断时间。正式库只读核实：启用分组检测的策略数为 0，Zstd 并发未覆盖默认值，每进程 16。
+
+## 2026-12-24：0.4.48-quya.1 巡检流解析
+
+独立答题可能在答案增量与文本结束之间收到 `response.metadata`。旧版提前退出，即使完整终帧的答案正确也会显示“无法判断”。仅修复独立答题和快检后的答题复核，快检首帧判定不变。
+
+`backend/internal/service/group_degrade_answer.go` 的答题读取器兼容 `response.metadata`、`codex.response.metadata`、`codex.rate_limits`、`rate_limits.updated` 和 `keepalive`。逐帧检查格式、重复键与错误后跳过，只有 `response.*` 元数据需要与主响应 ID 一致，不能用 Codex 等辅助事件的 ID 替换主响应 ID。仍核对主响应 ID、文本一致性、成功终帧与用量。未知事件、失败或缺少终帧均不算答错。未改变出题、代理、传输、计费、连续失败或自动暂停策略，无新增配置或迁移。
+
+回归入口：同目录的 `group_degrade_answer_test.go` 和 `group_degrade_probe_test.go`，在 backend 下运行 `go test -tags=unit ./internal/service -run '^TestGroupDegrade' -count=1`。合成流覆盖真实事件顺序、不同辅助 ID、冲突文本、错误、重复键、事件类型不符、截断及快检首帧判定。

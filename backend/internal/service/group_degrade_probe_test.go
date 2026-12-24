@@ -41,6 +41,7 @@ func TestGroupDegradeProbeClassifier(t *testing.T) {
 		{"empty 200", 200, "", "inconclusive", ""},
 		{"unrecognized model", 200, created("unknown"), "inconclusive", ""},
 		{"missing model", 200, created(""), "inconclusive", ""},
+		{"ambiguous first event", 200, sse(`{"type":"response.metadata"}`) + created("gpt-6.2-astra") + sse(`{"type":"response.failed","status":429}`), "inconclusive", ""},
 		{"created", 200, created("gpt-6.2-astra"), "degraded", "oauth_minimal_accepted"},
 		{"alias", 200, created("gpt-6.2-astra-2026-11-01"), "degraded", "oauth_minimal_accepted"},
 		{"rewrite", 200, created("gpt-6-luna"), "degraded", "silent_model_rewrite"},

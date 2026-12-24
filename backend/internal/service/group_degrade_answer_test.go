@@ -149,3 +149,40 @@ func TestGroupDegradeAnswerVerification(t *testing.T) {
 		})
 	}
 }
+
+func TestGroupDegradeAnswerMetadata(t *testing.T) {
+	// Synthetic replay of the production order: the server sent
+	// response.metadata between the integer delta and output_text.done.
+	frame := func(body string) string { return "data: " + body + "\n\n" }
+	start := frame(`{"type":"response.created","response":{"id":"resp_synthetic"}}`) +
+		frame(`{"type":"response.in_progress","response":{"id":"resp_synthetic"}}`) +
+		frame(`{"type":"response.output_item.added"}`) + frame(`{"type":"response.output_item.done"}`) +
+		frame(`{"type":"response.output_item.added"}`) + frame(`{"type":"response.content_part.added"}`) +
+		frame(`{"type":"response.output_text.delta","delta":"215"}`)
+	end := frame(`{"type":"response.output_text.done","text":"215"}`) +
+		frame(`{"type":"response.content_part.done"}`) + frame(`{"type":"response.output_item.done"}`)
+	for _, kind := range []string{"response.metadata", "codex.response.metadata", "codex.rate_limits", "keepalive", "rate_limits.updated"} {
+		t.Run(kind, func(t *testing.T) {
+			meta := frame(fmt.Sprintf(`{"type":%q,"response_id":"meta","response":{"id":"aux"}}`, kind))
+			if kind == "response.metadata" {
+				meta = frame(`{"type":"response.metadata","response_id":"resp_synthetic"}`)
+			}
+			stream := start + meta + end
+			got, ok := readGroupAnswer(strings.NewReader(stream + groupAnswerStream("215")))
+			require.True(t, ok)
+			require.Equal(t, "215", got)
+			for _, invalid := range []string{stream, stream + groupAnswerStream("216"),
+				stream + frame(`{"type":"response.failed"}`) + groupAnswerStream("215"),
+				start + frame(fmt.Sprintf(`{"type":%q,"error":{"code":"rate_limit_exceeded"}}`, kind)) + end + groupAnswerStream("215"),
+				start + frame(`{"type":"response.metadata","response_id":"other"}`) + end + groupAnswerStream("215"),
+				start + frame(`{"type":"response.metadata","status":429}`) + end + groupAnswerStream("215"),
+				start + frame(`{"type":"response.metadata","response":{"status":"failed"}}`) + end + groupAnswerStream("215"),
+				start + frame(`{"type":"keepalive","type":"error"}`) + end + groupAnswerStream("215"),
+				start + "event: error\n" + frame(`{"type":"keepalive"}`) + end + groupAnswerStream("215"),
+				start + frame(`{"type":"response.unknown"}`) + end + groupAnswerStream("215")} {
+				_, ok = readGroupAnswer(strings.NewReader(invalid))
+				require.False(t, ok)
+			}
+		})
+	}
+}

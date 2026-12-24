@@ -107,6 +107,18 @@ func readGroupAnswer(r io.Reader) (string, bool) {
 		if hasDuplicateJSONObjectKeys(doc) || hasDuplicateJSONObjectKeys(response) || doc.Get("error").Type != gjson.Null || response.Get("error").Type != gjson.Null {
 			return "", false
 		}
+		// Only response.* metadata identifies the generation. Codex and
+		// transport events may include unrelated IDs.
+		kind := doc.Get("type").Str
+		switch kind {
+		case "response.metadata", "codex.response.metadata", "codex.rate_limits", "rate_limits.updated", "keepalive":
+			if groupAnswerErrorStatus(doc) || groupAnswerErrorStatus(response) {
+				return "", false
+			}
+			if kind != "response.metadata" {
+				continue
+			}
+		}
 		for _, candidate := range []string{doc.Get("response_id").Str, response.Get("id").Str} {
 			if candidate != "" {
 				if id != "" && id != candidate {
@@ -115,7 +127,7 @@ func readGroupAnswer(r io.Reader) (string, bool) {
 				id = candidate
 			}
 		}
-		switch doc.Get("type").Str {
+		switch kind {
 		case "response.output_text.delta":
 			if doc.Get("delta").Type != gjson.String || finishedText != "" {
 				return "", false
@@ -133,7 +145,7 @@ func readGroupAnswer(r io.Reader) (string, bool) {
 				return "", false
 			}
 			return answer, true
-		case "response.created", "response.in_progress", "response.queued", "rate_limits.updated",
+		case "response.created", "response.in_progress", "response.queued", "response.metadata",
 			"response.output_item.added", "response.output_item.done", "response.content_part.added", "response.content_part.done",
 			"response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
 			"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "response.reasoning_text.delta", "response.reasoning_text.done":
@@ -142,6 +154,15 @@ func readGroupAnswer(r io.Reader) (string, bool) {
 			return "", false
 		}
 	}
+}
+
+func groupAnswerErrorStatus(obj gjson.Result) bool {
+	status := obj.Get("status")
+	switch status.Str {
+	case "failed", "incomplete", "cancelled", "canceled":
+		return true
+	}
+	return status.Int() >= 400 || obj.Get("status_code").Int() >= 400
 }
 
 func parseGroupAnswer(response gjson.Result) (string, bool) {
