@@ -39,3 +39,7 @@
 `backend/internal/service/group_degrade_answer.go` 的答题读取器兼容 `response.metadata`、`codex.response.metadata`、`codex.rate_limits`、`rate_limits.updated` 和 `keepalive`。逐帧检查格式、重复键与错误后跳过，只有 `response.*` 元数据需要与主响应 ID 一致，不能用 Codex 等辅助事件的 ID 替换主响应 ID。仍核对主响应 ID、文本一致性、成功终帧与用量。未知事件、失败或缺少终帧均不算答错。未改变出题、代理、传输、计费、连续失败或自动暂停策略，无新增配置或迁移。
 
 回归入口：同目录的 `group_degrade_answer_test.go` 和 `group_degrade_probe_test.go`，在 backend 下运行 `go test -tags=unit ./internal/service -run '^TestGroupDegrade' -count=1`。合成流覆盖真实事件顺序、不同辅助 ID、冲突文本、错误、重复键、事件类型不符、截断及快检首帧判定。
+
+## 发布记录
+
+提交 `fd0262eb69b05947c9b532f14bec4dd51604176f` 已通过 CI、隔离测试服和专项验收。镜像为 `0.4.48-quya.1-ctxpool.fd0262eb69b0`，摘要为 `sha256:2f762dd584ebb18b088e12912e5cf5e9e62c9fd45a2dc74472af971125aaffcf`。154 测试服和 173、107、142 正式服均完成健康、配置、回滚和数据库账本复查；无迁移。正式服切换后的分组 2 答题巡检返回 4/4 正常，未暂停账号。
