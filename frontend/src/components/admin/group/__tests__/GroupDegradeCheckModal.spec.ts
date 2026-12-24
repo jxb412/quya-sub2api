@@ -4,6 +4,7 @@ import type { AdminGroup } from '@/types'
 import GroupDegradeCheckModal from '../GroupDegradeCheckModal.vue'
 
 const groups = vi.hoisted(() => ({
+  getAll: vi.fn(),
   getGroupDegradeCheck: vi.fn(),
   setGroupDegradeCheck: vi.fn(),
   runGroupDegradeCheck: vi.fn()
@@ -23,6 +24,9 @@ const active = { policy, status: { running: true } }
 const group = (id: number) => ({ id, name: 'group-' + id, platform: 'openai' }) as AdminGroup
 const run = '[data-testid="degrade-run"]'
 const save = '[data-testid="degrade-save"]'
+const reassign = 'input[name="degrade-action"][value="reassign"]'
+const picker = '[data-testid="degrade-targets"]'
+const destination = (id: number) => ({ ...group(id), status: 'active' })
 
 function open() {
   return mount(GroupDegradeCheckModal, {
@@ -36,11 +40,148 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   groups.getGroupDegradeCheck.mockResolvedValue(idle)
+  groups.getAll.mockResolvedValue([destination(2), destination(3)])
   groups.runGroupDegradeCheck.mockResolvedValue(active)
 })
 afterEach(() => { vi.useRealTimers() })
 
 describe('group downgrade checks', () => {
+  it('loads only other active OpenAI groups on demand and saves multiple filtered selections instead of pausing', async () => {
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, auto_pause: true } })
+    groups.getAll.mockResolvedValueOnce([
+      destination(1), { ...destination(2), name: 'Fresh' }, destination(3),
+      { ...destination(4), status: 'inactive' }, { ...destination(5), platform: 'gemini' }
+    ])
+    const wrapper = open()
+    await flushPromises()
+    expect(groups.getAll).not.toHaveBeenCalled()
+    expect(wrapper.get<HTMLInputElement>(reassign).element.checked).toBe(false)
+    await wrapper.get(reassign).setValue()
+    await flushPromises()
+    expect(groups.getAll).toHaveBeenCalledWith('openai')
+    const panel = wrapper.get(picker)
+    expect(panel.findAll('input[type="checkbox"]').map(el => el.attributes('value'))).toEqual(['2', '3'])
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    await panel.get('input[type="search"]').setValue('fresh')
+    expect(panel.findAll('input[type="checkbox"]')).toHaveLength(1)
+    await panel.get('input[value="2"]').setValue(true)
+    await panel.get('input[type="search"]').setValue('#3')
+    expect(panel.findAll('input[type="checkbox"]')).toHaveLength(1)
+    await panel.get('input[value="3"]').setValue(true)
+    const expected = { ...policy, reassign_group_ids: [2, 3] }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck).toHaveBeenCalledWith(1, expected)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get('input[name="degrade-action"][value="pause"]').setValue()
+    expect(wrapper.find(picker).exists()).toBe(false)
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, auto_pause: true, revision: 7 } })
+    await wrapper.get(save).trigger('click')
+    expect(groups.setGroupDegradeCheck).toHaveBeenLastCalledWith(1,
+      { ...policy, auto_pause: true, reassign_group_ids: [], revision: 6 })
+  })
+
+  it('prevents checks with unverified or stale destinations until administrators explicitly remove them', async () => {
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, reassign_group_ids: [2, 4] } })
+    groups.getAll.mockRejectedValueOnce(new Error('unavailable'))
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(reassign).element.checked).toBe(true)
+    expect(wrapper.get(picker).text()).toContain('degradeCheck.targetsFailed')
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    await wrapper.get(picker + ' button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get(picker).text()).toContain('degradeCheck.invalidTargets')
+    expect(wrapper.get(picker + ' [role="alert"] button').text()).toContain('#4')
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    await wrapper.get('#degrade-interval').setValue('5')
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    await wrapper.get(picker + ' [role="alert"] button').trigger('click')
+    const expected = { ...policy, interval_minutes: 5, reassign_group_ids: [2] }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck).toHaveBeenCalledWith(1, expected)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+  })
+
+  it('keeps the draft editable on reassignment loops and catches targets disabled during editing', async () => {
+    const wrapper = open()
+    await flushPromises()
+    await wrapper.get(reassign).setValue()
+    await flushPromises()
+    await wrapper.get(picker + ' input[value="2"]').setValue(true)
+    groups.setGroupDegradeCheck.mockRejectedValueOnce({ status: 400, reason: 'GROUP_DEGRADE_CYCLE' })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(wrapper.get(picker).text()).toContain('degradeCheck.targetCycle')
+    expect(wrapper.get<HTMLInputElement>(picker + ' input[value="2"]').element.checked).toBe(true)
+    await wrapper.get(picker + ' input[value="2"]').setValue(false)
+    await wrapper.get(picker + ' input[value="3"]').setValue(true)
+    expect(wrapper.get(picker).text()).not.toContain('degradeCheck.targetCycle')
+    groups.setGroupDegradeCheck.mockRejectedValueOnce({ status: 400, reason: 'GROUP_DEGRADE_TARGETS' })
+    groups.getAll.mockResolvedValueOnce([destination(2)])
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(wrapper.get(picker).text()).toContain('degradeCheck.targetsChanged')
+    expect(wrapper.get(picker).text()).toContain('#3 ×')
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    expect(groups.setGroupDegradeCheck).toHaveBeenCalledTimes(2)
+  })
+
+  it('caps selections at 50 while allowing removal or switching back to mark-only', async () => {
+    const candidates = Array.from({ length: 51 }, (_, i) => destination(i + 2))
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({
+      ...idle, policy: { ...policy, reassign_group_ids: candidates.slice(0, 49).map(item => item.id) }
+    })
+    groups.getAll.mockResolvedValueOnce(candidates)
+    const wrapper = open()
+    await flushPromises()
+    await wrapper.get(picker + ' input[value="51"]').setValue(true)
+    expect(wrapper.get(picker + ' input[value="52"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get(save).attributes('disabled')).toBeUndefined()
+    await wrapper.get(picker + ' input[value="2"]').setValue(false)
+    expect(wrapper.get(picker + ' input[value="52"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('input[name="degrade-action"][value="mark"]').setValue()
+    groups.setGroupDegradeCheck.mockResolvedValueOnce(idle)
+    await wrapper.get(save).trigger('click')
+    expect(groups.setGroupDegradeCheck).toHaveBeenLastCalledWith(1, { ...policy, reassign_group_ids: [] })
+  })
+
+  it('ignores a stale destination response after changing source groups and distinguishes previous results', async () => {
+    let resolve!: (value: AdminGroup[]) => void
+    groups.getAll.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const wrapper = open()
+    await flushPromises()
+    await wrapper.get(reassign).setValue()
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({
+      policy: { ...policy, reassign_group_ids: [3] },
+      status: {
+        running: false, last_run: {
+          reassigned: 1, reassign_failed: 2, reassign_group_ids: [4, 5],
+          degraded_accounts: [
+            { account_id: 71, account_name: 'test', reassigned: true, message: 'Mismatch' },
+            { account_id: 72, account_name: 'test-2', reassign_failed: true, message: 'Mismatch' }
+          ]
+        }
+      }
+    })
+    await wrapper.setProps({ group: group(2) })
+    await flushPromises()
+    resolve([destination(9)])
+    await flushPromises()
+    expect(wrapper.get(picker).find('input[value="9"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>(picker + ' input[value="3"]').element.checked).toBe(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('section').text()).toContain('degradeCheck.reassignedCount{"count":1}')
+    expect(wrapper.get('section').text()).toContain('#4, #5')
+    expect(wrapper.get('section li').text()).toContain('degradeCheck.reassigned')
+    expect(wrapper.get('section li:last-child').text()).toContain('degradeCheck.moveFailed')
+    expect(wrapper.get('section [role="alert"]').text()).toContain('degradeCheck.reassignFailed{"count":2}')
+  })
+
   it('requires an enabled, saved policy and uses the returned revision for manual checks', async () => {
     groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, enabled: false } })
     const wrapper = open()

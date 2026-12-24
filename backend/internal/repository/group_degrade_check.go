@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 const (
@@ -99,7 +101,87 @@ func (r *accountRepository) CompareAndSwapGroupDegradeSetting(ctx context.Contex
 	return n == 1, err
 }
 
-// ApplyGroupDegradeResult commits the marker, any pause, its history and the
+// Lock destinations against deletion/disable, then serialize account changes
+// before taking any membership locks. FOR UPDATE also blocks new FK inserts.
+func lockDegradeReassignment(ctx context.Context, client *dbent.Client, id int64, targets []int64) error {
+	var count int
+	var requiresPrivacy, private bool
+	err := scanSingleRow(ctx, client, `
+		SELECT count(*), COALESCE(bool_or(require_privacy_set),false)
+		FROM (SELECT require_privacy_set FROM groups
+			WHERE id=ANY($1) AND platform='openai' AND status='active' AND deleted_at IS NULL
+			ORDER BY id FOR SHARE) live`, []any{pq.Array(targets)}, &count, &requiresPrivacy)
+	if err != nil {
+		return err
+	}
+	if count != len(targets) {
+		return service.ErrGroupDegradeTargets
+	}
+	err = scanSingleRow(ctx, client, `
+		SELECT COALESCE(extra->>'privacy_mode','')=$2 FROM accounts WHERE id=$1 FOR UPDATE`,
+		[]any{id, service.PrivacyModeTrainingOff}, &private)
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.ErrGroupDegradeStale
+	}
+	if err != nil {
+		return err
+	}
+	if requiresPrivacy && !private {
+		return service.ErrGroupDegradeTargets
+	}
+	return nil
+}
+
+// Do not replace bindings edited during an in-flight probe. Comparing the
+// original timestamps also catches a remove/re-add of the same group.
+func reassignDegradedAccount(ctx context.Context, client *dbent.Client, account *service.Account, source int64, targets []int64) error {
+	expected := make(map[int64]service.AccountGroup, len(account.AccountGroups))
+	for _, binding := range account.AccountGroups {
+		expected[binding.GroupID] = binding
+	}
+	if _, ok := expected[source]; !ok || len(expected) != len(account.GroupIDs) {
+		return service.ErrGroupDegradeStale
+	}
+	rows, err := client.QueryContext(ctx, `
+		SELECT group_id, priority, created_at FROM account_groups
+		WHERE account_id=$1 ORDER BY group_id FOR UPDATE`, account.ID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		var priority int
+		var created time.Time
+		if err := rows.Scan(&id, &priority, &created); err != nil {
+			return err
+		}
+		original, ok := expected[id]
+		if !ok || !original.CreatedAt.Equal(created) || original.Priority != priority {
+			return service.ErrGroupDegradeStale
+		}
+		delete(expected, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(expected) != 0 {
+		return service.ErrGroupDegradeStale
+	}
+	// Retain an existing destination binding (including priority and age).
+	_, err = client.ExecContext(ctx, `
+		INSERT INTO account_groups(account_id,group_id,priority)
+		SELECT $1, id, ord::integer FROM unnest($2::bigint[]) WITH ORDINALITY AS dst(id,ord)
+		ON CONFLICT (account_id,group_id) DO NOTHING`, account.ID, pq.Array(targets))
+	if err != nil {
+		return err
+	}
+	_, err = client.ExecContext(ctx, `
+		DELETE FROM account_groups WHERE account_id=$1 AND NOT (group_id=ANY($2))`, account.ID, pq.Array(targets))
+	return err
+}
+
+// ApplyGroupDegradeResult commits the marker, any pause or move, history and the
 // scheduler event together. No Redis snapshot is published before commit.
 func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account *service.Account, groupID int64, guard service.GroupDegradeGuard, result service.GroupDegradeResult) (bool, error) {
 	if account == nil || account.ID <= 0 || groupID <= 0 || guard.RunID == "" || guard.Revision <= 0 ||
@@ -115,6 +197,12 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 	if tx != nil {
 		defer func() { _ = tx.Rollback() }()
 		client = tx.Client()
+	}
+	move := result.Degraded && account.Schedulable && len(guard.ReassignGroupIDs) != 0
+	if move {
+		if err := lockDegradeReassignment(ctx, client, account.ID, guard.ReassignGroupIDs); err != nil {
+			return false, err
+		}
 	}
 
 	// The setting cannot change while applying this verdict. Recheck the
@@ -159,6 +247,9 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		return false, service.ErrGroupDegradeStale
 	}
 
+	if !state.Policy.ValidReassignment(groupID) || !slices.Equal(state.Policy.ReassignGroupIDs, guard.ReassignGroupIDs) {
+		return false, service.ErrGroupDegradeStale
+	}
 	pause := result.Degraded && state.Policy.AutoPause && account.Schedulable
 	old, _ := account.Extra[groupDegradeMarker].(map[string]any)
 	wasDegraded := old["degraded"] == true
@@ -176,7 +267,12 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 			marker["degraded_since"] = since
 		}
 	}
-	if pause {
+	if move {
+		if err := reassignDegradedAccount(ctx, client, account, groupID, state.Policy.ReassignGroupIDs); err != nil {
+			return false, err
+		}
+		marker["reassigned_group_ids"] = state.Policy.ReassignGroupIDs
+	} else if pause {
 		marker["paused_at"] = checked
 	} else if !account.Schedulable && old["auto_paused"] == true {
 		marker["auto_paused"] = true
@@ -199,7 +295,7 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 	} else if n != 1 {
 		return false, service.ErrGroupDegradeStale
 	}
-	if pause {
+	if pause || move {
 		_, err := client.ExecContext(ctx, `
 			INSERT INTO settings(key,value,updated_at)
 			VALUES ($1,jsonb_build_object($2::text,floor(extract(epoch FROM clock_timestamp()))::bigint)::text,clock_timestamp())
@@ -209,9 +305,15 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 			return false, err
 		}
 	}
-	changed := pause || result.Degraded != wasDegraded
+	changed := pause || move || result.Degraded != wasDegraded
 	if changed {
-		if err := enqueueSchedulerOutbox(ctx, client, service.SchedulerOutboxEventAccountChanged, &account.ID, nil, nil); err != nil {
+		event := service.SchedulerOutboxEventAccountChanged
+		var payload any
+		if move {
+			event = service.SchedulerOutboxEventAccountGroupsChanged
+			payload = buildSchedulerGroupPayload(mergeGroupIDs(account.GroupIDs, state.Policy.ReassignGroupIDs))
+		}
+		if err := enqueueSchedulerOutbox(ctx, client, event, &account.ID, nil, payload); err != nil {
 			return false, err
 		}
 	}

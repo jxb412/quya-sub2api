@@ -3,24 +3,33 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
 
 type degradeFakeDB struct {
 	GroupRepository
-	mu      sync.Mutex
-	raw     string
-	rows    []Account
-	applied []GroupDegradeResult
+	mu            sync.Mutex
+	raw           string
+	rows          []Account
+	applied       []GroupDegradeResult
+	groups        []Group
+	otherSettings map[string]string
+	guards        map[int64]GroupDegradeGuard
+	applyErrors   map[int64]error
 }
 
 func (f *degradeFakeDB) GetByIDLite(_ context.Context, id int64) (*Group, error) {
 	return &Group{ID: id, Status: StatusActive, Platform: PlatformOpenAI}, nil
+}
+func (f *degradeFakeDB) ListActiveByPlatform(context.Context, string) ([]Group, error) {
+	return f.groups, nil
 }
 func (f *degradeFakeDB) GetValue(context.Context, string) (string, error) {
 	f.mu.Lock()
@@ -30,9 +39,17 @@ func (f *degradeFakeDB) GetValue(context.Context, string) (string, error) {
 	}
 	return f.raw, nil
 }
-func (f *degradeFakeDB) ListGroupDegradeSettings(ctx context.Context) (map[string]string, error) {
-	v, err := f.GetValue(ctx, "")
-	return map[string]string{GroupDegradePrefix + "8": v}, err
+func (f *degradeFakeDB) ListGroupDegradeSettings(context.Context) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rows := make(map[string]string, len(f.otherSettings)+1)
+	for key, raw := range f.otherSettings {
+		rows[key] = raw
+	}
+	if f.raw != "" {
+		rows[GroupDegradePrefix+"8"] = f.raw
+	}
+	return rows, nil
 }
 func (f *degradeFakeDB) CompareAndSwapGroupDegradeSetting(_ context.Context, _ int64, prev *string, next string) (bool, error) {
 	f.mu.Lock()
@@ -49,12 +66,19 @@ func (f *degradeFakeDB) GroupDegradeInterceptionStats(context.Context, int64) (G
 func (f *degradeFakeDB) ListByGroup(context.Context, int64) ([]Account, error) {
 	return append([]Account(nil), f.rows...), nil
 }
-func (f *degradeFakeDB) ApplyGroupDegradeResult(_ context.Context, _ *Account, _ int64, g GroupDegradeGuard, r GroupDegradeResult) (bool, error) {
+func (f *degradeFakeDB) ApplyGroupDegradeResult(_ context.Context, a *Account, _ int64, g GroupDegradeGuard, r GroupDegradeResult) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var doc degradeDocument
 	if json.Unmarshal([]byte(f.raw), &doc) != nil || doc.RunID != g.RunID || doc.Policy.Revision != g.Revision {
 		return false, ErrGroupDegradeStale
+	}
+	if f.guards == nil {
+		f.guards = make(map[int64]GroupDegradeGuard)
+	}
+	f.guards[a.ID] = g
+	if err := f.applyErrors[a.ID]; err != nil {
+		return false, err
 	}
 	f.applied = append(f.applied, r)
 	return r.Degraded && doc.Policy.AutoPause, nil
@@ -183,4 +207,172 @@ func TestGroupDegradeMultipleReplicasAndStaleRun(t *testing.T) {
 	require.Nil(t, state.Status.LastRun)
 	require.Empty(t, f.applied)
 	require.Empty(t, started)
+}
+
+func TestGroupDegradeReassignmentTargets(t *testing.T) {
+	f := &degradeFakeDB{groups: []Group{
+		{ID: 8, Status: StatusActive, Platform: PlatformOpenAI},
+		{ID: 9, Status: StatusDisabled, Platform: PlatformOpenAI},
+		{ID: 10, Status: StatusActive, Platform: PlatformAnthropic},
+	}}
+	ids := make([]int64, 51)
+	for i := range ids {
+		ids[i] = int64(i + 11)
+		f.groups = append(f.groups, Group{ID: ids[i], Status: StatusActive, Platform: PlatformOpenAI})
+	}
+	s := newDegradeTestService(t, f)
+	for _, tc := range []struct {
+		name    string
+		targets []int64
+		pause   bool
+	}{
+		{"pause and move", []int64{11}, true},
+		{"source included", []int64{11, 8}, false},
+		{"duplicate", []int64{11, 12, 11}, false},
+		{"zero", []int64{0}, false},
+		{"negative", []int64{-1}, false},
+		{"missing", []int64{11, 100}, false},
+		{"inactive", []int64{11, 9}, false},
+		{"wrong platform", []int64{10}, false},
+		{"too many", ids, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := s.Update(t.Context(), 8, GroupDegradePolicy{Enabled: true, Mode: "quick", ConfirmRounds: 1, AutoPause: tc.pause, ReassignGroupIDs: tc.targets})
+			require.ErrorIs(t, err, ErrGroupDegradeTargets)
+			require.Empty(t, f.raw)
+		})
+	}
+	state, err := s.Update(t.Context(), 8, GroupDegradePolicy{Enabled: true, Mode: "quick", ConfirmRounds: 1, ReassignGroupIDs: ids[:50]})
+	require.NoError(t, err)
+	require.Equal(t, ids[:50], state.Policy.ReassignGroupIDs)
+}
+
+func TestGroupDegradeReassignmentCycle(t *testing.T) {
+	ctx := t.Context()
+	f := &degradeFakeDB{groups: []Group{
+		{ID: 9, Status: StatusActive, Platform: PlatformOpenAI},
+		{ID: 10, Status: StatusActive, Platform: PlatformOpenAI},
+		{ID: 11, Status: StatusActive, Platform: PlatformOpenAI},
+	}, otherSettings: map[string]string{
+		GroupDegradePrefix + "10": `{"policy":{"enabled":true,"mode":"quick","revision":1,"confirm_rounds":2,"reassign_group_ids":[11]}}`,
+		GroupDegradePrefix + "11": `{"policy":{"enabled":true,"mode":"quick","revision":1,"confirm_rounds":2,"reassign_group_ids":[8]}}`,
+	}}
+	s := newDegradeTestService(t, f)
+	p := GroupDegradePolicy{Enabled: true, Mode: "quick", ConfirmRounds: 2, ReassignGroupIDs: []int64{9, 10}}
+	_, err := s.Update(ctx, 8, p)
+	require.Equal(t, "GROUP_DEGRADE_CYCLE", infraerrors.Reason(err))
+	require.Empty(t, f.raw)
+
+	// A disabled intermediate policy stops the path back to the source.
+	backEdge := f.otherSettings[GroupDegradePrefix+"11"]
+	f.otherSettings[GroupDegradePrefix+"11"] = `{"policy":{"enabled":false,"mode":"quick","revision":2,"confirm_rounds":2,"reassign_group_ids":[8]}}`
+	state, err := s.Update(ctx, 8, p)
+	require.NoError(t, err)
+	// Another replica may have committed the other half after validation.
+	f.otherSettings[GroupDegradePrefix+"11"] = backEdge
+	_, err = s.Run(ctx, 8, state.Policy.Revision, false)
+	require.Equal(t, "GROUP_DEGRADE_CYCLE", infraerrors.Reason(err))
+	require.Empty(t, s.slots)
+	require.Empty(t, f.applied)
+}
+
+func TestGroupDegradeReassignmentResults(t *testing.T) {
+	ctx := t.Context()
+	f := &degradeFakeDB{
+		groups: []Group{
+			{ID: 9, Status: StatusActive, Platform: PlatformOpenAI},
+			{ID: 10, Status: StatusActive, Platform: PlatformOpenAI},
+		},
+		applyErrors: map[int64]error{2: errors.New("private storage error"), 3: ErrGroupDegradeStale},
+	}
+	for id := int64(1); id <= 4; id++ {
+		f.rows = append(f.rows, Account{ID: id, Status: StatusActive, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Schedulable: id != 4, GroupIDs: []int64{8, 9, 15}})
+	}
+	s := newDegradeTestService(t, f)
+	s.probe = func(context.Context, *Account) groupDegradeOutcome {
+		return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "silent_model_rewrite"}
+	}
+	p := GroupDegradePolicy{Enabled: true, Mode: "quick", ConfirmRounds: 2, ReassignGroupIDs: []int64{9, 10}}
+	state, err := s.Update(ctx, 8, p)
+	require.NoError(t, err)
+	run := func() degradeDocument {
+		t.Helper()
+		_, err := s.Run(ctx, 8, state.Policy.Revision, true)
+		require.NoError(t, err)
+		s.wg.Wait()
+		d, _, err := s.load(ctx, 8)
+		require.NoError(t, err)
+		require.NotNil(t, d.LastRun)
+		return d
+	}
+	first := run()
+	require.Equal(t, 4, first.LastRun.Pending)
+	require.Zero(t, first.LastRun.Reassigned)
+	require.Empty(t, f.guards)
+	second := run()
+	r := second.LastRun
+	require.Equal(t, 4, r.Total)
+	require.Equal(t, 3, r.Degraded)
+	require.Equal(t, 1, r.Reassigned)
+	require.Equal(t, 1, r.ReassignFailed)
+	require.Equal(t, 1, r.Inconclusive)
+	require.Zero(t, r.Paused)
+	require.Zero(t, r.Pending)
+	require.True(t, r.IncludePaused)
+	require.Equal(t, []int64{9, 10}, r.ReassignGroupIDs)
+	require.Len(t, r.DegradedAccounts, 3)
+	require.Equal(t, int64(1), r.DegradedAccounts[0].AccountID)
+	require.True(t, r.DegradedAccounts[0].Reassigned)
+	require.Equal(t, int64(2), r.DegradedAccounts[1].AccountID)
+	require.True(t, r.DegradedAccounts[1].ReassignFailed)
+	require.False(t, r.DegradedAccounts[1].Reassigned)
+	// A manually included paused account can be marked but must not move.
+	require.Equal(t, int64(4), r.DegradedAccounts[2].AccountID)
+	require.False(t, r.DegradedAccounts[2].Reassigned)
+	require.False(t, r.DegradedAccounts[2].ReassignFailed)
+	require.NotContains(t, f.raw, "private storage error")
+	require.Equal(t, []int64{9, 10}, f.guards[1].ReassignGroupIDs)
+	require.NotContains(t, second.Streaks, int64(1))
+	require.Equal(t, 2, second.Streaks[2].Count)
+	require.NotContains(t, second.Streaks, int64(3))
+
+	// The previous run must retain its own targets and counters after an edit.
+	p = state.Policy
+	p.ReassignGroupIDs = []int64{10}
+	_, err = s.Update(ctx, 8, p)
+	require.NoError(t, err)
+	current, _, err := s.load(ctx, 8)
+	require.NoError(t, err)
+	require.Empty(t, current.Streaks)
+	require.Equal(t, []int64{10}, current.Policy.ReassignGroupIDs)
+	require.Equal(t, r, current.LastRun)
+}
+
+func TestGroupDegradeLegacyPolicyWithoutReassignment(t *testing.T) {
+	f := &degradeFakeDB{
+		raw:  `{"policy":{"mode":"quick","enabled":true,"confirm_rounds":1,"auto_pause":true,"revision":7},"last_run":{"group_id":8,"paused":1}}`,
+		rows: []Account{{ID: 1, Status: StatusActive, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Schedulable: true}},
+	}
+	s := newDegradeTestService(t, f)
+	s.probe = func(context.Context, *Account) groupDegradeOutcome {
+		return groupDegradeOutcome{verdict: groupDegradeDegraded}
+	}
+	state, err := s.Get(t.Context(), 8)
+	require.NoError(t, err)
+	require.Empty(t, state.Policy.ReassignGroupIDs)
+	require.NotNil(t, state.Status.LastRun)
+	require.Zero(t, state.Status.LastRun.Reassigned)
+	_, err = s.Run(t.Context(), 8, state.Policy.Revision, false)
+	require.NoError(t, err)
+	s.wg.Wait()
+	state, err = s.Get(t.Context(), 8)
+	require.NoError(t, err)
+	r := state.Status.LastRun
+	require.NotNil(t, r)
+	require.Equal(t, 1, r.Paused)
+	require.Zero(t, r.Reassigned)
+	require.Zero(t, r.ReassignFailed)
+	require.Len(t, r.DegradedAccounts, 1)
+	require.True(t, r.DegradedAccounts[0].Paused)
+	require.Empty(t, f.guards[1].ReassignGroupIDs)
 }

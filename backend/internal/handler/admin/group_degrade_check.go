@@ -59,20 +59,22 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Mode          string `json:"mode"`
-		ConfirmRounds int    `json:"confirm_rounds"`
-		Enabled       *bool  `json:"enabled"`
-		Interval      *int   `json:"interval_minutes"`
-		VerifyAnswer  *bool  `json:"verify_answer"`
-		AutoPause     *bool  `json:"auto_pause"`
-		Revision      *int64 `json:"revision"`
+		Mode             string  `json:"mode"`
+		ConfirmRounds    int     `json:"confirm_rounds"`
+		Enabled          *bool   `json:"enabled"`
+		Interval         *int    `json:"interval_minutes"`
+		VerifyAnswer     *bool   `json:"verify_answer"`
+		AutoPause        *bool   `json:"auto_pause"`
+		ReassignGroupIDs []int64 `json:"reassign_group_ids"`
+		Revision         *int64  `json:"revision"`
 	}
 	if !decodeDegradeInput(c, &input) || input.Enabled == nil || input.Interval == nil || input.VerifyAnswer == nil || input.AutoPause == nil || input.Revision == nil {
 		response.BadRequest(c, "请提交完整的分组检测策略")
 		return
 	}
 	data, err := h.degrade.Update(c.Request.Context(), id, service.GroupDegradePolicy{
-		Mode: input.Mode, ConfirmRounds: input.ConfirmRounds, Enabled: *input.Enabled, VerifyAnswer: *input.VerifyAnswer, IntervalMinutes: *input.Interval, AutoPause: *input.AutoPause, Revision: *input.Revision,
+		ReassignGroupIDs: input.ReassignGroupIDs,
+		Mode:             input.Mode, ConfirmRounds: input.ConfirmRounds, Enabled: *input.Enabled, VerifyAnswer: *input.VerifyAnswer, IntervalMinutes: *input.Interval, AutoPause: *input.AutoPause, Revision: *input.Revision,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)

@@ -22,16 +22,18 @@ func groupDegradePostgres(t *testing.T) (*sql.DB, *accountRepository, service.Gr
 	db, _, _ := renewalPostgres(t)
 	_, err := db.Exec(`
 		ALTER TABLE groups ADD COLUMN platform TEXT NOT NULL DEFAULT 'openai';
+		ALTER TABLE groups ADD COLUMN require_privacy_set BOOLEAN NOT NULL DEFAULT false;
 		CREATE TABLE accounts (id BIGINT PRIMARY KEY, platform TEXT DEFAULT 'openai', type TEXT DEFAULT 'oauth',
 			status TEXT DEFAULT 'active', schedulable BOOLEAN DEFAULT TRUE, deleted_at TIMESTAMPTZ,
 			updated_at TIMESTAMPTZ DEFAULT now(), extra JSONB DEFAULT '{"keep":true}', credentials JSONB DEFAULT '{}',
 			parent_account_id BIGINT, proxy_id BIGINT);
-		CREATE TABLE account_groups (account_id BIGINT, group_id BIGINT, PRIMARY KEY(account_id,group_id));
+		CREATE TABLE account_groups (account_id BIGINT REFERENCES accounts(id), group_id BIGINT REFERENCES groups(id),
+			priority INT NOT NULL DEFAULT 50, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(account_id,group_id));
 		CREATE TABLE settings (key VARCHAR(100) PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ DEFAULT now());
 		CREATE TABLE scheduler_outbox (account_id BIGINT, group_id BIGINT, event_type TEXT, payload JSONB, dedup_key TEXT);
 		CREATE UNIQUE INDEX dedup ON scheduler_outbox (dedup_key) WHERE dedup_key IS NOT NULL;
 		INSERT INTO accounts(id) VALUES (1),(2),(3);
-		INSERT INTO account_groups VALUES (1,20),(1,21),(2,20),(3,20);
+		INSERT INTO account_groups(account_id,group_id) VALUES (1,20),(1,21),(2,20),(3,20);
 		INSERT INTO settings(key,value) VALUES ('unrelated','not-json');`)
 	require.NoError(t, err)
 	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
@@ -50,6 +52,16 @@ func groupDegradeSnapshot(t *testing.T, db *sql.DB, id int64) *service.Account {
 	var raw []byte
 	require.NoError(t, db.QueryRow("SELECT schedulable, extra, updated_at FROM accounts WHERE id=$1", id).Scan(&a.Schedulable, &raw, &a.UpdatedAt))
 	require.NoError(t, json.Unmarshal(raw, &a.Extra))
+	rows, err := db.Query("SELECT group_id, priority, created_at FROM account_groups WHERE account_id=$1 ORDER BY group_id", id)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		b := service.AccountGroup{AccountID: id}
+		require.NoError(t, rows.Scan(&b.GroupID, &b.Priority, &b.CreatedAt))
+		a.AccountGroups = append(a.AccountGroups, b)
+		a.GroupIDs = append(a.GroupIDs, b.GroupID)
+	}
+	require.NoError(t, rows.Err())
 	return a
 }
 
@@ -233,4 +245,93 @@ func TestGroupDegradePostgresCASAndAtomicity(t *testing.T) {
 	stats, err = r.GroupDegradeInterceptionStats(ctx, 20)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), stats.TotalAccounts)
+}
+
+func groupDegradeMoveFixture(t *testing.T) (*sql.DB, *accountRepository, service.GroupDegradeGuard) {
+	t.Helper()
+	db, r, guard := groupDegradePostgres(t)
+	_, err := db.Exec(`
+		INSERT INTO groups(id) VALUES(22),(23);
+		INSERT INTO account_groups(account_id,group_id,priority) VALUES(1,22,89);
+		UPDATE settings SET value=jsonb_set(value::jsonb,'{policy}', '{"enabled":true,"revision":2,"auto_pause":false,"reassign_group_ids":[22,23]}'::jsonb)::text
+		WHERE key='quya_group_degrade:20'`)
+	require.NoError(t, err)
+	guard.ReassignGroupIDs = []int64{22, 23}
+	return db, r, guard
+}
+
+func TestGroupDegradePostgresReassign(t *testing.T) {
+	db, r, guard := groupDegradeMoveFixture(t)
+	ctx := t.Context()
+	bad := service.GroupDegradeResult{Degraded: true}
+	before := groupDegradeSnapshot(t, db, 1)
+	require.Equal(t, []int64{20, 21, 22}, before.GroupIDs)
+	paused, err := r.ApplyGroupDegradeResult(ctx, before, 20, guard, bad)
+	require.NoError(t, err)
+	require.False(t, paused)
+	after := groupDegradeSnapshot(t, db, 1)
+	require.True(t, after.Schedulable)
+	require.Equal(t, guard.ReassignGroupIDs, after.GroupIDs)
+	require.Equal(t, before.AccountGroups[2], after.AccountGroups[0])
+	require.Equal(t, true, after.Extra["keep"])
+	marker, ok := after.Extra[groupDegradeMarker].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, false, marker["auto_paused"])
+	require.Equal(t, []any{float64(22), float64(23)}, marker["reassigned_group_ids"])
+	var event string
+	var raw []byte
+	require.NoError(t, db.QueryRow("SELECT event_type,payload FROM scheduler_outbox WHERE account_id=1").Scan(&event, &raw))
+	require.Equal(t, service.SchedulerOutboxEventAccountGroupsChanged, event)
+	require.JSONEq(t, `{"group_ids":[20,21,22,23]}`, string(raw))
+	stats, err := r.GroupDegradeInterceptionStats(ctx, 20)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), stats.TodayAccounts)
+	_, err = r.ApplyGroupDegradeResult(ctx, before, 20, guard, bad)
+	require.ErrorIs(t, err, service.ErrGroupDegradeStale)
+
+	_, err = db.Exec("UPDATE accounts SET schedulable=false WHERE id=2")
+	require.NoError(t, err)
+	guard.IncludePaused = true
+	paused, err = r.ApplyGroupDegradeResult(ctx, groupDegradeSnapshot(t, db, 2), 20, guard, bad)
+	require.NoError(t, err)
+	require.False(t, paused)
+	stillPaused := groupDegradeSnapshot(t, db, 2)
+	require.False(t, stillPaused.Schedulable)
+	require.Equal(t, []int64{20}, stillPaused.GroupIDs)
+	_, err = r.ApplyGroupDegradeResult(ctx, groupDegradeSnapshot(t, db, 3), 20, guard, service.GroupDegradeResult{})
+	require.NoError(t, err)
+	require.Equal(t, []int64{20}, groupDegradeSnapshot(t, db, 3).GroupIDs)
+}
+
+func TestGroupDegradePostgresReassignRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		want         error
+	}{
+		{"unavailable", `UPDATE groups SET status='disabled' WHERE id=23`, service.ErrGroupDegradeTargets},
+		{"wrong platform", `UPDATE groups SET platform='gemini' WHERE id=23`, service.ErrGroupDegradeTargets},
+		{"deleted", `UPDATE groups SET deleted_at=now() WHERE id=23`, service.ErrGroupDegradeTargets},
+		{"privacy required", `UPDATE groups SET require_privacy_set=true WHERE id=23`, service.ErrGroupDegradeTargets},
+		{"membership changed", `UPDATE account_groups SET priority=8 WHERE account_id=1 AND group_id=21`, service.ErrGroupDegradeStale},
+		{"unreported group", `INSERT INTO groups(id) VALUES (24); INSERT INTO account_groups(account_id,group_id) VALUES(1,24)`, service.ErrGroupDegradeStale},
+		{"outbox", `DROP TABLE scheduler_outbox`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, r, guard := groupDegradeMoveFixture(t)
+			a := groupDegradeSnapshot(t, db, 1)
+			_, err := db.Exec(tc.change)
+			require.NoError(t, err)
+			before := groupDegradeSnapshot(t, db, 1)
+			paused, err := r.ApplyGroupDegradeResult(t.Context(), a, 20, guard, service.GroupDegradeResult{Degraded: true})
+			require.Error(t, err)
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+			}
+			require.False(t, paused)
+			require.Equal(t, before, groupDegradeSnapshot(t, db, 1))
+			stats, err := r.GroupDegradeInterceptionStats(t.Context(), 20)
+			require.NoError(t, err)
+			require.Zero(t, stats)
+		})
+	}
 }

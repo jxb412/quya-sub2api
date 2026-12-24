@@ -81,19 +81,66 @@
           </div>
           <fieldset>
             <legend class="mb-2 font-medium">{{ t('admin.groups.degradeCheck.onDetection') }}</legend>
-            <div class="grid gap-2 sm:grid-cols-2">
-              <label v-for="pause in [false, true]" :key="String(pause)"
+            <div class="grid gap-2 sm:grid-cols-3">
+              <label v-for="action in actions" :key="action"
                 class="flex items-start gap-2 rounded-lg border p-2.5"
-                :class="draft.auto_pause !== pause ? 'border-gray-200 dark:border-dark-600' :
-                  pause ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/30' : 'border-primary-500 bg-primary-50 dark:bg-primary-900/30'">
-                <input v-model="draft.auto_pause" name="degrade-action" type="radio" :value="pause" class="mt-0.5" />
+                :class="draft.action !== action ? 'border-gray-200 dark:border-dark-600' :
+                  action === 'pause' ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/30' : 'border-primary-500 bg-primary-50 dark:bg-primary-900/30'">
+                <input v-model="draft.action" name="degrade-action" type="radio" :value="action" class="mt-0.5" />
                 <span>
-                  {{ t(pause ? 'admin.groups.degradeCheck.pause' : 'admin.groups.degradeCheck.mark') }}
+                  {{ t(`admin.groups.degradeCheck.${action}`) }}
                   <span class="mt-1 block text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-                    {{ t(pause ? 'admin.groups.degradeCheck.pauseHint' : 'admin.groups.degradeCheck.markHint') }}
+                    {{ t(`admin.groups.degradeCheck.${action}Hint`) }}
                   </span>
                 </span>
               </label>
+            </div>
+            <div v-if="draft.action === 'reassign'" class="mt-3 space-y-2" data-testid="degrade-targets">
+              <div class="flex items-center justify-between gap-2">
+                <label for="degrade-target-search" class="text-sm font-medium">
+                  {{ t('admin.groups.degradeCheck.targets') }}
+                  <span class="text-xs font-normal text-gray-500 dark:text-gray-400">{{ targetIDs.length }} / {{ maxTargets }}</span>
+                </label>
+                <button type="button" class="btn btn-secondary btn-sm" :disabled="loadingTargets" @click="loadTargets">
+                  {{ t(loadingTargets ? 'common.loading' : 'common.refresh') }}
+                </button>
+              </div>
+              <p class="rounded-md bg-amber-50 px-2.5 py-2 text-xs leading-relaxed text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                {{ t('admin.groups.degradeCheck.targetHint') }}
+              </p>
+              <p v-if="targetLoadFailed" role="alert" class="text-xs text-red-600 dark:text-red-400">
+                {{ t('admin.groups.degradeCheck.targetsFailed') }}
+              </p>
+              <p v-if="targetError" role="alert" class="text-xs text-red-600 dark:text-red-400">{{ targetError }}</p>
+              <template v-if="targets">
+                <input id="degrade-target-search" v-model.trim="targetSearch" type="search" class="input"
+                  :placeholder="t('admin.groups.degradeCheck.targetSearch')" />
+                <div class="max-h-36 overflow-y-auto rounded-lg border border-gray-200 p-1 dark:border-dark-600">
+                  <label v-for="item in filteredTargets" :key="item.id"
+                    class="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-gray-50 dark:hover:bg-dark-800">
+                    <input v-model="targetIDs" type="checkbox" :value="item.id"
+                      :disabled="targetIDs.length >= maxTargets && !targetIDs.includes(item.id)"
+                      class="h-4 w-4 rounded text-primary-600" />
+                    <span class="text-xs text-gray-500 dark:text-gray-400">#{{ item.id }}</span>
+                    <span class="truncate" :title="item.name">{{ item.name }}</span>
+                  </label>
+                  <p v-if="!filteredTargets.length" class="p-2 text-xs text-gray-500 dark:text-gray-400">
+                    {{ t(targets.size ? 'admin.groups.degradeCheck.noMatches' : 'admin.groups.degradeCheck.noTargets') }}
+                  </p>
+                </div>
+                <div v-if="invalidTargetIDs.length" role="alert" class="flex flex-wrap items-center gap-1.5 text-xs text-red-600 dark:text-red-400">
+                  {{ t('admin.groups.degradeCheck.invalidTargets') }}
+                  <button v-for="id in invalidTargetIDs" :key="id" type="button"
+                    class="rounded-md border border-red-200 px-2 py-1 dark:border-red-900"
+                    :aria-label="t('admin.groups.degradeCheck.removeTarget', { id })"
+                    @click="targetIDs = targetIDs.filter(value => value !== id)">
+                    #{{ id }} ×
+                  </button>
+                </div>
+                <p v-else-if="!validTargets && targets.size" role="alert" class="text-xs text-amber-700 dark:text-amber-400">
+                  {{ t('admin.groups.degradeCheck.targetRange') }}
+                </p>
+              </template>
             </div>
             <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.groups.degradeCheck.clearHint') }}</p>
           </fieldset>
@@ -125,10 +172,21 @@
                 </dd>
               </div>
             </dl>
+            <p v-if="last.reassigned || last.reassign_group_ids?.length" class="break-words tabular-nums">
+              {{ t('admin.groups.degradeCheck.reassignedCount', { count: last.reassigned ?? 0 }) }}
+              <span v-if="last.reassign_group_ids?.length">
+                · {{ t('admin.groups.degradeCheck.targets') }} #{{ last.reassign_group_ids.join(', #') }}
+              </span>
+            </p>
+            <p v-if="last.reassign_failed" role="alert" class="text-amber-700 dark:text-amber-300">
+              {{ t('admin.groups.degradeCheck.reassignFailed', { count: last.reassign_failed }) }}
+            </p>
             <ul v-if="last.degraded_accounts?.length" class="max-h-32 space-y-1 overflow-y-auto rounded-lg bg-amber-50 p-2 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
               <li v-for="item in last.degraded_accounts" :key="item.account_id" class="break-words">
                 <strong>#{{ item.account_id }} {{ item.account_name }}</strong>
                 <span v-if="item.paused"> · {{ t('admin.groups.degradeCheck.paused') }}</span>
+                <span v-if="item.reassigned"> · {{ t('admin.groups.degradeCheck.reassigned') }}</span>
+                <span v-else-if="item.reassign_failed"> · {{ t('admin.groups.degradeCheck.moveFailed') }}</span>
                 — {{ item.message || item.reason }}
               </li>
             </ul>
@@ -178,24 +236,75 @@ const props = defineProps<{ group: AdminGroup }>()
 const emit = defineEmits<{ close: []; completed: [] }>()
 const counters = ['total', 'normal', 'pending', 'degraded', 'paused', 'inconclusive'] as const
 const modes = ['quick', 'answer'] as const
+const actions = ['mark', 'pause', 'reassign'] as const
 type Operation = 'load' | 'save' | 'run' | 'poll'
 const pending = ref<Operation>()
 const saved = ref(false)
 const error = ref('')
 const includePaused = ref(false)
 const state = ref<GroupDegradeCheckState>()
-type Draft = Omit<GroupDegradeCheckPolicy, 'revision'>
+type Draft = Omit<GroupDegradeCheckPolicy, 'revision' | 'auto_pause' | 'reassign_group_ids'> & {
+  action: typeof actions[number]
+}
 function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
   return {
     enabled: policy?.enabled ?? false,
     mode: policy?.mode ?? 'quick',
     interval_minutes: policy?.interval_minutes ?? 0,
     confirm_rounds: policy?.confirm_rounds ?? 2,
-    auto_pause: policy?.auto_pause ?? false,
+    action: policy?.reassign_group_ids?.length ? 'reassign' : policy?.auto_pause ? 'pause' : 'mark',
     verify_answer: policy?.mode !== 'answer' && !!policy?.verify_answer
   }
 }
 const draft = ref(editablePolicy())
+const maxTargets = 50
+const targets = ref<Map<number, AdminGroup>>()
+const targetIDs = ref<number[]>([])
+const targetSearch = ref('')
+const targetLoadFailed = ref(false)
+const targetError = ref('')
+const loadingTargets = ref(false)
+const filteredTargets = computed(() => {
+  const search = targetSearch.value.toLowerCase()
+  return [...(targets.value?.values() ?? [])].filter(item =>
+    item.name.toLowerCase().includes(search) || ('#' + item.id).includes(search))
+})
+const invalidTargetIDs = computed(() => targetIDs.value.filter(id => !targets.value?.has(id)))
+const validTargets = computed(() => draft.value.action !== 'reassign' ||
+  (!!targets.value && targetIDs.value.length > 0 && targetIDs.value.length <= maxTargets &&
+    new Set(targetIDs.value).size === targetIDs.value.length && !invalidTargetIDs.value.length))
+
+watch([targetIDs, () => draft.value.action, () => draft.value.enabled], () => { targetError.value = '' })
+
+let targetRequest = 0
+async function loadTargets() {
+  const token = ++targetRequest
+  loadingTargets.value = true
+  targetLoadFailed.value = false
+  targets.value = undefined
+  try {
+    const groups = await adminAPI.groups.getAll('openai')
+    if (token !== targetRequest) return
+    const eligible = groups.filter(item => item.platform === 'openai' && item.status === 'active' &&
+      Number.isSafeInteger(item.id) && item.id > 0 && item.id !== props.group.id)
+    targets.value = new Map(eligible.map(item => [item.id, item]))
+  } catch {
+    if (token === targetRequest) targetLoadFailed.value = true
+  } finally {
+    if (token === targetRequest) loadingTargets.value = false
+  }
+}
+
+watch(() => state.value && draft.value.action === 'reassign' ? props.group.id : null, (id, _, cleanup) => {
+  targetSearch.value = ''
+  if (id === null) return
+  void loadTargets()
+  cleanup(() => {
+    targetRequest++
+    targets.value = undefined
+  })
+})
+
 function selectMode(mode: Draft['mode']) {
   draft.value.mode = mode
   if (mode === 'answer') draft.value.verify_answer = false
@@ -212,13 +321,17 @@ const validRounds = computed(() => {
 const dirty = computed(() => {
   if (!state.value) return false
   const policy = editablePolicy(state.value.policy)
+  if (draft.value.action === 'reassign') {
+    const savedIDs = state.value.policy.reassign_group_ids ?? []
+    if (targetIDs.value.length !== savedIDs.length || targetIDs.value.some(id => !savedIDs.includes(id))) return true
+  }
   return (Object.keys(policy) as (keyof Draft)[]).some(key => policy[key] !== draft.value[key])
 })
 const writing = computed(() => pending.value === 'save' || pending.value === 'run')
 const running = computed(() => state.value?.status.running || pending.value === 'run')
 const locked = computed(() => !!pending.value || !!error.value || running.value)
-const canSave = computed(() => !locked.value && dirty.value && validInterval.value && validRounds.value)
-const canRun = computed(() => !locked.value && state.value?.policy.enabled && !dirty.value)
+const canSave = computed(() => !locked.value && dirty.value && validInterval.value && validRounds.value && validTargets.value)
+const canRun = computed(() => !locked.value && state.value?.policy.enabled && !dirty.value && validTargets.value)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -239,7 +352,11 @@ async function request(operation: Operation) {
     const api = adminAPI.groups
     let value: GroupDegradeCheckState
     if (operation === 'save' && revision !== undefined) {
-      value = await api.setGroupDegradeCheck(id, { ...draft.value, revision })
+      const { action, ...settings } = draft.value
+      const policy: GroupDegradeCheckPolicy = { ...settings, revision, auto_pause: action === 'pause' }
+      if (action === 'reassign') policy.reassign_group_ids = [...targetIDs.value]
+      else if (state.value?.policy.reassign_group_ids?.length) policy.reassign_group_ids = []
+      value = await api.setGroupDegradeCheck(id, policy)
     } else if (operation === 'run' && revision !== undefined) {
       value = await api.runGroupDegradeCheck(id, { include_paused: includePaused.value, revision })
     } else {
@@ -248,6 +365,7 @@ async function request(operation: Operation) {
     if (current !== generation) return
     state.value = value
     draft.value = editablePolicy(value.policy)
+    targetIDs.value = [...(value.policy.reassign_group_ids ?? [])]
     saved.value = operation === 'save'
     if (value.status.running) {
       timer = setTimeout(() => { void request('poll') }, 2500)
@@ -256,8 +374,22 @@ async function request(operation: Operation) {
     }
   } catch (cause) {
     if (current !== generation) return
+    const { status, reason } = (cause ?? {}) as { status?: number; reason?: string }
+    // Group availability and reassignment paths can change after the picker was loaded.
+    // Keep the draft editable when the server definitively rejects the selection.
+    if (status === 400 && draft.value.action === 'reassign' && (operation === 'save' || operation === 'run')) {
+      if (reason === 'GROUP_DEGRADE_CYCLE') {
+        targetError.value = t('admin.groups.degradeCheck.targetCycle')
+        return
+      }
+      if (reason === 'GROUP_DEGRADE_TARGETS') {
+        targetError.value = t('admin.groups.degradeCheck.targetsChanged')
+        void loadTargets()
+        return
+      }
+    }
     // A failed POST may have reached the server. Require a read before another write.
-    error.value = (cause as { status?: number })?.status === 409
+    error.value = status === 409
       ? t('admin.groups.degradeCheck.conflict')
       : t('admin.groups.degradeCheck.requestFailed')
   } finally {

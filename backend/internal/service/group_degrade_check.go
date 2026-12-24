@@ -24,14 +24,16 @@ const (
 var (
 	ErrGroupDegradeStale       = infraerrors.New(409, "GROUP_DEGRADE_STALE", "检测策略、任务或账号已变化，请刷新后重试")
 	ErrGroupDegradeUnavailable = infraerrors.New(503, "GROUP_DEGRADE_UNAVAILABLE", "分组检测暂不可用")
+	ErrGroupDegradeTargets     = infraerrors.BadRequest("GROUP_DEGRADE_TARGETS", "转组请勾选 1–50 个其他启用的 OpenAI 分组，不能同时自动暂停")
 	errDegradeRunning          = infraerrors.New(409, "GROUP_DEGRADE_RUNNING", "该分组正在执行检测")
 	errDegradeInvalid          = infraerrors.BadRequest("GROUP_DEGRADE_INVALID", "请检查检测模式、连续失败轮次（1–10）、间隔（0–1440 分钟）与版本")
 )
 
 type GroupDegradeGuard struct {
-	Revision      int64
-	RunID         string
-	IncludePaused bool
+	ReassignGroupIDs []int64
+	Revision         int64
+	RunID            string
+	IncludePaused    bool
 }
 
 type GroupDegradeResult struct {
@@ -45,25 +47,31 @@ type GroupDegradeInterceptionStats struct {
 }
 
 type GroupDegradePolicy struct {
-	Mode            string `json:"mode"`
-	ConfirmRounds   int    `json:"confirm_rounds"`
-	Enabled         bool   `json:"enabled"`
-	IntervalMinutes int    `json:"interval_minutes"`
-	AutoPause       bool   `json:"auto_pause"`
-	VerifyAnswer    bool   `json:"verify_answer"`
-	Revision        int64  `json:"revision"`
+	ReassignGroupIDs []int64 `json:"reassign_group_ids,omitempty"`
+	Mode             string  `json:"mode"`
+	ConfirmRounds    int     `json:"confirm_rounds"`
+	Enabled          bool    `json:"enabled"`
+	IntervalMinutes  int     `json:"interval_minutes"`
+	AutoPause        bool    `json:"auto_pause"`
+	VerifyAnswer     bool    `json:"verify_answer"`
+	Revision         int64   `json:"revision"`
 }
 
 type GroupDegradeItem struct {
-	AccountID   int64  `json:"account_id"`
-	AccountName string `json:"account_name"`
-	Reason      string `json:"reason"`
-	Message     string `json:"message"`
-	Paused      bool   `json:"paused"`
+	Reassigned     bool   `json:"reassigned,omitempty"`
+	ReassignFailed bool   `json:"reassign_failed,omitempty"`
+	AccountID      int64  `json:"account_id"`
+	AccountName    string `json:"account_name"`
+	Reason         string `json:"reason"`
+	Message        string `json:"message"`
+	Paused         bool   `json:"paused"`
 }
 
 type GroupDegradeSummary struct {
-	Pending          int `json:"pending"`
+	ReassignGroupIDs []int64 `json:"reassign_group_ids,omitempty"`
+	Reassigned       int     `json:"reassigned"`
+	ReassignFailed   int     `json:"reassign_failed"`
+	Pending          int     `json:"pending"`
 	nextStreaks      map[int64]degradeStreak
 	GroupID          int64              `json:"group_id"`
 	Trigger          string             `json:"trigger"`
@@ -237,7 +245,7 @@ func (s *GroupDegradeService) load(ctx context.Context, id int64) (degradeDocume
 		d.Policy.ConfirmRounds = 2
 		return d, nil, nil
 	}
-	if err != nil || json.Unmarshal([]byte(raw), &d) != nil || d.Policy.Revision <= 0 || !d.Policy.valid() {
+	if err != nil || json.Unmarshal([]byte(raw), &d) != nil || d.Policy.Revision <= 0 || !d.Policy.valid() || !d.Policy.ValidReassignment(id) {
 		return d, nil, ErrGroupDegradeUnavailable
 	}
 	return d, &raw, nil
@@ -246,6 +254,77 @@ func (s *GroupDegradeService) load(ctx context.Context, id int64) (degradeDocume
 func (p GroupDegradePolicy) valid() bool {
 	return (p.Mode == "quick" || (p.Mode == "answer" && !p.VerifyAnswer)) && p.ConfirmRounds >= 1 && p.ConfirmRounds <= 10 &&
 		p.IntervalMinutes >= 0 && p.IntervalMinutes <= 1440 && p.Revision >= 0 && p.Revision <= maxDegradeRevision
+}
+
+// A non-empty list selects reassignment. Older policies have no list.
+func (p GroupDegradePolicy) ValidReassignment(source int64) bool {
+	if len(p.ReassignGroupIDs) > 50 || (p.AutoPause && len(p.ReassignGroupIDs) > 0) {
+		return false
+	}
+	seen := map[int64]bool{source: true}
+	for _, id := range p.ReassignGroupIDs {
+		if id <= 0 || id > maxDegradeRevision || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+func (s *GroupDegradeService) validateTargets(ctx context.Context, id int64, p GroupDegradePolicy) error {
+	if !p.ValidReassignment(id) {
+		return ErrGroupDegradeTargets
+	}
+	if len(p.ReassignGroupIDs) == 0 {
+		return nil
+	}
+	active, err := s.groups.ListActiveByPlatform(ctx, PlatformOpenAI)
+	if err != nil {
+		return ErrGroupDegradeUnavailable.WithCause(err)
+	}
+	live := make(map[int64]bool, len(active))
+	for _, g := range active {
+		live[g.ID] = g.Status == StatusActive && g.Platform == PlatformOpenAI
+	}
+	for _, target := range p.ReassignGroupIDs {
+		if !live[target] {
+			return ErrGroupDegradeTargets
+		}
+	}
+	return s.checkReassignmentCycle(ctx, id, p)
+}
+
+// Repeat the cycle check at run time: two distinct policies may have been
+// saved simultaneously on different nodes.
+func (s *GroupDegradeService) checkReassignmentCycle(ctx context.Context, source int64, p GroupDegradePolicy) error {
+	if !p.Enabled || len(p.ReassignGroupIDs) == 0 {
+		return nil
+	}
+	rows, err := s.settings.ListGroupDegradeSettings(ctx)
+	if err != nil {
+		return ErrGroupDegradeUnavailable.WithCause(err)
+	}
+	seen := make(map[int64]bool)
+	queue := append([]int64(nil), p.ReassignGroupIDs...)
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == source {
+			return infraerrors.BadRequest("GROUP_DEGRADE_CYCLE", "自动转组不能形成循环，请更换目标分组")
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		var d struct {
+			Policy GroupDegradePolicy `json:"policy"`
+		}
+		raw, ok := rows[GroupDegradePrefix+strconv.FormatInt(id, 10)]
+		if ok && json.Unmarshal([]byte(raw), &d) == nil && d.Policy.Enabled {
+			queue = append(queue, d.Policy.ReassignGroupIDs...)
+		}
+	}
+	return nil
 }
 
 func (s *GroupDegradeService) save(ctx context.Context, id int64, prev *string, d degradeDocument) error {
@@ -294,6 +373,9 @@ func (s *GroupDegradeService) Update(ctx context.Context, id int64, p GroupDegra
 	if p.Revision != d.Policy.Revision {
 		return nil, ErrGroupDegradeStale
 	}
+	if err := s.validateTargets(ctx, id, p); err != nil {
+		return nil, err
+	}
 	p.Revision++
 	d = degradeDocument{Policy: p, LastRun: d.LastRun}
 	d.reschedule(time.Now().UTC())
@@ -318,6 +400,9 @@ func (s *GroupDegradeService) start(ctx context.Context, id, revision int64, inc
 	}
 	if !d.Policy.Enabled {
 		return d, infraerrors.BadRequest("GROUP_DEGRADE_DISABLED", "请先启用并保存检测设置")
+	}
+	if err := s.checkReassignmentCycle(ctx, id, d.Policy); err != nil {
+		return d, err
 	}
 	now := time.Now().UTC()
 	if d.RunID != "" && !d.running(now) {
@@ -437,7 +522,8 @@ func (s *GroupDegradeService) check(ctx context.Context, id int64, d degradeDocu
 		return nil, err
 	}
 	summary := &GroupDegradeSummary{nextStreaks: make(map[int64]degradeStreak), GroupID: id, Trigger: d.Trigger, StartedAt: *d.StartedAt, AutoPause: d.Policy.AutoPause, IncludePaused: includePaused, DegradedAccounts: []GroupDegradeItem{}}
-	guard := GroupDegradeGuard{Revision: d.Policy.Revision, RunID: d.RunID, IncludePaused: includePaused}
+	summary.ReassignGroupIDs = d.Policy.ReassignGroupIDs
+	guard := GroupDegradeGuard{Revision: d.Policy.Revision, RunID: d.RunID, IncludePaused: includePaused, ReassignGroupIDs: d.Policy.ReassignGroupIDs}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	workers := make(chan struct{}, 4)
@@ -483,13 +569,18 @@ loop:
 				streak.Count = min(streak.Count+1, d.Policy.ConfirmRounds)
 			}
 			pending := out.verdict == groupDegradeDegraded && streak.Count < d.Policy.ConfirmRounds
+			move := out.verdict == groupDegradeDegraded && !pending && a.Schedulable && len(guard.ReassignGroupIDs) > 0
+			moveFailed := false
 			if out.verdict == groupDegradeNormal || (out.verdict == groupDegradeDegraded && !pending) {
 				db, stop := context.WithTimeout(ctx, 5*time.Second)
 				var err error
 				paused, err = s.accounts.ApplyGroupDegradeResult(db, a, id, guard, GroupDegradeResult{Degraded: out.verdict == groupDegradeDegraded, Reason: out.reason, Message: out.message, Method: out.method})
 				stop()
 				if err != nil {
-					out.verdict = groupDegradeInconclusive
+					moveFailed = move && !errors.Is(err, ErrGroupDegradeStale)
+					if !moveFailed {
+						out.verdict = groupDegradeInconclusive
+					}
 					if !errors.Is(err, ErrGroupDegradeStale) {
 						slog.Warn("group degradation result not applied", "group_id", id, "account_id", a.ID)
 					}
@@ -508,17 +599,24 @@ loop:
 			case groupDegradeNormal:
 				summary.Normal++
 			case groupDegradeDegraded:
-				summary.nextStreaks[a.ID] = streak
+				if !move || moveFailed {
+					summary.nextStreaks[a.ID] = streak
+				}
 				if pending {
 					summary.Pending++
 					return
 				}
 				summary.Degraded++
+				if moveFailed {
+					summary.ReassignFailed++
+				} else if move {
+					summary.Reassigned++
+				}
 				if paused {
 					summary.Paused++
 				}
 				if len(summary.DegradedAccounts) < 50 {
-					summary.DegradedAccounts = append(summary.DegradedAccounts, GroupDegradeItem{AccountID: a.ID, AccountName: a.Name, Reason: out.reason, Message: out.message, Paused: paused})
+					summary.DegradedAccounts = append(summary.DegradedAccounts, GroupDegradeItem{AccountID: a.ID, AccountName: a.Name, Reason: out.reason, Message: out.message, Paused: paused, Reassigned: move && !moveFailed, ReassignFailed: moveFailed})
 				}
 			default:
 				summary.Inconclusive++

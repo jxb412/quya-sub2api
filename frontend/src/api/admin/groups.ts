@@ -27,6 +27,7 @@ export interface GroupDegradeCheckPolicy {
   confirm_rounds: number
   interval_minutes: number
   auto_pause: boolean
+  reassign_group_ids?: number[]
   verify_answer: boolean
   revision: number
 }
@@ -51,6 +52,9 @@ export interface GroupDegradeCheckState {
       pending?: number
       inconclusive: number
       paused: number
+      reassigned?: number
+      reassign_failed?: number
+      reassign_group_ids?: number[]
       ws_fallbacks?: number
       answer_checks?: number
       degraded_accounts: {
@@ -59,6 +63,8 @@ export interface GroupDegradeCheckState {
         reason: string
         message: string
         paused: boolean
+        reassigned?: boolean
+        reassign_failed?: boolean
       }[] | null
     }
   }

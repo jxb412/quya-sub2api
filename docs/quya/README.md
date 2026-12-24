@@ -5,7 +5,7 @@
 | 记录 | 用途 |
 | --- | --- |
 | [自定义功能索引](CUSTOMIZATIONS.md) | 汇总 Q01–Q32，按功能查找代码、维护状态和验证入口 |
-| [Q32 分组巡检](changes/2026-12-24-group-degrade-check.md) | 快检、独立答题和连续失败后的处置 |
+| [Q32 分组巡检](changes/2026-12-24-group-degrade-check.md) | 快检、独立答题、自动暂停和多目标转组 |
 | [Q31 API Key Zstd 统计与并发](changes/2026-12-24-api-key-zstd-stats.md) | 后台自定义压缩并发，查看成功占比、跳过、回退、请求体大小和耗时 |
 | [Q30 GPT 用量补全](changes/2026-12-24-gpt-usage-fallback.md) | 成功回答缺失用量时，按标准格式回传并沿用原有计费流程 |
 | [当前功能台账](REGISTER.md) | 按稳定编号记录必须保留的行为、配置、源码、测试及官方替代规则 |
