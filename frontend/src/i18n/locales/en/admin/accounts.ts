@@ -255,6 +255,8 @@ export default {
         creditsExhaustedUntil: 'AI Credits exhausted, expected recovery at {time}',
         overloadedUntil: 'Overloaded until {time}',
         viewTempUnschedDetails: 'View temp unschedulable details',
+        degradeSuspected: 'Suspected downgrade',
+        degradePaused: 'Auto-paused at detection',
         tempUnschedulableUntil: 'Resumes {time}'
       },
       columns: {

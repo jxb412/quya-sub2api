@@ -92,16 +92,19 @@ func ensureCodexFingerprintSeedSQL(extraExpr string) string {
 		"ELSE " + extraExpr + " END"
 }
 
-func stripCodexFingerprintSeedFromExtraUpdate(extra map[string]any) map[string]any {
+func stripManagedExtraUpdates(extra map[string]any) map[string]any {
 	if extra == nil {
 		return nil
 	}
-	if _, exists := extra["codex_fingerprint_seed"]; !exists {
+	_, seed := extra["codex_fingerprint_seed"]
+	_, marker := extra[groupDegradeMarker]
+	_, resume := extra[groupDegradeResumeEpoch]
+	if !seed && !marker && !resume {
 		return extra
 	}
 	stripped := make(map[string]any, len(extra)-1)
 	for key, value := range extra {
-		if key == "codex_fingerprint_seed" {
+		if key == "codex_fingerprint_seed" || key == groupDegradeMarker || key == groupDegradeResumeEpoch {
 			continue
 		}
 		stripped[key] = value
@@ -531,6 +534,9 @@ func (r *accountRepository) updateLockedAccount(
 		return nil, err
 	}
 	account.Extra = extra
+	if err := preserveGroupDegradeState(ctx, client, account); err != nil {
+		return nil, err
+	}
 	// The probe merge above holds the account row lock until commit.
 	if err := guardQuyaPoolCredentialWrite(ctx, client, account, settings.ExpectedOAuthCredentials); err != nil {
 		return nil, err
@@ -545,7 +551,7 @@ func (r *accountRepository) updateLockedAccount(
 		SetPlatform(account.Platform).
 		SetType(account.Type).
 		SetCredentials(normalizeJSONMap(account.Credentials)).
-		SetExtra(extra).
+		SetExtra(account.Extra).
 		SetConcurrency(account.Concurrency).
 		SetPriority(account.Priority).
 		SetStatus(account.Status).
@@ -2894,10 +2900,13 @@ func (r *accountRepository) SetSchedulable(ctx context.Context, id int64, schedu
 	if scoped := r.accountTransactionScope(ctx); scoped != r {
 		return scoped.SetSchedulable(ctx, id, schedulable)
 	}
-	_, err := r.client.Account.Update().
-		Where(dbaccount.IDEQ(id)).
-		SetSchedulable(schedulable).
-		Save(ctx)
+	var err error
+	if schedulable {
+		_, err = r.client.ExecContext(ctx, `UPDATE accounts SET schedulable = TRUE, updated_at = clock_timestamp(),
+			extra = `+groupDegradeResumeSQL("COALESCE(extra,'{}'::jsonb)")+` WHERE id = $1 AND deleted_at IS NULL`, id)
+	} else {
+		_, err = r.client.Account.Update().Where(dbaccount.IDEQ(id)).SetSchedulable(false).Save(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -2955,7 +2964,7 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	if scoped := r.accountTransactionScope(ctx); scoped != r {
 		return scoped.UpdateExtra(ctx, id, updates)
 	}
-	updates = stripCodexFingerprintSeedFromExtraUpdate(updates)
+	updates = stripManagedExtraUpdates(updates)
 	if len(updates) == 0 {
 		return nil
 	}
@@ -3249,7 +3258,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	updates.Extra = stripCodexFingerprintSeedFromExtraUpdate(updates.Extra)
+	updates.Extra = stripManagedExtraUpdates(updates.Extra)
 
 	setClauses := make([]string, 0, 8)
 	args := make([]any, 0, 8)
@@ -3380,7 +3389,8 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 	_, changesBaseURL := updates.Credentials["base_url"]
 	_, explicitTier := updates.Extra[service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey]
 	resetTier := changesBaseURL && !explicitTier
-	if resetTier || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
+	resuming := updates.Schedulable != nil && *updates.Schedulable
+	if resuming || resetTier || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
 		extraExpression := "COALESCE(extra, '{}'::jsonb)"
 		if resetTier {
 			extraExpression = "(CASE WHEN platform = 'openai' AND (credentials ->> 'base_url') IS DISTINCT FROM (" + credentialPlaceholder + "::jsonb ->> 'base_url') THEN " + extraExpression + " - '" + service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey + "' ELSE " + extraExpression + " END)"
@@ -3472,6 +3482,9 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 		if updates.EnsureCodexFingerprintSeed {
 			extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
+		}
+		if resuming {
+			extraExpression = groupDegradeResumeSQL(extraExpression)
 		}
 		setClauses = append(setClauses, "extra = "+extraExpression)
 	}

@@ -46,7 +46,7 @@ jobs:
         run: go test -tags=unit ./internal/service ./internal/handler -run 'Test.*(OpenAIOAuth429|OpenAI429FastPath|OpenAIHTTP429|OpenAIStream429|OpenAIStreamFailover|ShouldStopOpenAIOAuth429Failover|OpenAIStreamingResponseFailedRateLimit|Handle429)' -count=1 -timeout=240s
       - name: Verify API Key request compression, limits and multi-instance metrics
         working-directory: backend
-        run: go test -tags=unit ./internal/service ./internal/handler/admin ./internal/repository -run 'Test.*(Zstd|CodexRequestCompression|APIKeyRequestCompression)' -count=1 -timeout=300s
+        run: go test -tags=unit ./internal/service ./internal/handler/admin ./internal/repository -run 'Test.*(GroupDegrade|Zstd|CodexRequestCompression|APIKeyRequestCompression)' -count=1 -timeout=300s
       - name: Verify GPT usage fallback, existing upstream usage and billing
         working-directory: backend
         run: go test -tags=unit ./internal/service -run 'Test.*(GPTUsage|QuyaWSUsageFallback|OpenAINonStreamingRecoveredUsage|SyncUpstream)' -count=1 -timeout=300s
@@ -92,7 +92,7 @@ jobs:
         working-directory: backend
         env:
           QUYA_RENEWAL_TEST_DSN: postgres://renewal_test:renewal_test_ci@localhost:5432/quya_renewal_test?sslmode=disable
-        run: go test ./internal/repository -run '^Test(RenewalPostgres|NativeResetPostgres|LegacyStorePostgres)' -count=1
+        run: go test ./internal/repository -run '^Test(GroupDegradePostgres|RenewalPostgres|NativeResetPostgres|LegacyStorePostgres)' -count=1
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:

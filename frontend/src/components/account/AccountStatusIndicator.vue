@@ -32,6 +32,16 @@
       </span>
     </template>
 
+    <span
+      v-if="degradeMarker"
+      data-testid="account-degrade-marker"
+      class="badge badge-warning cursor-help whitespace-nowrap text-xs"
+      :title="degradeHint"
+      :aria-label="degradeHint"
+    >
+      {{ t('admin.accounts.status.degradeSuspected') }}
+    </span>
+
     <!-- Error Info Indicator -->
     <div v-if="hasError && account.error_message" class="group/error relative">
       <svg
@@ -174,6 +184,23 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'show-temp-unsched', account: Account): void
 }>()
+
+const degradeMarker = computed(() => {
+  const { platform, type, extra } = props.account
+  const marker = extra?.fast_degrade_check
+  return platform === 'openai' && type === 'oauth' && marker?.degraded === true ? marker : null
+})
+
+const degradeHint = computed(() => {
+  const marker = degradeMarker.value
+  if (!marker) return ''
+  return [
+    t('admin.accounts.status.degradeSuspected'),
+    marker.message, marker.reason,
+    marker.checked_at && formatDateTime(marker.checked_at),
+    marker.auto_paused === true && t('admin.accounts.status.degradePaused')
+  ].filter(Boolean).join(' · ')
+})
 
 // Computed: is rate limited (429)
 const isRateLimited = computed(() => {

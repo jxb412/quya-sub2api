@@ -51,6 +51,23 @@ function makeAccount(overrides: Partial<Account>): Account {
 }
 
 describe('AccountStatusIndicator', () => {
+  it('shows a downgrade flag alongside the real status and clears it without resuming the account', async () => {
+    const marker = {
+      degraded: true, auto_paused: true, message: 'Model changed', reason: 'model_mismatch',
+      checked_at: '2026-07-10T00:12:23Z'
+    }
+    const account = makeAccount({ platform: 'openai', schedulable: false, extra: { fast_degrade_check: marker } })
+    const wrapper = mount(AccountStatusIndicator, { props: { account } })
+    const badge = wrapper.get('[data-testid="account-degrade-marker"]')
+    expect(badge.text()).toContain('admin.accounts.status.degradeSuspected')
+    expect(badge.attributes('title')).toMatch(/Model changed.*model_mismatch.*2026.*degradePaused/)
+    await wrapper.setProps({ account: { ...account, extra: { fast_degrade_check: { degraded: false } } } })
+    expect(wrapper.find('[data-testid="account-degrade-marker"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('admin.accounts.status.paused')
+    await wrapper.setProps({ account: { ...account, type: 'apikey' } })
+    expect(wrapper.find('[data-testid="account-degrade-marker"]').exists()).toBe(false)
+  })
+
   it('Claude 5 系列模型限流时显示 Opus 和 Sonnet 的短别名', () => {
     const wrapper = mount(AccountStatusIndicator, {
       props: {

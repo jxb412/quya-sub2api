@@ -21,6 +21,68 @@ export interface LiveCapability {
   reason?: string
 }
 
+export interface GroupDegradeCheckPolicy {
+  enabled: boolean
+  mode: 'quick' | 'answer'
+  confirm_rounds: number
+  interval_minutes: number
+  auto_pause: boolean
+  verify_answer: boolean
+  revision: number
+}
+
+export interface GroupDegradeCheckState {
+  policy: GroupDegradeCheckPolicy
+  status: {
+    running: boolean
+    next_run_at?: string
+    last_error?: string
+    last_run?: {
+      group_id: number
+      started_at: string
+      finished_at: string
+      duration_ms: number
+      trigger: string
+      auto_pause: boolean
+      include_paused: boolean
+      total: number
+      normal: number
+      degraded: number
+      pending?: number
+      inconclusive: number
+      paused: number
+      ws_fallbacks?: number
+      answer_checks?: number
+      degraded_accounts: {
+        account_id: number
+        account_name: string
+        reason: string
+        message: string
+        paused: boolean
+      }[] | null
+    }
+  }
+  interception_stats?: { total_accounts: number; today_accounts: number } | null
+}
+
+export async function getGroupDegradeCheck(id: number): Promise<GroupDegradeCheckState> {
+  const { data } = await apiClient.get<GroupDegradeCheckState>(`/admin/groups/${id}/degrade-check`)
+  return data
+}
+
+export async function setGroupDegradeCheck(id: number, policy: GroupDegradeCheckPolicy): Promise<GroupDegradeCheckState> {
+  const { data } = await apiClient.put<GroupDegradeCheckState>(`/admin/groups/${id}/degrade-check`, policy)
+  return data
+}
+
+export async function runGroupDegradeCheck(
+  id: number,
+  options: { include_paused: boolean; revision: number }
+): Promise<GroupDegradeCheckState> {
+  const { data } = await apiClient.post<GroupDegradeCheckState>(`/admin/groups/${id}/degrade-check/run`, options)
+  return data
+}
+
 /**
  * List all groups with pagination
  * @param page - Page number (default: 1)
@@ -472,6 +534,9 @@ export async function getCapacitySummary(): Promise<
 
 export const groupsAPI = {
   list,
+  getGroupDegradeCheck,
+  setGroupDegradeCheck,
+  runGroupDegradeCheck,
   getAll,
   getByPlatform,
   getAllIncludingInactive,

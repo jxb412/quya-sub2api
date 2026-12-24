@@ -484,6 +484,8 @@ export default {
         creditsExhaustedUntil: 'AI Credits 已用尽，预计 {time} 恢复',
         overloadedUntil: '负载过重，重置时间：{time}',
         viewTempUnschedDetails: '查看临时不可调度详情',
+        degradeSuspected: '疑似降智',
+        degradePaused: '检测时已自动暂停',
         tempUnschedulableUntil: '预计 {time} 恢复'
       },
       tempUnschedulable: {

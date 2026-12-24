@@ -170,6 +170,7 @@ function mountView() {
         GroupCapacityBadge: true,
         GroupRateMultipliersModal: true,
         GroupRPMOverridesModal: true,
+        GroupDegradeCheckModal: true,
         VueDraggable: true
       }
     }
@@ -232,10 +233,27 @@ describe('GroupsView duplicate action', () => {
     wrapper.unmount()
   })
 
+  it('offers the downgrade check for OpenAI groups only', async () => {
+    listGroups.mockResolvedValueOnce({
+      items: [{ ...sourceGroup, id: 43, platform: 'gemini' }, sourceGroup], total: 2, page: 1, page_size: 20, pages: 1
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const actions = wrapper.findAll('[data-testid="group-degrade-check"]')
+    expect(actions).toHaveLength(1)
+    await actions[0].trigger('click')
+    const modal = wrapper.getComponent({ name: 'GroupDegradeCheckModal' })
+    expect(modal.props('group').id).toBe(sourceGroup.id)
+    modal.vm.$emit('close')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'GroupDegradeCheckModal' }).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('hides advanced group actions in simple mode', async () => {
     authState.isSimpleMode = true
     const compositeGroup = { ...sourceGroup, platform: 'composite' }
-    listGroups.mockResolvedValueOnce({ items: [compositeGroup], total: 1, page: 1, page_size: 20, pages: 1 })
+    listGroups.mockResolvedValueOnce({ items: [{ ...compositeGroup, id: 43 }, sourceGroup], total: 2, page: 1, page_size: 20, pages: 1 })
     const wrapper = mountView()
     await flushPromises()
 
@@ -243,6 +261,7 @@ describe('GroupsView duplicate action', () => {
     expect(wrapper.find('[data-testid="group-composite-routes"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="group-rate-multipliers"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="group-rpm-overrides"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="group-degrade-check"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

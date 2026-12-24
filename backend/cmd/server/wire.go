@@ -206,6 +206,7 @@ func provideCleanup(
 		promptAudit,
 		pluginManager,
 		nil,
+		nil,
 	).Cleanup
 }
 
@@ -263,6 +264,7 @@ func provideAppLifecycle(
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 	settings *service.SettingService,
+	groupDegrade *service.GroupDegradeService,
 ) *AppLifecycle {
 	type cleanupStep struct {
 		name string
@@ -377,6 +379,10 @@ func provideAppLifecycle(
 			if subscriptionExpiry != nil {
 				subscriptionExpiry.Stop()
 			}
+			return nil
+		}},
+		{"GroupDegradeService", func() error {
+			groupDegrade.Stop()
 			return nil
 		}},
 		{"ScheduledTestRunnerService", func() error {

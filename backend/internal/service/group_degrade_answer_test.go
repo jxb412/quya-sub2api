@@ -1,0 +1,151 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+)
+
+func TestGroupDegradeAnswerArithmetic(t *testing.T) {
+	// (12*18+5-21)=200; 7 people split 196, leaving 4; 3 receive 84.
+	require.Equal(t, "84", groupQuestion(12, 18, 5, 21, 7, 3).Expected)
+	// 200 is exactly divisible by 8.
+	require.Equal(t, "125", groupQuestion(12, 18, 5, 21, 8, 5).Expected)
+	require.NotEqual(t, newGroupQuestion(0).Prompt, newGroupQuestion(1).Prompt)
+}
+
+func groupAnswerStream(answer string) string {
+	return fmt.Sprintf(`event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_synthetic","status":"completed","model":"gpt-6.2-astra","output":[{"type":"reasoning"},{"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":30,"output_tokens":5,"total_tokens":35,"output_tokens_details":{"reasoning_tokens":2}}}}
+
+`, answer)
+}
+
+func TestGroupDegradeAnswerStream(t *testing.T) {
+	good := groupAnswerStream("123")
+	delta := `data: {"type":"response.output_text.delta","delta":"123"}` + "\n\n"
+	for _, tc := range []struct {
+		name, body string
+		valid      bool
+	}{
+		{"valid", delta + good, true},
+		{"no delta", strings.ReplaceAll(good, "\n", "\r\n"), true},
+		{"multiple answers", groupAnswerStream("123 or 1"), false},
+		{"trailing units", groupAnswerStream("123 candies"), false},
+		{"partial", delta + "data: [DONE]\n\n", false},
+		{"unterminated", strings.TrimSpace(good), false},
+		{"failure", `data: {"type":"response.failed"}` + "\n\n" + good, false},
+		{"incomplete", strings.Replace(good, `"status":"completed"`, `"status":"incomplete"`, 1), false},
+		{"wrong identity", `data: {"type":"response.created","response":{"id":"resp_other"}}` + "\n\n" + good, false},
+		{"conflicting text", delta + groupAnswerStream("456"), false},
+		{"conflicting done", `data: {"type":"response.output_text.done","text":"456"}` + "\n\n" + good, false},
+		{"missing id", strings.Replace(good, `"id":"resp_synthetic",`, "", 1), false},
+		{"no usage", strings.Replace(good, `"usage"`, `"no_usage"`, 1), false},
+		{"all hidden", strings.Replace(good, `"reasoning_tokens":2`, `"reasoning_tokens":5`, 1), false},
+		{"fractional tokens", strings.Replace(good, `"input_tokens":30`, `"input_tokens":30.5`, 1), false},
+		{"bad usage", strings.Replace(good, `"total_tokens":35`, `"total_tokens":0`, 1), false},
+		{"ambiguous", strings.Replace(good, `"text":"123"`, `"text":"123","text":"999"`, 1), false},
+		{"oversize", ":" + strings.Repeat(" ", groupAnswerMaxBytes) + "\n\n" + good, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := readGroupAnswer(strings.NewReader(tc.body))
+			require.Equal(t, tc.valid, ok)
+			if ok {
+				require.Equal(t, "123", got)
+			}
+		})
+	}
+}
+
+type groupAnswerMock struct {
+	HTTPUpstream
+	t     *testing.T
+	turns []string
+	calls int
+}
+
+func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (*http.Response, error) {
+	t := m.t
+	require.Less(t, m.calls, len(m.turns))
+	action := m.turns[m.calls]
+	m.calls++
+	require.Equal(t, "http://proxy.example:7890", proxy)
+	require.EqualValues(t, 10, id)
+	require.Equal(t, "Bearer fixture", req.Header.Get("Authorization"))
+	require.Equal(t, "text/event-stream", req.Header.Get("Accept"))
+	require.Nil(t, openAIHTTPWSAttemptFromContext(req.Context()))
+	deadline, ok := req.Context().Deadline()
+	require.True(t, ok)
+	require.LessOrEqual(t, time.Until(deadline), 12*time.Second)
+	body, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	doc := gjson.ParseBytes(body)
+	require.Equal(t, "gpt-6.2-astra", doc.Get("model").Str)
+	require.Equal(t, "low", doc.Get("reasoning.effort").Str)
+	require.Equal(t, gjson.False, doc.Get("store").Type)
+	require.Equal(t, gjson.True, doc.Get("stream").Type)
+	text := doc.Get("input.0.content.0.text").Str
+	numbers := regexp.MustCompile(`[0-9]+`).FindAllString(text, -1)
+	require.Len(t, numbers, 6)
+	var v [6]int
+	for i, n := range numbers {
+		v[i], err = strconv.Atoi(n)
+		require.NoError(t, err)
+	}
+	// Verify the expected result independently by distributing each full round.
+	inventory := v[0]*v[1] + v[2] - v[3]
+	require.Positive(t, v[4])
+	total := 0
+	for inventory >= v[4] {
+		inventory -= v[4]
+		total += v[5]
+	}
+	status := 200
+	answer := strconv.Itoa(total)
+	switch action {
+	case "wrong":
+		answer = strconv.Itoa(total + 1)
+	case "invalid":
+		answer = "not an integer"
+	case "429":
+		status = 429
+	case "error":
+		return nil, errors.New("private test error")
+	}
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(groupAnswerStream(answer)))}, nil
+}
+
+func TestGroupDegradeAnswerVerification(t *testing.T) {
+	for _, tc := range []struct{ actions, verdict string }{
+		{"correct", "normal"},
+		{"wrong correct", "normal"},
+		{"wrong wrong", "degraded"},
+		{"wrong invalid", "inconclusive"},
+		{"invalid", "inconclusive"},
+		{"429", "inconclusive"},
+		{"wrong error", "inconclusive"},
+	} {
+		t.Run(tc.actions, func(t *testing.T) {
+			mock := &groupAnswerMock{t: t, turns: strings.Fields(tc.actions)}
+			s := &OpenAIGatewayService{httpUpstream: mock}
+			account := &Account{ID: 10, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "fixture"}, Proxy: &Proxy{ID: 1, Protocol: "http", Host: "proxy.example", Port: 7890}}
+			account.ProxyID = &account.Proxy.ID
+			out := s.verifyGroupDegrade(context.Background(), account)
+			require.Equal(t, len(mock.turns), mock.calls)
+			require.Equal(t, tc.verdict, out.verdict)
+			require.Equal(t, groupAnswerMethod, out.method)
+			require.NotContains(t, out.message, "private")
+			require.False(t, out.usedWS)
+		})
+	}
+}
