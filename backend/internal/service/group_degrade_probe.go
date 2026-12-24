@@ -329,7 +329,8 @@ func groupProbeClassifyJSON(status int, doc gjson.Result) groupDegradeOutcome {
 		return unknown
 	}
 	message := strings.ToLower(upstreamErr.Get("message").Str)
-	if param != "reasoning.effort" && !(param == "" && strings.Contains(message, groupDegradeProbeModel) && strings.Contains(message, "'minimal'")) {
+	implicitEffort := param == "" && strings.Contains(message, groupDegradeProbeModel) && strings.Contains(message, "'minimal'")
+	if param != "reasoning.effort" && !implicitEffort {
 		return unknown
 	}
 	_, list, ok := strings.Cut(message, "supported values are:")
