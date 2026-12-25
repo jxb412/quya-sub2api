@@ -18,7 +18,8 @@ func TestGroupDegradePostgresRecheckDisabled(t *testing.T) {
 	require.NoError(t, err)
 	after := groupDegradeSnapshot(t, db, 1)
 	require.False(t, after.Schedulable)
-	m := after.Extra[groupDegradeMarker].(map[string]any)
+	m, ok := after.Extra[groupDegradeMarker].(map[string]any)
+	require.True(t, ok)
 	require.Equal(t, false, m["degraded"])
 	require.NotContains(t, m, "recheck_epoch")
 }
@@ -32,7 +33,12 @@ func TestGroupDegradePostgresRecheckLifecycle(t *testing.T) {
 		require.NoError(t, err)
 	}
 	snapshot := func() *service.Account { return groupDegradeSnapshot(t, db, 1) }
-	marker := func() map[string]any { return snapshot().Extra[groupDegradeMarker].(map[string]any) }
+	marker := func() map[string]any {
+		t.Helper()
+		m, ok := snapshot().Extra[groupDegradeMarker].(map[string]any)
+		require.True(t, ok)
+		return m
+	}
 	bad := service.GroupDegradeResult{Degraded: true, Reason: "model"}
 	good := service.GroupDegradeResult{Method: "oauth_minimal"}
 	exec(`UPDATE settings SET value=(jsonb_set(value::jsonb,'{policy,recheck_minutes}','1') ||
