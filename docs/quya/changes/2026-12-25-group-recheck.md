@@ -23,5 +23,8 @@
 
 - 业务提交 [3e78fb723](https://github.com/jxb412/quya-sub2api/commit/3e78fb723aeeb93142115f6f159341ec6d58b2da)。补齐 PostgreSQL 测试中的类型断言检查后，以 [1e223baa7](https://github.com/jxb412/quya-sub2api/commit/1e223baa71847c9b4f090403c9fbc8497a29e2e2) 为发布版本。[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/51771054926)及[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/51771066813)通过。版本 `0.4.50-quya.1-ctxpool.1e223baa7184`，镜像 `ghcr.io/jxb412/sub2api:ctx-pool-1e223baa71847c9b4f090403c9fbc8497a29e2e2`，摘要 `sha256:793083c6728bbc148bb393f11dda0a9535312322a28e811458c4d8830e7f8860`。
 - 测试服升级后健康，重启计数 0，管理端复检控件已发布。用隔离的合成数据验证分钟范围、开关及互斥、独立计时、重新启用不复用旧授权、转组规则；临时资源已清理。暂停、复检结论和恢复事务由本地及镜像流水线合成测试验证，未对真实账号触发答题。
-- 三台正式服已预拉并校验摘要、运行配置、回退镜像、迁移记录和服务健康。仍运行 0.4.49，未切换应用或修改巡检设置。
-- [独立 CI](https://github.com/jxb412/quya-sub2api/actions/runs/51771054831)：单元测试、前端检查及静态检查通过。首轮全量集成测试在仓储测试入口等待临时 PostgreSQL 启动超时，macOS 脚本任务因执行机容量被取消。已触发重跑，最终结果以该链接为准。
+- [独立 CI](https://github.com/jxb412/quya-sub2api/actions/runs/51771054831)：首轮临时 PostgreSQL 启动超时，重跑后单元及集成测试、前端、静态和发布工具检查通过。macOS 脚本任务两次未分配到执行机，未运行；部署脚本和检查定义与[已通过的基线](https://github.com/jxb412/quya-sub2api/actions/runs/51632788348/job/159595964232)相同。
+
+## 正式升级
+
+2026-12-25 按指令将三台正式服逐台切到上述同一镜像。节点与两个公网入口的版本、健康检查均通过，容器重启计数为 0。各节点本地健康探针不可用约 10.8、10.5、15.9 秒，不代表公网中断时长。已核对 WS、运行配置、依赖容器、迁移记录与巡检策略未变，保留回退镜像与配置。复检默认关闭，本次未开启。
