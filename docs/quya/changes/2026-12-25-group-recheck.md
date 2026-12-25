@@ -18,3 +18,10 @@
 ## 验证
 
 本地 Go 服务专项 `^TestGroupDegrade` 及隔离 PostgreSQL `^TestGroupDegradePostgres`（10 组）通过。覆盖有效期、复检独立计时、任务中断、单次恢复、失败再等待、无结论、手动撤权、跨组隔离、冷却拦截、调度事件回滚与原有转组。管理端处理器编译、前端弹窗及文案 19 项测试、类型检查和 ESLint 通过。
+
+## 发布记录
+
+- 业务提交 [3e78fb723](https://github.com/jxb412/quya-sub2api/commit/3e78fb723aeeb93142115f6f159341ec6d58b2da)。补齐 PostgreSQL 测试中的类型断言检查后，以 [1e223baa7](https://github.com/jxb412/quya-sub2api/commit/1e223baa71847c9b4f090403c9fbc8497a29e2e2) 为发布版本。[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/51771054926)及[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/51771066813)通过。版本 `0.4.50-quya.1-ctxpool.1e223baa7184`，镜像 `ghcr.io/jxb412/sub2api:ctx-pool-1e223baa71847c9b4f090403c9fbc8497a29e2e2`，摘要 `sha256:793083c6728bbc148bb393f11dda0a9535312322a28e811458c4d8830e7f8860`。
+- 测试服升级后健康，重启计数 0，管理端复检控件已发布。用隔离的合成数据验证分钟范围、开关及互斥、独立计时、重新启用不复用旧授权、转组规则；临时资源已清理。暂停、复检结论和恢复事务由本地及镜像流水线合成测试验证，未对真实账号触发答题。
+- 三台正式服已预拉并校验摘要、运行配置、回退镜像、迁移记录和服务健康。仍运行 0.4.49，未切换应用或修改巡检设置。
+- [独立 CI](https://github.com/jxb412/quya-sub2api/actions/runs/51771054831)：单元测试、前端检查及静态检查通过。首轮全量集成测试在仓储测试入口等待临时 PostgreSQL 启动超时，macOS 脚本任务因执行机容量被取消。已触发重跑，最终结果以该链接为准。
