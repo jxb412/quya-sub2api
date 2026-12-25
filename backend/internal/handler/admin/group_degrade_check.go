@@ -59,6 +59,7 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		return
 	}
 	var input struct {
+		RecheckMinutes   int     `json:"recheck_minutes"`
 		Mode             string  `json:"mode"`
 		ConfirmRounds    int     `json:"confirm_rounds"`
 		Enabled          *bool   `json:"enabled"`
@@ -73,6 +74,7 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		return
 	}
 	data, err := h.degrade.Update(c.Request.Context(), id, service.GroupDegradePolicy{
+		RecheckMinutes:   input.RecheckMinutes,
 		ReassignGroupIDs: input.ReassignGroupIDs,
 		Mode:             input.Mode, ConfirmRounds: input.ConfirmRounds, Enabled: *input.Enabled, VerifyAnswer: *input.VerifyAnswer, IntervalMinutes: *input.Interval, AutoPause: *input.AutoPause, Revision: *input.Revision,
 	})

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -20,15 +21,25 @@ const (
 	groupDegradeResumeEpoch = "quya_degrade_resume_epoch"
 )
 
+// An explicit pause owns the decision even if the account was already paused.
+// Change the marker in the same UPDATE as the scheduling/status flag, fencing
+// any in-flight recheck that still holds the previous marker.
+func groupDegradeRevokeSQL(extra string) string {
+	return "(" + extra + `) || CASE
+		WHEN platform = 'openai' AND type = 'oauth' AND parent_account_id IS NULL
+		     AND jsonb_typeof(extra->'fast_degrade_check') = 'object'
+		THEN jsonb_build_object('fast_degrade_check',
+			((extra->'fast_degrade_check') - 'paused_at' - 'recheck_epoch' - 'recheck_since') ||
+			'{"auto_paused":false}'::jsonb)
+		ELSE '{}'::jsonb END`
+}
+
 // A manual false -> true transition fences even an older check which observed
 // true before the pause. Do not treat routine usage or quota writes as resumes.
 func groupDegradeResumeSQL(extra string) string {
-	return "(" + extra + `) || CASE
+	return groupDegradeRevokeSQL(extra) + ` || CASE
 		WHEN platform = 'openai' AND type = 'oauth' AND parent_account_id IS NULL AND NOT schedulable
-		THEN jsonb_build_object('quya_degrade_resume_epoch', gen_random_uuid()::text) ||
-			CASE WHEN jsonb_typeof(extra->'fast_degrade_check') = 'object'
-			THEN jsonb_build_object('fast_degrade_check', ((extra->'fast_degrade_check') - 'paused_at') || '{"auto_paused":false}'::jsonb)
-			ELSE '{}'::jsonb END
+		THEN jsonb_build_object('quya_degrade_resume_epoch', gen_random_uuid()::text)
 		ELSE '{}'::jsonb END`
 }
 
@@ -63,9 +74,14 @@ func preserveGroupDegradeState(ctx context.Context, client *dbent.Client, accoun
 	// A current whole-account update (e.g. CRS sync) can explicitly resume too.
 	if !schedulable && account.Schedulable && account.Status != service.StatusError {
 		extra[groupDegradeResumeEpoch] = uuid.NewString()
+	}
+	// Saving an unrelated field on an already-paused account is not a pause.
+	if schedulable != account.Schedulable || account.Status != service.StatusActive {
 		if m, ok := extra[groupDegradeMarker].(map[string]any); ok {
 			m["auto_paused"] = false
 			delete(m, "paused_at")
+			delete(m, "recheck_epoch")
+			delete(m, "recheck_since")
 		}
 	}
 	return nil
@@ -237,11 +253,12 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		return false, err
 	}
 	var state struct {
-		Policy     service.GroupDegradePolicy `json:"policy"`
-		RunID      string                     `json:"run_id"`
-		LeaseUntil int64                      `json:"lease_until"`
-		Trigger    string                     `json:"trigger"`
-		StartedAt  string                     `json:"started_at"`
+		Policy       service.GroupDegradePolicy `json:"policy"`
+		RunID        string                     `json:"run_id"`
+		LeaseUntil   int64                      `json:"lease_until"`
+		Trigger      string                     `json:"trigger"`
+		RecheckEpoch string                     `json:"recheck_epoch"`
+		StartedAt    string                     `json:"started_at"`
 	}
 	if json.Unmarshal([]byte(raw), &state) != nil || !state.Policy.Enabled || state.Policy.Revision != guard.Revision || state.RunID != guard.RunID {
 		return false, service.ErrGroupDegradeStale
@@ -252,6 +269,25 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 	}
 	pause := result.Degraded && state.Policy.AutoPause && account.Schedulable
 	old, _ := account.Extra[groupDegradeMarker].(map[string]any)
+	if guard.Recheck != (state.Trigger == "recheck") || (result.Inconclusive && !guard.Recheck) {
+		return false, service.ErrGroupDegradeStale
+	}
+	if guard.Recheck {
+		due, ok := service.GroupDegradeRecheckAt(account, groupID, state.RecheckEpoch, state.Policy)
+		if !ok || due.After(time.Now()) || !guard.IncludePaused {
+			return false, service.ErrGroupDegradeStale
+		}
+	} else if !account.Schedulable && old["auto_paused"] == true && old["recheck_epoch"] != nil {
+		// Manual probes must not clear a pending recheck. An obsolete grant
+		// from this group can be dropped after its rule was switched off.
+		var owner struct {
+			GroupID int64 `json:"group_id"`
+		}
+		if old["recheck_epoch"] == state.RecheckEpoch || json.Unmarshal(previous, &owner) != nil || owner.GroupID != groupID {
+			return false, nil
+		}
+	}
+	resume := guard.Recheck && !result.Degraded && !result.Inconclusive
 	wasDegraded := old["degraded"] == true
 	checked := time.Now().UTC().Format(time.RFC3339Nano)
 	marker := map[string]any{
@@ -274,7 +310,19 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		marker["reassigned_group_ids"] = state.Policy.ReassignGroupIDs
 	} else if pause {
 		marker["paused_at"] = checked
-	} else if !account.Schedulable && old["auto_paused"] == true {
+		if state.Policy.RecheckMinutes > 0 && state.RecheckEpoch != "" {
+			marker["recheck_epoch"] = state.RecheckEpoch
+			marker["recheck_since"] = checked
+		}
+	} else if !resume && !account.Schedulable && old["auto_paused"] == true {
+		if result.Inconclusive {
+			// Keep the last definite diagnosis, never store transport errors.
+			marker = maps.Clone(old)
+		}
+		if guard.Recheck {
+			marker["recheck_epoch"] = state.RecheckEpoch
+			marker["recheck_since"] = checked
+		}
 		marker["auto_paused"] = true
 		marker["paused_at"] = old["paused_at"]
 	}
@@ -283,10 +331,25 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		return false, err
 	}
 	// Check wall-clock lease expiry after all lock waits, not at tx start.
-	res, err := client.ExecContext(ctx, `
+	update := `
 		UPDATE accounts SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('fast_degrade_check', $2::jsonb),
 			schedulable = schedulable AND NOT $3, updated_at = clock_timestamp()
-		WHERE id = $1 AND clock_timestamp() < to_timestamp($4)`, account.ID, string(data), pause, state.LeaseUntil)
+		WHERE id = $1 AND clock_timestamp() < to_timestamp($4)`
+	args := []any{account.ID, string(data), pause, state.LeaseUntil}
+	if resume {
+		// A fresh resume epoch invalidates pre-pause failure streaks in every group.
+		// Eligibility can change between the start of the probe and this write.
+		update = `UPDATE accounts SET extra=extra || jsonb_build_object('fast_degrade_check',$2::jsonb,
+			'quya_degrade_resume_epoch',gen_random_uuid()::text), schedulable=TRUE,updated_at=clock_timestamp()
+			WHERE id=$1 AND NOT schedulable AND status='active' AND deleted_at IS NULL
+			AND (NOT auto_pause_on_expired OR expires_at IS NULL OR expires_at>clock_timestamp())
+			AND (overload_until IS NULL OR overload_until<=clock_timestamp())
+			AND (rate_limit_reset_at IS NULL OR rate_limit_reset_at<=clock_timestamp())
+			AND (temp_unschedulable_until IS NULL OR temp_unschedulable_until<=clock_timestamp())
+			AND clock_timestamp()<to_timestamp($3)`
+		args = []any{account.ID, string(data), state.LeaseUntil}
+	}
+	res, err := client.ExecContext(ctx, update, args...)
 	if err != nil {
 		return false, err
 	}
@@ -305,7 +368,7 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 			return false, err
 		}
 	}
-	changed := pause || move || result.Degraded != wasDegraded
+	changed := pause || move || resume || (!result.Inconclusive && result.Degraded != wasDegraded)
 	if changed {
 		event := service.SchedulerOutboxEventAccountChanged
 		var payload any

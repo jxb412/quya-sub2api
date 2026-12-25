@@ -17,7 +17,7 @@ vi.mock('vue-i18n', () => ({
 
 const policy = {
   enabled: true, mode: 'quick', confirm_rounds: 2,
-  interval_minutes: 0, auto_pause: false, verify_answer: false, revision: 5
+  interval_minutes: 0, auto_pause: false, recheck_minutes: 0, verify_answer: false, revision: 5
 }
 const idle = { policy, status: { running: false } }
 const active = { policy, status: { running: true } }
@@ -25,6 +25,8 @@ const group = (id: number) => ({ id, name: 'group-' + id, platform: 'openai' }) 
 const run = '[data-testid="degrade-run"]'
 const save = '[data-testid="degrade-save"]'
 const reassign = 'input[name="degrade-action"][value="reassign"]'
+const recheck = '[data-testid="degrade-recheck"]'
+const minutes = '#degrade-recheck-minutes'
 const picker = '[data-testid="degrade-targets"]'
 const destination = (id: number) => ({ ...group(id), status: 'active' })
 
@@ -46,6 +48,79 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers() })
 
 describe('group downgrade checks', () => {
+  it('keeps rechecks opt-in for legacy policies and validates separate minutes even with manual-only checks', async () => {
+    const legacy = { ...policy, auto_pause: true, recheck_minutes: undefined }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: legacy })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(recheck).element.checked).toBe(false)
+    expect(wrapper.find(minutes).exists()).toBe(false)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(recheck).setValue(true)
+    expect(wrapper.get<HTMLInputElement>(minutes).element.value).toBe('30')
+    expect(wrapper.get(save).attributes('disabled')).toBeUndefined()
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    for (const n of ['0', '-1', '0.5', '1441', '']) {
+      await wrapper.get(minutes).setValue(n)
+      expect(wrapper.get('[role="alert"]').text()).toContain('degradeCheck.invalidRecheck')
+      expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+      expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    }
+    for (const [revision, n] of [[5, 1], [6, 1440], [7, 0]]) {
+      if (n) await wrapper.get(minutes).setValue(String(n))
+      else await wrapper.get(recheck).setValue(false)
+      const expected = { ...policy, auto_pause: true, revision, recheck_minutes: n }
+      groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: revision + 1 } })
+      await wrapper.get(save).trigger('click')
+      await flushPromises()
+      expect(groups.setGroupDegradeCheck).toHaveBeenLastCalledWith(1, expected)
+      expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    }
+    expect(wrapper.find(minutes).exists()).toBe(false)
+  })
+
+  it.each(['mark', 'reassign'])('clears saved recheck minutes when changing the action to %s', async action => {
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, auto_pause: true, recheck_minutes: 45 } })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(minutes).element.value).toBe('45')
+    await wrapper.get('input[name="degrade-action"][value="' + action + '"]').setValue()
+    await flushPromises()
+    expect(wrapper.find(recheck).exists()).toBe(false)
+    expect(wrapper.find(minutes).exists()).toBe(false)
+    if (action === 'reassign') await wrapper.get(picker + ' input[value="2"]').setValue(true)
+    const expected = action === 'reassign' ? { ...policy, reassign_group_ids: [2] } : policy
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck).toHaveBeenCalledWith(1, expected)
+  })
+
+  it('keeps the recheck summary and schedule separate from the ordinary report', async () => {
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({
+      policy: { ...policy, auto_pause: true, recheck_minutes: 30 },
+      status: {
+        running: false,
+        last_run: { finished_at: '2026-12-25T10:00:00Z', total: 9, paused: 5 },
+        next_recheck_at: '2026-12-25T11:00:00Z',
+        last_recheck: { trigger: 'recheck', finished_at: '2026-12-25T10:30:00Z', total: 5, resumed: 3, waiting: 2 }
+      }
+    })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.text()).toContain('degradeCheck.finished{"time":"2026-12-25T10:00:00Z"}')
+    expect(wrapper.text()).toContain('degradeCheck.noSchedule')
+    const report = wrapper.get('[data-testid="degrade-recheck-status"]')
+    expect(report.text()).toContain('degradeCheck.nextRecheck{"time":"2026-12-25T11:00:00Z"}')
+    expect(report.text()).toContain('degradeCheck.lastRecheck{"time":"2026-12-25T10:30:00Z"}')
+    expect(report.text()).toContain('degradeCheck.resumed{"count":3}')
+    expect(report.text()).toContain('degradeCheck.waiting{"count":2}')
+    await wrapper.setProps({ group: group(2) })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="degrade-recheck-status"]').exists()).toBe(false)
+    expect(wrapper.find(recheck).exists()).toBe(false)
+  })
+
   it('loads only other active OpenAI groups on demand and saves multiple filtered selections instead of pausing', async () => {
     groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, auto_pause: true } })
     groups.getAll.mockResolvedValueOnce([

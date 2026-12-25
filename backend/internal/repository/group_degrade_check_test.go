@@ -24,6 +24,8 @@ func groupDegradePostgres(t *testing.T) (*sql.DB, *accountRepository, service.Gr
 		ALTER TABLE groups ADD COLUMN platform TEXT NOT NULL DEFAULT 'openai';
 		ALTER TABLE groups ADD COLUMN require_privacy_set BOOLEAN NOT NULL DEFAULT false;
 		CREATE TABLE accounts (id BIGINT PRIMARY KEY, platform TEXT DEFAULT 'openai', type TEXT DEFAULT 'oauth',
+			auto_pause_on_expired BOOLEAN NOT NULL DEFAULT true, expires_at TIMESTAMPTZ, overload_until TIMESTAMPTZ,
+			rate_limit_reset_at TIMESTAMPTZ, temp_unschedulable_until TIMESTAMPTZ,
 			status TEXT DEFAULT 'active', schedulable BOOLEAN DEFAULT TRUE, deleted_at TIMESTAMPTZ,
 			updated_at TIMESTAMPTZ DEFAULT now(), extra JSONB DEFAULT '{"keep":true}', credentials JSONB DEFAULT '{}',
 			parent_account_id BIGINT, proxy_id BIGINT);

@@ -27,9 +27,42 @@ export interface GroupDegradeCheckPolicy {
   confirm_rounds: number
   interval_minutes: number
   auto_pause: boolean
+  recheck_minutes?: number
   reassign_group_ids?: number[]
   verify_answer: boolean
   revision: number
+}
+
+export interface GroupDegradeSummary {
+  group_id: number
+  started_at: string
+  finished_at: string
+  duration_ms: number
+  trigger: string
+  auto_pause: boolean
+  include_paused: boolean
+  total: number
+  normal: number
+  degraded: number
+  pending?: number
+  inconclusive: number
+  paused: number
+  resumed?: number
+  waiting?: number
+  reassigned?: number
+  reassign_failed?: number
+  reassign_group_ids?: number[]
+  ws_fallbacks?: number
+  answer_checks?: number
+  degraded_accounts: {
+    account_id: number
+    account_name: string
+    reason: string
+    message: string
+    paused: boolean
+    reassigned?: boolean
+    reassign_failed?: boolean
+  }[] | null
 }
 
 export interface GroupDegradeCheckState {
@@ -37,36 +70,10 @@ export interface GroupDegradeCheckState {
   status: {
     running: boolean
     next_run_at?: string
+    next_recheck_at?: string
     last_error?: string
-    last_run?: {
-      group_id: number
-      started_at: string
-      finished_at: string
-      duration_ms: number
-      trigger: string
-      auto_pause: boolean
-      include_paused: boolean
-      total: number
-      normal: number
-      degraded: number
-      pending?: number
-      inconclusive: number
-      paused: number
-      reassigned?: number
-      reassign_failed?: number
-      reassign_group_ids?: number[]
-      ws_fallbacks?: number
-      answer_checks?: number
-      degraded_accounts: {
-        account_id: number
-        account_name: string
-        reason: string
-        message: string
-        paused: boolean
-        reassigned?: boolean
-        reassign_failed?: boolean
-      }[] | null
-    }
+    last_run?: GroupDegradeSummary
+    last_recheck?: GroupDegradeSummary
   }
   interception_stats?: { total_accounts: number; today_accounts: number } | null
 }

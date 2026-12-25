@@ -51,7 +51,7 @@
 | Q28 | 视频识别与 429 兜底 | 识别和 API 兜底默认关闭。API Key 直连须逐账号显式启用，不能绕过独立的 429 兜底开关或本地帧审核。白名单允许指定会员在总开关关闭时使用。按会员和 OAuth 账号限制并发，会员频次按滚动 60 秒计。上传前可按策略切换，上传后不重放整段视频。 | [设置](../../frontend/src/components/admin/settings/VideoReadPolicyEditor.vue) · [并发](../../backend/internal/repository/video_read_limits.go) · [API 兜底](../../backend/internal/service/openai_video_api_fallback.go) |
 | Q29 | API Key 请求压缩 | 按账号开启 Zstd，默认关闭。明确拒绝压缩时仅本次用原文重试一次。 | [Q29 OpenAI API Key 请求压缩](changes/2026-12-18-api-key-zstd.md) |
 | Q30 | GPT 对话用量补全 | 仅成功且有输出、上游全程未报数字时估算。标准用量与计费使用一致的计数。 | [规则及回归](changes/2026-12-24-gpt-usage-fallback.md) |
-| Q32 | OpenAI 分组巡检 | 快检、答题和连续失败后的标记、暂停或自动转组，默认关闭。 | [判断规则及验证](changes/2026-12-24-group-degrade-check.md) |
+| Q32 | OpenAI 分组巡检 | 快检、答题和连续失败后的标记、暂停或自动转组，可独立开启暂停复检，默认关闭。 | [判断规则](changes/2026-12-24-group-degrade-check.md) · [复检恢复](changes/2026-12-25-group-recheck.md) |
 | Q31 | API Key Zstd 并发与统计 | 每进程默认并发 16，可设 1–32；按集群统计压缩、跳过、回退、请求体大小和耗时。 | [规则及回归](changes/2026-12-24-api-key-zstd-stats.md) |
 
 Q26 按上游账号限制单次输入大小，Q27 按会员限制指定模型的请求次数。Q27 的规则存入现有 `settings` 表的 `model_request_limits` 配置项，清空数组后不再应用默认规则。Q10 管理上游报错后的重试，不处理 Q27 的本地拒绝。

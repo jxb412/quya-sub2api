@@ -95,6 +95,25 @@
                 </span>
               </label>
             </div>
+            <div v-if="draft.action === 'pause'" class="mt-3 space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
+              <label class="flex items-center gap-2 font-medium">
+                <input v-model="recheckEnabled" type="checkbox" data-testid="degrade-recheck"
+                  class="h-4 w-4 rounded text-primary-600" aria-describedby="degrade-recheck-hint" />
+                {{ t('admin.groups.degradeCheck.recheck') }}
+              </label>
+              <div v-if="recheckEnabled" class="flex items-center justify-between gap-3">
+                <label for="degrade-recheck-minutes">{{ t('admin.groups.degradeCheck.recheckInterval') }}</label>
+                <input id="degrade-recheck-minutes" v-model.number="recheckMinutes" type="number"
+                  min="1" max="1440" step="1" required class="input max-w-24"
+                  :aria-invalid="!validRecheck" aria-describedby="degrade-recheck-hint" />
+              </div>
+              <p v-if="!validRecheck" role="alert" class="text-xs text-red-600 dark:text-red-400">
+                {{ t('admin.groups.degradeCheck.invalidRecheck') }}
+              </p>
+              <p id="degrade-recheck-hint" class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+                {{ t('admin.groups.degradeCheck.recheckHint') }}
+              </p>
+            </div>
             <div v-if="draft.action === 'reassign'" class="mt-3 space-y-2" data-testid="degrade-targets">
               <div class="flex items-center justify-between gap-2">
                 <label for="degrade-target-search" class="text-sm font-medium">
@@ -198,6 +217,27 @@
             }) }}
           </p>
           <p v-else>{{ t('admin.groups.degradeCheck.unavailable') }}</p>
+          <div v-if="lastRecheck || state.status.next_recheck_at || (state.policy.enabled && state.policy.recheck_minutes)"
+            data-testid="degrade-recheck-status" class="space-y-1.5 border-t border-gray-200 pt-3 dark:border-dark-600">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h4 class="text-sm font-medium">{{ t('admin.groups.degradeCheck.recheck') }}</h4>
+              <span v-if="state.status.next_recheck_at">
+                {{ t('admin.groups.degradeCheck.nextRecheck', { time: formatDateTime(state.status.next_recheck_at) }) }}
+              </span>
+              <span v-else>{{ t('admin.groups.degradeCheck.noRecheck') }}</span>
+            </div>
+            <template v-if="lastRecheck">
+              <p>{{ t('admin.groups.degradeCheck.lastRecheck', { time: formatDateTime(lastRecheck.finished_at) }) }}</p>
+              <div class="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+                <span>{{ t('admin.groups.degradeCheck.rechecked', { count: lastRecheck.total }) }}</span>
+                <span class="text-emerald-700 dark:text-emerald-400">
+                  {{ t('admin.groups.degradeCheck.resumed', { count: lastRecheck.resumed ?? 0 }) }}
+                </span>
+                <span>{{ t('admin.groups.degradeCheck.waiting', { count: lastRecheck.waiting ?? 0 }) }}</span>
+              </div>
+            </template>
+            <p v-else>{{ t('admin.groups.degradeCheck.neverRechecked') }}</p>
+          </div>
           <div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-3 dark:border-dark-600">
             <label class="flex items-center gap-1.5">
               <input v-model="includePaused" type="checkbox" :disabled="!canRun" class="rounded text-primary-600" />
@@ -243,7 +283,7 @@ const saved = ref(false)
 const error = ref('')
 const includePaused = ref(false)
 const state = ref<GroupDegradeCheckState>()
-type Draft = Omit<GroupDegradeCheckPolicy, 'revision' | 'auto_pause' | 'reassign_group_ids'> & {
+type Draft = Omit<GroupDegradeCheckPolicy, 'revision' | 'auto_pause' | 'reassign_group_ids' | 'recheck_minutes'> & {
   action: typeof actions[number]
 }
 function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
@@ -257,6 +297,12 @@ function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
   }
 }
 const draft = ref(editablePolicy())
+const defaultRecheckMinutes = 30
+const recheckEnabled = ref(false)
+const recheckMinutes = ref(defaultRecheckMinutes)
+const hasRecheck = computed(() => draft.value.action === 'pause' && recheckEnabled.value)
+const validRecheck = computed(() => !hasRecheck.value ||
+  (Number.isInteger(recheckMinutes.value) && recheckMinutes.value >= 1 && recheckMinutes.value <= 1440))
 const maxTargets = 50
 const targets = ref<Map<number, AdminGroup>>()
 const targetIDs = ref<number[]>([])
@@ -310,6 +356,7 @@ function selectMode(mode: Draft['mode']) {
   if (mode === 'answer') draft.value.verify_answer = false
 }
 const last = computed(() => state.value?.status.last_run)
+const lastRecheck = computed(() => state.value?.status.last_recheck)
 const validInterval = computed(() => {
   const n = draft.value.interval_minutes
   return Number.isInteger(n) && n >= 0 && n <= 1440
@@ -321,6 +368,10 @@ const validRounds = computed(() => {
 const dirty = computed(() => {
   if (!state.value) return false
   const policy = editablePolicy(state.value.policy)
+  if (draft.value.action === 'pause') {
+    const savedMinutes = state.value.policy.recheck_minutes ?? 0
+    if (recheckEnabled.value !== (savedMinutes > 0) || (hasRecheck.value && recheckMinutes.value !== savedMinutes)) return true
+  }
   if (draft.value.action === 'reassign') {
     const savedIDs = state.value.policy.reassign_group_ids ?? []
     if (targetIDs.value.length !== savedIDs.length || targetIDs.value.some(id => !savedIDs.includes(id))) return true
@@ -330,8 +381,8 @@ const dirty = computed(() => {
 const writing = computed(() => pending.value === 'save' || pending.value === 'run')
 const running = computed(() => state.value?.status.running || pending.value === 'run')
 const locked = computed(() => !!pending.value || !!error.value || running.value)
-const canSave = computed(() => !locked.value && dirty.value && validInterval.value && validRounds.value && validTargets.value)
-const canRun = computed(() => !locked.value && state.value?.policy.enabled && !dirty.value && validTargets.value)
+const canSave = computed(() => !locked.value && dirty.value && validInterval.value && validRounds.value && validTargets.value && validRecheck.value)
+const canRun = computed(() => !locked.value && state.value?.policy.enabled && !dirty.value && validTargets.value && validRecheck.value)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -353,7 +404,10 @@ async function request(operation: Operation) {
     let value: GroupDegradeCheckState
     if (operation === 'save' && revision !== undefined) {
       const { action, ...settings } = draft.value
-      const policy: GroupDegradeCheckPolicy = { ...settings, revision, auto_pause: action === 'pause' }
+      const policy: GroupDegradeCheckPolicy = {
+        ...settings, revision, auto_pause: action === 'pause',
+        recheck_minutes: hasRecheck.value ? recheckMinutes.value : 0
+      }
       if (action === 'reassign') policy.reassign_group_ids = [...targetIDs.value]
       else if (state.value?.policy.reassign_group_ids?.length) policy.reassign_group_ids = []
       value = await api.setGroupDegradeCheck(id, policy)
@@ -365,6 +419,8 @@ async function request(operation: Operation) {
     if (current !== generation) return
     state.value = value
     draft.value = editablePolicy(value.policy)
+    recheckEnabled.value = value.policy.auto_pause && (value.policy.recheck_minutes ?? 0) > 0
+    recheckMinutes.value = value.policy.recheck_minutes || defaultRecheckMinutes
     targetIDs.value = [...(value.policy.reassign_group_ids ?? [])]
     saved.value = operation === 'save'
     if (value.status.running) {

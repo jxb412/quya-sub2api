@@ -148,6 +148,14 @@ func createAccountRecord(ctx context.Context, client *dbent.Client, account *ser
 		return service.ErrAccountNilInput
 	}
 
+	// Imported or duplicated metadata cannot grant a new account permission
+	// to resume. Only a committed diagnosis may create that authorization.
+	if account.IsOpenAIOAuth() && !account.IsCredentialShadow() {
+		account.Extra = copyJSONMap(account.Extra)
+		delete(account.Extra, groupDegradeMarker)
+		delete(account.Extra, groupDegradeResumeEpoch)
+	}
+
 	builder := client.Account.Create().
 		SetName(account.Name).
 		SetNillableNotes(account.Notes).
@@ -1571,12 +1579,10 @@ func (r *accountRepository) BatchUpdateLastUsed(ctx context.Context, updates map
 }
 
 func (r *accountRepository) SetError(ctx context.Context, id int64, errorMsg string) error {
-	_, err := r.client.Account.Update().
-		Where(dbaccount.IDEQ(id)).
-		SetStatus(service.StatusError).
-		SetErrorMessage(errorMsg).
-		SetSchedulable(false).
-		Save(ctx)
+	_, err := r.client.ExecContext(ctx, `UPDATE accounts
+		SET status = $1, error_message = $2, schedulable = FALSE, updated_at = clock_timestamp(),
+			extra = `+groupDegradeRevokeSQL("extra")+`
+		WHERE id = $3 AND deleted_at IS NULL`, service.StatusError, errorMsg, id)
 	if err != nil {
 		return err
 	}
@@ -1826,6 +1832,7 @@ func (r *accountRepository) setOAuthErrorIfCredentialsUnchanged(
 		SET status = $1,
 			error_message = $2,
 			schedulable = FALSE,
+			extra = `+groupDegradeRevokeSQL("extra")+`,
 			updated_at = NOW()
 		WHERE a.id = $3
 			AND a.deleted_at IS NULL
@@ -2900,13 +2907,12 @@ func (r *accountRepository) SetSchedulable(ctx context.Context, id int64, schedu
 	if scoped := r.accountTransactionScope(ctx); scoped != r {
 		return scoped.SetSchedulable(ctx, id, schedulable)
 	}
-	var err error
+	extra := groupDegradeRevokeSQL("extra")
 	if schedulable {
-		_, err = r.client.ExecContext(ctx, `UPDATE accounts SET schedulable = TRUE, updated_at = clock_timestamp(),
-			extra = `+groupDegradeResumeSQL("COALESCE(extra,'{}'::jsonb)")+` WHERE id = $1 AND deleted_at IS NULL`, id)
-	} else {
-		_, err = r.client.Account.Update().Where(dbaccount.IDEQ(id)).SetSchedulable(false).Save(ctx)
+		extra = groupDegradeResumeSQL("COALESCE(extra,'{}'::jsonb)")
 	}
+	_, err := r.client.ExecContext(ctx, `UPDATE accounts SET schedulable = $2, updated_at = clock_timestamp(),
+		extra = `+extra+` WHERE id = $1 AND deleted_at IS NULL`, id, schedulable)
 	if err != nil {
 		return err
 	}
@@ -3390,7 +3396,8 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 	_, explicitTier := updates.Extra[service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey]
 	resetTier := changesBaseURL && !explicitTier
 	resuming := updates.Schedulable != nil && *updates.Schedulable
-	if resuming || resetTier || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
+	revokeRecheck := updates.Schedulable != nil || (updates.Status != nil && *updates.Status != service.StatusActive)
+	if revokeRecheck || resetTier || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
 		extraExpression := "COALESCE(extra, '{}'::jsonb)"
 		if resetTier {
 			extraExpression = "(CASE WHEN platform = 'openai' AND (credentials ->> 'base_url') IS DISTINCT FROM (" + credentialPlaceholder + "::jsonb ->> 'base_url') THEN " + extraExpression + " - '" + service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey + "' ELSE " + extraExpression + " END)"
@@ -3485,6 +3492,8 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 		if resuming {
 			extraExpression = groupDegradeResumeSQL(extraExpression)
+		} else if revokeRecheck {
+			extraExpression = groupDegradeRevokeSQL(extraExpression)
 		}
 		setClauses = append(setClauses, "extra = "+extraExpression)
 	}
