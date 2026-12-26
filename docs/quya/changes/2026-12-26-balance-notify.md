@@ -1,10 +1,10 @@
 # Q33 个人余额提醒
 
-2026-12-26 · 目标版本 `0.4.51-quya.1` · 本地候选，待验证和发布。基于 Quya `7fadbe15ea6f18d159a82fdf87d66db2e2781d9c`，官方基线为 [v0.2.32](2026-12-22-upstream-v0.2.32.md)。
+2026-12-26 · 目标版本 `0.4.51-quya.1` · 测试服已验收，正式服已预拉。基于 Quya `7fadbe15ea6f18d159a82fdf87d66db2e2781d9c`，官方基线为 [v0.2.32](2026-12-22-upstream-v0.2.32.md)。
 
 ## 用户设置
 
-系统开启 `balance_low_notify_enabled` 后，用户可在「个人资料 → 余额不足提醒」查看当前余额、设置提醒金额并选择收件邮箱。页面显示系统 SMTP 发件地址，提示将该地址加入邮箱白名单。没有可用发件地址时不能新开提醒。
+在「系统设置 → 邮件设置 → 余额不足提醒」开启 `balance_low_notify_enabled` 后，用户可在「个人资料 → 余额不足提醒」查看当前余额、设置提醒金额并选择收件邮箱。页面显示系统 SMTP 发件地址，提示将该地址加入邮箱白名单。没有可用发件地址时不能新开提醒。
 
 - 金额为 0.01–999999999999.99，最多两位小数。未设个人金额时显示系统默认值。展开表单不订阅，保存时须有至少一个有效收件地址。
 - 主邮箱须由用户明确选择，并与当前已验证的邮箱身份匹配。原有额外邮箱继续独立管理，只发送给已验证且未停用的地址。两类收件地址合并后忽略首尾空格和大小写去重。
@@ -33,6 +33,12 @@
 - [单笔扣款](../../../backend/internal/repository/usage_billing_repo.go)和[批量扣款](../../../backend/internal/repository/usage_billing_batch_repo.go)在原有 SQL 的 RETURNING 里返回提醒候选状态及固定阈值。[异步通知](../../../backend/internal/service/billing_notification_worker.go)据此决定是否入队，避免长请求期间变更设置后错过首次跌破。不额外查询每笔扣费的用户资料，不解析 JSON 参与扣款，不改费用、扣款条件或事务。
 - 回退旧版本时主邮箱不再收信，旧版仍能识别固定金额、已验证的额外地址与原开关。历史未主动订阅的账号没有主邮箱标记。部署时先确认 SMTP 和系统开关，系统阈值可保留为 0。
 
-## 待验证
+## 验证和发布
 
-用合成用户和隔离邮件环境核对金额边界、收件人去重、旧账号兼容、缓存刷新、关闭后不发、扣款重放和充值后再次跌破。回归入口：[个人资料](../../../frontend/src/views/user/__tests__/ProfileView.spec.ts)、[提醒卡片](../../../frontend/src/components/user/profile/__tests__/ProfileBalanceNotifyCard.spec.ts)、[余额变化](../../../backend/internal/service/balance_notify_transition_test.go)、[通知去重](../../../backend/internal/service/balance_notify_dedup_test.go)。实际测试、提交和发布结果待补。
+用合成用户和隔离邮件环境核对金额边界、收件人去重、旧账号兼容、缓存刷新、关闭后不发、扣款重放和充值后再次跌破。回归入口：[个人资料](../../../frontend/src/views/user/__tests__/ProfileView.spec.ts)、[提醒卡片](../../../frontend/src/components/user/profile/__tests__/ProfileBalanceNotifyCard.spec.ts)、[余额变化](../../../backend/internal/service/balance_notify_transition_test.go)、[通知去重](../../../backend/internal/service/balance_notify_dedup_test.go)。本地 Go 专项、接口契约、换绑与并发保护、前端测试 18 项、类型及格式检查通过。
+
+[应用提交](https://github.com/jxb412/quya-sub2api/commit/0da007decbe39bf255f9240cd7c042695249c6ee)通过[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/51929892337)与[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/51929868735)。版本 `0.4.51-quya.1-ctxpool.0da007decbe3`，摘要 `sha256:cd3543277d4da6314d23b76be47b327db9adc23a996c3bfedccdff6acba2a58a`。[CI](https://github.com/jxb412/quya-sub2api/actions/runs/51929868732) 的 Linux 单元和集成、Go 静态检查、前端、发布工具通过。macOS 脚本任务首次因执行机容量不足被取消，已提交重试；部署脚本和工作流与[已通过的任务](https://github.com/jxb412/quya-sub2api/actions/runs/51566582671/job/159374607821)一致。
+
+测试服版本、前端标识、健康、依赖容器和迁移账本验证通过。隔离合成账号初始 100.28，单笔消费 0.14，阈值 100，含关闭、重开及同日充值后再跌破的 12 笔调用中仅第 3、8、11 笔收到提醒。校验本地 SMTP 捕获的收发地址、主题和金额；6 项非法输入被拒绝，两个合法边界通过，三次设置变更均使已缓存的鉴权失效。未向真实邮箱发送测试邮件。原有用量、Luna、Zstd 和分组检查回归通过，临时资源已清理。
+
+三台正式服按同一摘要预拉，复核健康、配置和回滚条件，仍运行 0.4.50。未变更正式数据库、应用或邮件设置；余额提醒总开关仍关闭。
