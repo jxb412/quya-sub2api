@@ -77,18 +77,54 @@ func (w *usageNotificationWorker) stop() {
 	})
 }
 
+// balanceNotificationParams uses the preferences at settlement, which may
+// differ from the request's auth snapshot. Never mutate the cached user.
+func (s *BalanceNotifyService) balanceNotificationParams(p *postUsageBillingParams, result *UsageBillingApplyResult) *postUsageBillingParams {
+	if p.IsSubscriptionBill || p.Cost.ActualCost <= 0 || p.User == nil {
+		return nil
+	}
+	if result == nil || result.BalanceNotify == nil {
+		if s.canNotifyBalance(p.User) {
+			return p
+		}
+		return nil
+	}
+	snapshot := result.BalanceNotify
+	if !snapshot.Candidate || s.userRepo == nil {
+		return nil
+	}
+	if threshold := snapshot.FixedThreshold; threshold != nil {
+		before, after := resolveBalanceTransition(p, result)
+		if !crossedDownward(before, after, *threshold) {
+			return nil
+		}
+	}
+	user := *p.User
+	user.BalanceNotifyEnabled = true
+	user.BalanceNotifyThresholdType = thresholdTypeFixed
+	user.BalanceNotifyThreshold = snapshot.FixedThreshold
+	if !s.canNotifyBalance(&user) {
+		return nil
+	}
+	params := *p
+	params.User = &user
+	return &params
+}
+
 func (s *BalanceNotifyService) submitUsageNotifications(p *postUsageBillingParams, deps *billingDeps, result *UsageBillingApplyResult) {
 	if s == nil || s.usageNotifications == nil || p == nil || p.Cost == nil {
 		return
 	}
-	balanceEnabled := !p.IsSubscriptionBill && p.Cost.ActualCost > 0 && s.canNotifyBalance(p.User)
+	balanceParams := s.balanceNotificationParams(p, result)
 	quotaEnabled := p.Cost.TotalCost > 0 && p.Account != nil && p.Account.SupportsAccountQuota() && p.Account.HasAnyQuotaLimit()
-	if !balanceEnabled && !quotaEnabled {
+	if balanceParams == nil && !quotaEnabled {
 		return
 	}
 	s.usageNotifications.submit(func(ctx context.Context) {
-		notifyBalanceLow(ctx, p, deps, result)
-		if ctx.Err() == nil {
+		if balanceParams != nil {
+			notifyBalanceLow(ctx, balanceParams, deps, result)
+		}
+		if quotaEnabled && ctx.Err() == nil {
 			notifyAccountQuota(ctx, p, deps, result)
 		}
 	})

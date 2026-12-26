@@ -80,25 +80,30 @@ type UpdateProfileRequest struct {
 	Username               *string  `json:"username"`
 	AvatarURL              *string  `json:"avatar_url"`
 	BalanceNotifyEnabled   *bool    `json:"balance_notify_enabled"`
+	BalanceNotifyPrimary   *bool    `json:"balance_notify_primary"`
 	BalanceNotifyThreshold *float64 `json:"balance_notify_threshold"`
 }
 
 type userProfileResponse struct {
 	dto.User
-	AvatarURL         string                                 `json:"avatar_url,omitempty"`
-	AvatarSource      *userProfileSourceContext              `json:"avatar_source,omitempty"`
-	UsernameSource    *userProfileSourceContext              `json:"username_source,omitempty"`
-	DisplayNameSource *userProfileSourceContext              `json:"display_name_source,omitempty"`
-	NicknameSource    *userProfileSourceContext              `json:"nickname_source,omitempty"`
-	ProfileSources    map[string]*userProfileSourceContext   `json:"profile_sources,omitempty"`
-	Identities        service.UserIdentitySummarySet         `json:"identities"`
-	AuthBindings      map[string]service.UserIdentitySummary `json:"auth_bindings"`
-	IdentityBindings  map[string]service.UserIdentitySummary `json:"identity_bindings"`
-	EmailBound        bool                                   `json:"email_bound"`
-	LinuxDoBound      bool                                   `json:"linuxdo_bound"`
-	OIDCBound         bool                                   `json:"oidc_bound"`
-	WeChatBound       bool                                   `json:"wechat_bound"`
-	DingTalkBound     bool                                   `json:"dingtalk_bound"`
+	BalanceNotifyPrimary      bool                                   `json:"balance_notify_primary,omitempty"`
+	BalanceNotifyPrimaryEmail string                                 `json:"balance_notify_primary_email,omitempty"`
+	BalanceNotifySender       string                                 `json:"balance_notify_sender,omitempty"`
+	BalanceNotifyUnsubscribed []string                               `json:"balance_notify_unsubscribed,omitempty"`
+	AvatarURL                 string                                 `json:"avatar_url,omitempty"`
+	AvatarSource              *userProfileSourceContext              `json:"avatar_source,omitempty"`
+	UsernameSource            *userProfileSourceContext              `json:"username_source,omitempty"`
+	DisplayNameSource         *userProfileSourceContext              `json:"display_name_source,omitempty"`
+	NicknameSource            *userProfileSourceContext              `json:"nickname_source,omitempty"`
+	ProfileSources            map[string]*userProfileSourceContext   `json:"profile_sources,omitempty"`
+	Identities                service.UserIdentitySummarySet         `json:"identities"`
+	AuthBindings              map[string]service.UserIdentitySummary `json:"auth_bindings"`
+	IdentityBindings          map[string]service.UserIdentitySummary `json:"identity_bindings"`
+	EmailBound                bool                                   `json:"email_bound"`
+	LinuxDoBound              bool                                   `json:"linuxdo_bound"`
+	OIDCBound                 bool                                   `json:"oidc_bound"`
+	WeChatBound               bool                                   `json:"wechat_bound"`
+	DingTalkBound             bool                                   `json:"dingtalk_bound"`
 }
 
 type userProfileSourceContext struct {
@@ -177,6 +182,7 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 		Username:               req.Username,
 		AvatarURL:              req.AvatarURL,
 		BalanceNotifyEnabled:   req.BalanceNotifyEnabled,
+		BalanceNotifyPrimary:   req.BalanceNotifyPrimary,
 		BalanceNotifyThreshold: req.BalanceNotifyThreshold,
 	}
 	updatedUser, err := h.userService.UpdateProfile(c.Request.Context(), subject.UserID, svcReq)
@@ -303,6 +309,7 @@ func (h *UserHandler) BindEmailIdentity(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+	h.userService.InvalidateBalanceNotifyCache(c.Request.Context(), subject.UserID)
 
 	profileResp, err := h.buildUserProfileResponse(c.Request.Context(), subject.UserID, updatedUser)
 	if err != nil {
@@ -544,23 +551,28 @@ func userProfileResponseFromService(user *service.User, identities service.UserI
 		return userProfileResponse{}
 	}
 	bindings := userProfileBindingMap(identities)
+	base.BalanceNotifyEnabled = user.BalanceReminderEnabled(identities.BalanceNotifyPrimaryEmail, identities.BalanceNotifyUnsubscribed...)
 	profileSources, avatarSource, usernameSource := inferUserProfileSources(user, identities)
 	return userProfileResponse{
-		User:              *base,
-		AvatarURL:         user.AvatarURL,
-		AvatarSource:      avatarSource,
-		UsernameSource:    usernameSource,
-		DisplayNameSource: usernameSource,
-		NicknameSource:    usernameSource,
-		ProfileSources:    profileSources,
-		Identities:        identities,
-		AuthBindings:      bindings,
-		IdentityBindings:  bindings,
-		EmailBound:        identities.Email.Bound,
-		LinuxDoBound:      identities.LinuxDo.Bound,
-		OIDCBound:         identities.OIDC.Bound,
-		WeChatBound:       identities.WeChat.Bound,
-		DingTalkBound:     identities.DingTalk.Bound,
+		BalanceNotifySender:       identities.BalanceNotifySender,
+		BalanceNotifyUnsubscribed: identities.BalanceNotifyUnsubscribed,
+		BalanceNotifyPrimaryEmail: identities.BalanceNotifyPrimaryEmail,
+		BalanceNotifyPrimary:      user.BalanceNotifyUsesPrimary(),
+		User:                      *base,
+		AvatarURL:                 user.AvatarURL,
+		AvatarSource:              avatarSource,
+		UsernameSource:            usernameSource,
+		DisplayNameSource:         usernameSource,
+		NicknameSource:            usernameSource,
+		ProfileSources:            profileSources,
+		Identities:                identities,
+		AuthBindings:              bindings,
+		IdentityBindings:          bindings,
+		EmailBound:                identities.Email.Bound,
+		LinuxDoBound:              identities.LinuxDo.Bound,
+		OIDCBound:                 identities.OIDC.Bound,
+		WeChatBound:               identities.WeChat.Bound,
+		DingTalkBound:             identities.DingTalk.Bound,
 	}
 }
 

@@ -199,6 +199,38 @@ func TestUsageBillingRepositoryApplyBatch_MatchesSequentialApply(t *testing.T) {
 	require.Equal(t, service.StatusAPIKeyQuotaExhausted, batchState.keyAStatus)
 }
 
+func TestUsageBillingRepositoryApplyBatch_BalanceNotifyPreferencesAtSettlement(t *testing.T) {
+	ctx := context.Background()
+	client := testEntClient(t)
+	repo := NewUsageBillingRepository(client, integrationDB)
+	f := newBatchBillingFixture(t, client, 11)
+	cmds := f.commands(uuid.NewString(), []batchBillingStep{{balance: 1}, {balance: 1}, {subscription: 1}})
+	_, err := integrationDB.ExecContext(ctx, `UPDATE users SET balance_notify_enabled = true,
+		balance_notify_threshold_type = 'fixed_main', balance_notify_threshold = 10,
+		balance_notify_extra_emails = '[]' WHERE id = $1`, f.userID)
+	require.NoError(t, err)
+	outcomes, err := repo.ApplyBatch(ctx, cmds)
+	require.NoError(t, err)
+	require.Len(t, outcomes, len(cmds))
+	for i, after := range []float64{10, 9} {
+		require.NoError(t, outcomes[i].Err)
+		result := outcomes[i].Result
+		require.Equal(t, after, *result.NewBalance)
+		require.NotNil(t, result.BalanceNotify)
+		require.True(t, result.BalanceNotify.Candidate)
+		require.Equal(t, 10.0, *result.BalanceNotify.FixedThreshold)
+	}
+	require.NoError(t, outcomes[2].Err)
+	require.Nil(t, outcomes[2].Result.BalanceNotify, "subscription-only command")
+
+	_, err = integrationDB.ExecContext(ctx, `UPDATE users SET balance_notify_threshold_type = 'percentage',
+		balance_notify_extra_emails = '[{"email":"notify@example.org","verified":true}]' WHERE id = $1`, f.userID)
+	require.NoError(t, err)
+	single, err := repo.Apply(ctx, f.commands(uuid.NewString(), []batchBillingStep{{balance: 1}})[0])
+	require.NoError(t, err)
+	require.Equal(t, &service.UsageBalanceNotifySnapshot{Candidate: true}, single.BalanceNotify)
+}
+
 func TestUsageBillingRepositoryApplyBatch_DuplicateAndConflictingRequests(t *testing.T) {
 	ctx := context.Background()
 	client := testEntClient(t)

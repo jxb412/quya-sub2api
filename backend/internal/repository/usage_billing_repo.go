@@ -179,11 +179,12 @@ func (r *usageBillingRepository) applyUsageBillingEffects(ctx context.Context, t
 	}
 
 	if cmd.BalanceCost > 0 {
-		newBalance, sufficient, err := deductUsageBillingBalance(ctx, tx, cmd.UserID, cmd.BalanceCost)
+		newBalance, sufficient, notify, err := deductUsageBillingBalance(ctx, tx, cmd.UserID, cmd.BalanceCost)
 		if err != nil {
 			return err
 		}
 		result.NewBalance = &newBalance
+		result.BalanceNotify = notify
 		result.BalanceOverdrafted = !sufficient
 	}
 
@@ -248,36 +249,46 @@ func incrementUsageBillingSubscription(ctx context.Context, tx *sql.Tx, subscrip
 	return service.ErrSubscriptionNotFound
 }
 
-func deductUsageBillingBalance(ctx context.Context, tx *sql.Tx, userID int64, amount float64) (float64, bool, error) {
+// Read preferences from the row being charged, even for long-running requests.
+// Never parse recipient JSON here: malformed legacy data must not abort billing.
+const usageBalanceReturningSQL = `
+		RETURNING balance,
+			balance_notify_enabled AND (
+				balance_notify_threshold_type = 'fixed_main' OR
+				btrim(balance_notify_extra_emails) NOT IN ('', '[]', 'null')
+			) AS notify_candidate,
+			CASE WHEN balance_notify_threshold_type <> 'percentage'
+				THEN balance_notify_threshold END AS fixed_threshold`
+
+func deductUsageBillingBalance(ctx context.Context, tx *sql.Tx, userID int64, amount float64) (float64, bool, *service.UsageBalanceNotifySnapshot, error) {
 	var newBalance float64
+	var notify service.UsageBalanceNotifySnapshot
 	err := tx.QueryRowContext(ctx, `
 		UPDATE users
 		SET balance = balance - $1,
 			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL AND balance >= $1
-		RETURNING balance
-	`, amount, userID).Scan(&newBalance)
+		WHERE id = $2 AND deleted_at IS NULL AND balance >= $1`+usageBalanceReturningSQL,
+		amount, userID).Scan(&newBalance, &notify.Candidate, &notify.FixedThreshold)
 	if err == nil {
-		return newBalance, true, nil
+		return newBalance, true, &notify, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, false, err
+		return 0, false, nil, err
 	}
 
 	err = tx.QueryRowContext(ctx, `
 		UPDATE users
 		SET balance = balance - $1,
 			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL
-		RETURNING balance
-	`, amount, userID).Scan(&newBalance)
+		WHERE id = $2 AND deleted_at IS NULL`+usageBalanceReturningSQL,
+		amount, userID).Scan(&newBalance, &notify.Candidate, &notify.FixedThreshold)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, service.ErrUserNotFound
+		return 0, false, nil, service.ErrUserNotFound
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, false, nil, err
 	}
-	return newBalance, false, nil
+	return newBalance, false, &notify, nil
 }
 
 func reserveUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {

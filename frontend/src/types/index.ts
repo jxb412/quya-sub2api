@@ -93,6 +93,10 @@ export interface User {
   allowed_groups: number[] | null // Allowed group IDs (null = all non-exclusive groups)
   balance_notify_enabled: boolean
   balance_notify_threshold: number | null
+  balance_notify_sender?: string
+  balance_notify_primary_email?: string
+  balance_notify_primary?: boolean
+  balance_notify_unsubscribed?: string[]
   balance_notify_extra_emails: NotifyEmailEntry[]
   subscriptions?: UserSubscription[] // User's active subscriptions
   last_active_at?: string | null

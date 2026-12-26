@@ -44,6 +44,11 @@ jobs:
       - name: Verify OpenAI OAuth 429 retry and account switching
         working-directory: backend
         run: go test -tags=unit ./internal/service ./internal/handler -run 'Test.*(OpenAIOAuth429|OpenAI429FastPath|OpenAIHTTP429|OpenAIStream429|OpenAIStreamFailover|ShouldStopOpenAIOAuth429Failover|OpenAIStreamingResponseFailedRateLimit|Handle429)' -count=1 -timeout=240s
+      - name: Verify opt-in balance reminders and preferences at settlement
+        working-directory: backend
+        run: |
+          go test -tags=unit ./internal/service ./internal/repository ./internal/handler -run 'Test.*(BalanceNotify|BalanceLow|NotifyEmail|BalanceAfterDeduction|BalanceTransition|UsageNotifications|UsageBillingBalance|ApplyUsageBillingEffects|UpdateProfile|UserHandler.*Profile)' -count=1 -timeout=240s
+          go test -tags=integration ./internal/repository -run 'TestUsageBillingRepositoryApplyBatch_BalanceNotifyPreferencesAtSettlement' -count=1 -timeout=240s
       - name: Verify API Key request compression, limits and multi-instance metrics
         working-directory: backend
         run: go test -tags=unit ./internal/service ./internal/handler/admin ./internal/repository -run 'Test.*(GroupDegrade|Zstd|CodexRequestCompression|APIKeyRequestCompression)' -count=1 -timeout=300s

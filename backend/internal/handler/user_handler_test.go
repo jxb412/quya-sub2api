@@ -195,6 +195,49 @@ func TestUserHandlerUpdateProfileReturnsAvatarURL(t *testing.T) {
 	require.Equal(t, "handler-avatar", resp.Data.Username)
 }
 
+type balanceNotifySettingsStub struct {
+	service.SettingRepository
+}
+
+func (balanceNotifySettingsStub) GetMultiple(_ context.Context, _ []string) (map[string]string, error) {
+	return map[string]string{
+		service.SettingKeySMTPHost:                "internal.smtp.invalid",
+		service.SettingKeySMTPFrom:                "alerts@example.org",
+		service.SettingKeySMTPUsername:            "private-login",
+		service.SettingKeySMTPPassword:            "private-password",
+		service.SettingKeyBalanceLowNotifyEnabled: "true",
+	}, nil
+}
+
+func TestUserHandlerBalanceNotifyProfile(t *testing.T) {
+	now := time.Now()
+	repo := &userHandlerRepoStub{
+		user:       &service.User{ID: 13, Email: "user@example.org", BalanceNotifyEnabled: true},
+		identities: []service.UserAuthIdentityRecord{{ProviderType: "email", ProviderSubject: "user@example.org", VerifiedAt: &now}},
+	}
+	h := NewUserHandler(service.NewUserService(repo, balanceNotifySettingsStub{}, nil, nil), nil, nil, nil, nil, nil)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	body := []byte(`{"balance_notify_enabled":true,"balance_notify_threshold":20,"balance_notify_primary":true,"balance_notify_sender":"forged@example.org"}`)
+	c.Request = httptest.NewRequest(http.MethodPut, "/api/v1/user", bytes.NewReader(body))
+	c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 13})
+	h.UpdateProfile(c)
+	require.Equal(t, http.StatusOK, rec.Code)
+	raw := rec.Body.String()
+	for _, forbidden := range []string{"internal.smtp.invalid", "private-login", "private-password", "fixed_main", "forged@example.org"} {
+		require.NotContains(t, raw, forbidden)
+	}
+	var response struct {
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	require.Equal(t, true, response.Data["balance_notify_enabled"])
+	require.Equal(t, true, response.Data["balance_notify_primary"])
+	require.Equal(t, "user@example.org", response.Data["balance_notify_primary_email"])
+	require.Equal(t, "alerts@example.org", response.Data["balance_notify_sender"])
+	require.Equal(t, "fixed", response.Data["balance_notify_threshold_type"])
+}
+
 func TestUserHandlerGetProfileReturnsIdentitySummaries(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

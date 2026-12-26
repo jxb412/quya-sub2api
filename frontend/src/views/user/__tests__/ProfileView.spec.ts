@@ -95,5 +95,36 @@ describe('ProfileView', () => {
     expect(wrapper.get('[data-testid="profile-shell"]').html()).toContain('profile-info-card')
     expect(wrapper.get('[data-testid="profile-shell"]').html()).toContain('profile-password-form')
     expect(wrapper.get('[data-testid="profile-shell"]').html()).toContain('profile-totp-card')
+    expect(wrapper.find('[data-testid="profile-balance-notify-card"]').exists()).toBe(false)
+  })
+
+  it('places opt-in settings by the profile and passes only the verified address and the sender', async () => {
+    fetchPublicSettingsMock.mockResolvedValue({ balance_low_notify_enabled: true, balance_low_notify_threshold: 20 })
+    authState.user = {
+      ...authState.user, balance_notify_enabled: undefined, balance_notify_sender: 'sender@example.org',
+      balance_notify_primary_email: 'verified@example.org', balance_notify_primary: true,
+      balance_notify_unsubscribed: ['extra@example.org']
+    }
+    const wrapper = mount(ProfileView, {
+      global: {
+        stubs: {
+          AppLayout: { template: '<div><slot /></div>' },
+          ProfileInfoCard: { template: '<div data-testid="profile-info-card" />' },
+          ProfileBalanceNotifyCard: {
+            name: 'ProfileBalanceNotifyCard',
+            props: ['enabled', 'balance', 'sender', 'primary', 'primaryEmail', 'systemDefaultThreshold', 'unsubscribed'],
+            template: '<div data-testid="balance-card" />'
+          },
+          ProfilePasswordForm: true, ProfileTotpCard: true, ProfilePasskeyCard: true
+        }
+      }
+    })
+    await flushPromises()
+    const card = wrapper.getComponent({ name: 'ProfileBalanceNotifyCard' })
+    expect(card.props()).toMatchObject({
+      enabled: false, balance: 10, sender: 'sender@example.org', primary: true,
+      primaryEmail: 'verified@example.org', systemDefaultThreshold: 20, unsubscribed: ['extra@example.org']
+    })
+    expect(wrapper.get('[data-testid="profile-info-card"]').element.nextElementSibling).toBe(card.element)
   })
 })

@@ -258,6 +258,10 @@ func (s *AuthService) updateBoundEmailIdentityWithClient(
 		return ErrServiceUnavailable
 	}
 	currentUser.Email = updatedUser.Email
+	currentUser.BalanceNotifyEnabled = updatedUser.BalanceNotifyEnabled
+	currentUser.BalanceNotifyThresholdType = updatedUser.BalanceNotifyThresholdType
+	currentUser.BalanceNotifyThreshold = updatedUser.BalanceNotifyThreshold
+	currentUser.BalanceNotifyExtraEmails = ParseNotifyEmails(updatedUser.BalanceNotifyExtraEmails)
 	currentUser.PasswordHash = updatedUser.PasswordHash
 	currentUser.Balance = updatedUser.Balance
 	currentUser.Concurrency = updatedUser.Concurrency

@@ -38,6 +38,7 @@ export async function updateProfile(profile: {
   avatar_url?: string | null
   balance_notify_enabled?: boolean
   balance_notify_threshold?: number | null
+  balance_notify_primary?: boolean
   balance_notify_extra_emails?: NotifyEmailEntry[]
 }): Promise<User> {
   const { data } = await apiClient.put<User>('/user', profile)

@@ -1,6 +1,6 @@
 # Quya 自定义功能索引
 
-核对日期为 2026-12-24，比较基线为[官方 v0.2.32](changes/2026-12-22-upstream-v0.2.32.md)（`998890b2d`）。下表按 [台账](REGISTER.md) 的稳定编号列出 32 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
+核对日期为 2026-12-26，比较基线为[官方 v0.2.32](changes/2026-12-22-upstream-v0.2.32.md)（`998890b2d`）。下表按 [台账](REGISTER.md) 的稳定编号列出 33 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
 
 ## 请求入口与传输
 
@@ -39,6 +39,7 @@
 | Q21 | 安装、数据库与发行 | 安装和数据库初始化独立控制，默认均关闭。保留 Quya 更新来源、管理员文档链接、镜像标签、amd64 构建和回滚方式。 | [启动入口](../../backend/cmd/server/main.go) · [发行流程](../../.github/workflows/release.yml) · [版本与回滚](../../frontend/src/components/common/VersionBadge.vue) |
 | Q22 | Codex Native Transport 与 BPS | 保留插件身份、指纹和会话隔离、工具兼容及侧车。BPS 和用量覆盖默认关闭，启用用量覆盖会改变宿主收到的缓存拆分，可能影响计费。 | [插件配置](../../contrib/codex-native-transport/src/config.rs) · [用量覆盖](../../contrib/codex-native-transport/src/resistor.rs) · [侧车](../../contrib/bps-auth/) |
 | Q23 | OAuth 对话代理池 | 独立 OpenAI OAuth 账号按设备、对话或轮询分配。默认关闭。共享绑定命中续期 30 天，HTTP、WS、Live 统一出口，后台刷新沿用账号原代理。 | [对话代理](../../backend/internal/service/quya_conversation_proxy.go) · [代理池专题](changes/2026-12-11-account-proxy-pool.md) |
+| Q33 | 个人余额提醒 | 主邮箱须由用户主动选择并通过验证。保留已验证的额外邮箱，合并去重。实际扣余额跌破阈值才发送，充值恢复后可再次触发。 | [个人资料](../../frontend/src/components/user/profile/ProfileBalanceNotifyCard.vue) · [收件规则](../../backend/internal/service/balance_notify_profile.go) · [兼容与验收](changes/2026-12-26-balance-notify.md) |
 
 ## 网关时限与本地拦截
 

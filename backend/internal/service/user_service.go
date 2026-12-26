@@ -225,11 +225,14 @@ type UserIdentitySummary struct {
 }
 
 type UserIdentitySummarySet struct {
-	Email    UserIdentitySummary `json:"email"`
-	LinuxDo  UserIdentitySummary `json:"linuxdo"`
-	OIDC     UserIdentitySummary `json:"oidc"`
-	WeChat   UserIdentitySummary `json:"wechat"`
-	DingTalk UserIdentitySummary `json:"dingtalk"`
+	BalanceNotifySender       string              `json:"-"`
+	BalanceNotifyPrimaryEmail string              `json:"-"`
+	BalanceNotifyUnsubscribed []string            `json:"-"`
+	Email                     UserIdentitySummary `json:"email"`
+	LinuxDo                   UserIdentitySummary `json:"linuxdo"`
+	OIDC                      UserIdentitySummary `json:"oidc"`
+	WeChat                    UserIdentitySummary `json:"wechat"`
+	DingTalk                  UserIdentitySummary `json:"dingtalk"`
 }
 
 type StartUserIdentityBindingRequest struct {
@@ -257,6 +260,7 @@ type UpdateProfileRequest struct {
 	AvatarURL              *string  `json:"avatar_url"`
 	Concurrency            *int     `json:"concurrency"`
 	BalanceNotifyEnabled   *bool    `json:"balance_notify_enabled"`
+	BalanceNotifyPrimary   *bool    `json:"balance_notify_primary"`
 	BalanceNotifyThreshold *float64 `json:"balance_notify_threshold"`
 }
 
@@ -345,23 +349,25 @@ func (s *UserService) GetProfileIdentitySummaries(ctx context.Context, userID in
 	}
 
 	summaries := UserIdentitySummarySet{
-		Email:    s.buildEmailIdentitySummary(user, records),
-		LinuxDo:  s.buildProviderIdentitySummary("linuxdo", user, records),
-		OIDC:     s.buildProviderIdentitySummary("oidc", user, records),
-		WeChat:   s.buildProviderIdentitySummary("wechat", user, records),
-		DingTalk: s.buildProviderIdentitySummary("dingtalk", user, records),
+		BalanceNotifyPrimaryEmail: verifiedBalancePrimary(user, records),
+		Email:                     s.buildEmailIdentitySummary(user, records),
+		LinuxDo:                   s.buildProviderIdentitySummary("linuxdo", user, records),
+		OIDC:                      s.buildProviderIdentitySummary("oidc", user, records),
+		WeChat:                    s.buildProviderIdentitySummary("wechat", user, records),
+		DingTalk:                  s.buildProviderIdentitySummary("dingtalk", user, records),
 	}
 
-	s.applyExplicitProviderAvailability(ctx, &summaries)
+	s.applyExplicitProviderAvailability(ctx, &summaries, user)
 	return summaries, nil
 }
 
-func (s *UserService) applyExplicitProviderAvailability(ctx context.Context, summaries *UserIdentitySummarySet) {
+func (s *UserService) applyExplicitProviderAvailability(ctx context.Context, summaries *UserIdentitySummarySet, user *User) {
 	if s == nil || summaries == nil || s.settingRepo == nil {
 		return
 	}
 
-	settings, err := s.settingRepo.GetMultiple(ctx, []string{
+	addresses := balanceProfileAddresses(user, summaries.BalanceNotifyPrimaryEmail)
+	keys := []string{
 		SettingKeyLinuxDoConnectEnabled,
 		SettingKeyOIDCConnectEnabled,
 		SettingKeyWeChatConnectEnabled,
@@ -370,10 +376,15 @@ func (s *UserService) applyExplicitProviderAvailability(ctx context.Context, sum
 		SettingKeyWeChatConnectMobileEnabled,
 		SettingKeyWeChatConnectMode,
 		SettingKeyDingTalkConnectEnabled,
-	})
+		SettingKeySMTPHost,
+		SettingKeySMTPFrom,
+	}
+	settings, err := s.settingRepo.GetMultiple(ctx, append(keys, balancePreferenceKeys(addresses)...))
 	if err != nil {
 		return
 	}
+	summaries.BalanceNotifySender = balanceNotifySender(settings)
+	summaries.BalanceNotifyUnsubscribed = balanceUnsubscribed(addresses, settings)
 
 	if raw, ok := settings[SettingKeyLinuxDoConnectEnabled]; ok && strings.TrimSpace(raw) != "" && raw != "true" {
 		disableIdentityBindAction(&summaries.LinuxDo)
@@ -478,7 +489,7 @@ func (s *UserService) UpdateProfile(ctx context.Context, userID int64, req Updat
 		}); err != nil {
 			return nil, err
 		}
-		if s.authCacheInvalidator != nil && updated != nil && updated.Concurrency != oldConcurrency {
+		if s.authCacheInvalidator != nil && updated != nil && (updated.Concurrency != oldConcurrency || req.changesBalanceNotify() || req.Email != nil) {
 			s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, userID)
 		}
 		return updated, nil
@@ -488,7 +499,7 @@ func (s *UserService) UpdateProfile(ctx context.Context, userID int64, req Updat
 	if err != nil {
 		return nil, err
 	}
-	if s.authCacheInvalidator != nil && updated.Concurrency != oldConcurrency {
+	if s.authCacheInvalidator != nil && (updated.Concurrency != oldConcurrency || req.changesBalanceNotify() || req.Email != nil) {
 		s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, userID)
 	}
 	return updated, nil
@@ -537,6 +548,9 @@ func (s *UserService) updateProfile(ctx context.Context, userID int64, req Updat
 		fields.Concurrency = true
 	}
 
+	if err := s.applyBalanceNotifyChoice(ctx, user, req); err != nil {
+		return nil, oldConcurrency, err
+	}
 	if req.BalanceNotifyEnabled != nil {
 		user.BalanceNotifyEnabled = *req.BalanceNotifyEnabled
 		fields.BalanceNotifySettings = true
@@ -1320,78 +1334,119 @@ func verifyNotifyCode(ctx context.Context, cache EmailCache, email, code string)
 	return verifyCodeWithAttempts(ctx, email, code, cache.GetNotifyVerifyCode, cache.IncrNotifyVerifyCodeAttempts, nil)
 }
 
-// addOrVerifyNotifyEmail adds the email to user's extra notification emails or marks it as verified.
-// Note: concurrent calls for the same user could race on the read-modify-write of
-// BalanceNotifyExtraEmails. The window is small (requires two verify flows completing
-// simultaneously), and the worst case is a duplicate entry which is harmless.
-func (s *UserService) addOrVerifyNotifyEmail(ctx context.Context, userID int64, email string) error {
+// InvalidateBalanceNotifyCache refreshes API key snapshots after the commit.
+func (s *UserService) InvalidateBalanceNotifyCache(ctx context.Context, userID int64) {
+	if s != nil && s.authCacheInvalidator != nil {
+		s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, userID)
+	}
+}
+
+var ErrBalanceNotifyRecipientsChanged = infraerrors.Conflict("BALANCE_NOTIFY_RECIPIENTS_CHANGED", "Notification addresses changed; refresh and try again")
+
+type balanceNotifyEmailEditor interface {
+	EditBalanceNotifyEmails(context.Context, int64, func(context.Context, *User) error) error
+}
+
+func (s *UserService) editBalanceNotifyEmails(ctx context.Context, userID int64, edit func(*User) error) error {
+	apply := func(ctx context.Context, user *User) error {
+		previous := *user
+		user.BalanceNotifyExtraEmails = append([]NotifyEmailEntry(nil), previous.BalanceNotifyExtraEmails...)
+		if err := edit(user); err != nil {
+			return err
+		}
+		if !previous.BalanceNotifyEnabled {
+			return nil
+		}
+		primary := ""
+		if previous.BalanceNotifyUsesPrimary() {
+			records, err := s.listUserAuthIdentities(ctx, userID)
+			if err != nil {
+				return err
+			}
+			primary = verifiedBalancePrimary(user, records)
+		}
+		// A legacy default-true flag, or an opt-out of all previous addresses,
+		// must not turn an address edit into a new subscription.
+		var excluded []string
+		if s.settingRepo != nil {
+			entries := append(previous.BalanceNotifyExtraEmails, user.BalanceNotifyExtraEmails...)
+			entries = append(entries, NotifyEmailEntry{Email: primary, Verified: true})
+			if addresses := filterVerifiedEmails(entries); len(addresses) > 0 {
+				settings, err := s.settingRepo.GetMultiple(ctx, balancePreferenceKeys(addresses))
+				if err != nil {
+					return err
+				}
+				excluded = balanceUnsubscribed(addresses, settings)
+			}
+		}
+		user.BalanceNotifyEnabled = previous.BalanceReminderEnabled(primary, excluded...) && user.BalanceReminderEnabled(primary, excluded...)
+		return nil
+	}
+	if repo, ok := s.userRepo.(balanceNotifyEmailEditor); ok {
+		if err := repo.EditBalanceNotifyEmails(ctx, userID, apply); err != nil {
+			return err
+		}
+		s.InvalidateBalanceNotifyCache(ctx, userID)
+		return nil
+	}
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return err
 	}
-	for i, e := range user.BalanceNotifyExtraEmails {
-		if strings.EqualFold(e.Email, email) {
-			if !e.Verified {
+	if err := apply(ctx, user); err != nil {
+		return err
+	}
+	return s.saveBalanceNotifyEmails(ctx, user)
+}
+
+func (s *UserService) addOrVerifyNotifyEmail(ctx context.Context, userID int64, email string) error {
+	return s.editBalanceNotifyEmails(ctx, userID, func(user *User) error {
+		for i, e := range user.BalanceNotifyExtraEmails {
+			if strings.EqualFold(strings.TrimSpace(e.Email), email) {
 				user.BalanceNotifyExtraEmails[i].Verified = true
-				return s.userRepo.Update(ctx, user, UserUpdateFields{BalanceNotifyExtraEmails: true})
+				return nil
 			}
-			return nil // Already verified
 		}
-	}
-	if len(user.BalanceNotifyExtraEmails) >= maxNotifyEmails {
-		return infraerrors.BadRequest("TOO_MANY_NOTIFY_EMAILS", fmt.Sprintf("maximum %d notification emails allowed", maxNotifyEmails))
-	}
-	user.BalanceNotifyExtraEmails = append(user.BalanceNotifyExtraEmails, NotifyEmailEntry{
-		Email:    email,
-		Disabled: false,
-		Verified: true,
+		if len(user.BalanceNotifyExtraEmails) >= maxNotifyEmails {
+			return infraerrors.BadRequest("TOO_MANY_NOTIFY_EMAILS", fmt.Sprintf("maximum %d notification emails allowed", maxNotifyEmails))
+		}
+		user.BalanceNotifyExtraEmails = append(user.BalanceNotifyExtraEmails, NotifyEmailEntry{Email: email, Verified: true})
+		return nil
 	})
-	return s.userRepo.Update(ctx, user, UserUpdateFields{BalanceNotifyExtraEmails: true})
 }
 
 // RemoveNotifyEmail removes an email from user's extra notification emails.
 func (s *UserService) RemoveNotifyEmail(ctx context.Context, userID int64, email string) error {
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return err
-	}
-
-	filtered := make([]NotifyEmailEntry, 0, len(user.BalanceNotifyExtraEmails))
-	found := false
-	for _, e := range user.BalanceNotifyExtraEmails {
-		if strings.EqualFold(e.Email, email) {
-			found = true
-		} else {
-			filtered = append(filtered, e)
+	return s.editBalanceNotifyEmails(ctx, userID, func(user *User) error {
+		filtered := user.BalanceNotifyExtraEmails[:0]
+		for _, e := range user.BalanceNotifyExtraEmails {
+			if !strings.EqualFold(strings.TrimSpace(e.Email), email) {
+				filtered = append(filtered, e)
+			}
 		}
-	}
-	if !found {
-		return infraerrors.BadRequest("EMAIL_NOT_FOUND", "notification email not found")
-	}
-	user.BalanceNotifyExtraEmails = filtered
-	return s.userRepo.Update(ctx, user, UserUpdateFields{BalanceNotifyExtraEmails: true})
+		if len(filtered) == len(user.BalanceNotifyExtraEmails) {
+			return infraerrors.BadRequest("EMAIL_NOT_FOUND", "notification email not found")
+		}
+		user.BalanceNotifyExtraEmails = filtered
+		return nil
+	})
 }
 
 // ToggleNotifyEmail toggles the disabled state of a notification email entry.
 func (s *UserService) ToggleNotifyEmail(ctx context.Context, userID int64, email string, disabled bool) error {
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return err
-	}
-
-	found := false
-	for i, e := range user.BalanceNotifyExtraEmails {
-		if strings.EqualFold(e.Email, email) {
-			user.BalanceNotifyExtraEmails[i].Disabled = disabled
-			found = true
-			break
+	return s.editBalanceNotifyEmails(ctx, userID, func(user *User) error {
+		found := false
+		for i, e := range user.BalanceNotifyExtraEmails {
+			if strings.EqualFold(strings.TrimSpace(e.Email), email) {
+				user.BalanceNotifyExtraEmails[i].Disabled = disabled
+				found = true
+			}
 		}
-	}
-	if !found {
-		return infraerrors.BadRequest("EMAIL_NOT_FOUND", "notification email not found")
-	}
-
-	return s.userRepo.Update(ctx, user, UserUpdateFields{BalanceNotifyExtraEmails: true})
+		if !found {
+			return infraerrors.BadRequest("EMAIL_NOT_FOUND", "notification email not found")
+		}
+		return nil
+	})
 }
 
 // notifyVerifyEmailTemplate is the HTML template for notify email verification.

@@ -167,12 +167,20 @@ type AccountQuotaState struct {
 	WeeklyLimit float64
 }
 
+// UsageBalanceNotifySnapshot is a read-only hint from the deduction, never
+// authorization to deliver. Percentage and global thresholds need a fresh read.
+type UsageBalanceNotifySnapshot struct {
+	Candidate      bool
+	FixedThreshold *float64
+}
+
 type UsageBillingApplyResult struct {
 	Applied              bool
 	APIKeyQuotaExhausted bool
-	NewBalance           *float64           // post-deduction balance (nil = no balance deduction)
-	BalanceOverdrafted   bool               // true when the sufficient-balance guard missed and debt was still recorded
-	QuotaState           *AccountQuotaState // post-increment quota state (nil = no quota increment)
+	NewBalance           *float64                    // post-deduction balance (nil = no balance deduction)
+	BalanceNotify        *UsageBalanceNotifySnapshot // nil = no snapshot; use the legacy request settings
+	BalanceOverdrafted   bool                        // true when the sufficient-balance guard missed and debt was still recorded
+	QuotaState           *AccountQuotaState          // post-increment quota state (nil = no quota increment)
 }
 
 // BatchImageBalanceHoldCommand describes an idempotent balance hold operation.

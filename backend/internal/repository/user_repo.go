@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 
+	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 )
 
@@ -238,6 +240,54 @@ func (r *userRepository) GetByEmail(ctx context.Context, email string) (*service
 	return out, nil
 }
 
+// A change of login address never transfers an opt-in to the new inbox.
+// The old threshold and separately verified recipients belong to the user.
+func clearReboundBalancePrimary(op *dbent.UserUpdateOne, existing *dbent.User, email string) {
+	if normalizeEmailLookupValue(existing.Email) == normalizeEmailLookupValue(email) {
+		return
+	}
+	current := userEntityToService(existing)
+	if current.BalanceNotifyUsesPrimary() {
+		op.SetBalanceNotifyThresholdType(current.BalanceThresholdType()).
+			SetBalanceNotifyEnabled(current.BalanceReminderEnabled(""))
+	}
+}
+
+// Lock before reading the email list, not just before replacing its JSON.
+// Every address edit and primary change uses the same row lock in PostgreSQL.
+func balanceNotifyUserForUpdate(ctx context.Context, client *dbent.Client, id int64) (*dbent.User, error) {
+	query := client.User.Query().Where(dbuser.IDEQ(id))
+	if client.Driver().Dialect() == dialect.Postgres {
+		query = query.ForUpdate()
+	}
+	user, err := query.Only(ctx)
+	return user, translatePersistenceError(err, service.ErrUserNotFound, nil)
+}
+
+func (r *userRepository) EditBalanceNotifyEmails(ctx context.Context, id int64, edit func(context.Context, *service.User) error) error {
+	return r.WithUserProfileIdentityTx(ctx, func(txCtx context.Context) error {
+		client := clientFromContext(txCtx, r.client)
+		existing, err := balanceNotifyUserForUpdate(txCtx, client, id)
+		if err != nil {
+			return err
+		}
+		user := userEntityToService(existing)
+		original := slices.Clone(user.BalanceNotifyExtraEmails)
+		if err := edit(txCtx, user); err != nil {
+			return err
+		}
+		if slices.Equal(user.BalanceNotifyExtraEmails, original) && user.BalanceNotifyEnabled == existing.BalanceNotifyEnabled {
+			return nil
+		}
+		update := client.User.UpdateOneID(id).SetBalanceNotifyExtraEmails(marshalExtraEmails(user.BalanceNotifyExtraEmails))
+		// Address maintenance may turn reminders off, never on.
+		if !user.BalanceNotifyEnabled {
+			update.SetBalanceNotifyEnabled(false)
+		}
+		return update.Exec(txCtx)
+	})
+}
+
 func (r *userRepository) Update(ctx context.Context, userIn *service.User, fields service.UserUpdateFields) error {
 	if userIn == nil {
 		return nil
@@ -287,7 +337,12 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 		}
 	}
 
-	existing, err := clientFromContext(txCtx, txClient).User.Get(txCtx, userIn.ID)
+	var existing *dbent.User
+	if fields.Email || fields.BalanceNotifySettings || fields.BalanceNotifyExtraEmails {
+		existing, err = balanceNotifyUserForUpdate(txCtx, txClient, userIn.ID)
+	} else {
+		existing, err = txClient.User.Get(txCtx, userIn.ID)
+	}
 	if err != nil {
 		return translatePersistenceError(err, service.ErrUserNotFound, nil)
 	}
@@ -322,6 +377,12 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 		updateOp = updateOp.SetRestrictPublicGroups(userIn.RestrictPublicGroups)
 	}
 	if fields.BalanceNotifySettings {
+		// Reject a stale opt-in if the inbox or extra recipients changed while
+		// the service was validating the submitted choice.
+		if (!fields.Email && normalizeEmailLookupValue(oldEmail) != normalizeEmailLookupValue(userIn.Email)) ||
+			(!fields.BalanceNotifyExtraEmails && !slices.Equal(userIn.BalanceNotifyExtraEmails, service.ParseNotifyEmails(existing.BalanceNotifyExtraEmails))) {
+			return service.ErrBalanceNotifyRecipientsChanged
+		}
 		updateOp = updateOp.
 			SetBalanceNotifyEnabled(userIn.BalanceNotifyEnabled).
 			SetBalanceNotifyThresholdType(userIn.BalanceNotifyThresholdType).
@@ -332,6 +393,14 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 	}
 	if fields.BalanceNotifyExtraEmails {
 		updateOp = updateOp.SetBalanceNotifyExtraEmails(marshalExtraEmails(userIn.BalanceNotifyExtraEmails))
+		if !fields.BalanceNotifySettings {
+			// Verifying the first address must not activate the legacy default-true
+			// flag. Removing the last enabled recipient also ends an extra-only opt-in.
+			current := userEntityToService(existing)
+			if !current.BalanceNotifyUsesPrimary() && (!current.BalanceReminderEnabled("") || !userIn.BalanceReminderEnabled("")) {
+				updateOp = updateOp.SetBalanceNotifyEnabled(false)
+			}
+		}
 	}
 	if fields.SignupSource && userIn.SignupSource != "" {
 		updateOp = updateOp.SetSignupSource(userIn.SignupSource)
@@ -341,6 +410,9 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 	}
 	if fields.LastActiveAt && userIn.LastActiveAt != nil {
 		updateOp = updateOp.SetLastActiveAt(*userIn.LastActiveAt)
+	}
+	if fields.Email {
+		clearReboundBalancePrimary(updateOp, existing, userIn.Email)
 	}
 	updated, err := updateOp.Save(txCtx)
 	if err != nil {
@@ -377,6 +449,10 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 	}
 
 	userIn.UpdatedAt = updated.UpdatedAt
+	if fields.Email {
+		userIn.BalanceNotifyThresholdType = updated.BalanceNotifyThresholdType
+		userIn.BalanceNotifyEnabled = updated.BalanceNotifyEnabled
+	}
 	return nil
 }
 
@@ -1325,10 +1401,15 @@ func (r *userRepository) UpdateEmailWithAliasGuard(
 		return service.ErrEmailExists
 	}
 
-	if _, err := client.User.UpdateOneID(userID).
+	existing, err := balanceNotifyUserForUpdate(ctx, client, userID)
+	if err != nil {
+		return err
+	}
+	update := client.User.UpdateOneID(userID).
 		SetEmail(email).
-		SetPasswordHash(passwordHash).
-		Save(ctx); err != nil {
+		SetPasswordHash(passwordHash)
+	clearReboundBalancePrimary(update, existing, email)
+	if _, err := update.Save(ctx); err != nil {
 		return translatePersistenceError(err, service.ErrUserNotFound, service.ErrEmailExists)
 	}
 	return nil

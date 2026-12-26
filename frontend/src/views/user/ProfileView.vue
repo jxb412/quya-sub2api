@@ -15,6 +15,20 @@
         :wechat-mp-enabled="wechatOAuthMPEnabled"
       />
 
+      <ProfileBalanceNotifyCard
+        v-if="profileReady && user && balanceLowNotifyEnabled"
+        :key="user.id"
+        :enabled="user.balance_notify_enabled === true"
+        :threshold="user.balance_notify_threshold"
+        :extra-emails="user.balance_notify_extra_emails ?? []"
+        :system-default-threshold="systemDefaultThreshold"
+        :balance="user.balance"
+        :sender="user.balance_notify_sender"
+        :primary-email="user.balance_notify_primary_email"
+        :primary="user.balance_notify_primary"
+        :unsubscribed="user.balance_notify_unsubscribed"
+      />
+
       <div
         v-if="contactInfo"
         class="card border-primary-200 bg-primary-50 p-6 dark:bg-primary-900/20"
@@ -33,15 +47,6 @@
       </div>
 
       <ProfilePasswordForm />
-
-      <ProfileBalanceNotifyCard
-        v-if="user && balanceLowNotifyEnabled"
-        :enabled="user.balance_notify_enabled ?? true"
-        :threshold="user.balance_notify_threshold"
-        :extra-emails="user.balance_notify_extra_emails ?? []"
-        :system-default-threshold="systemDefaultThreshold"
-        :user-email="user.email"
-      />
 
       <ProfileTotpCard />
       <ProfilePasskeyCard :enabled="passkeyEnabled" />
@@ -69,6 +74,7 @@ const authStore = useAuthStore()
 const user = computed(() => authStore.user)
 
 const contactInfo = ref('')
+const profileReady = ref(false)
 const balanceLowNotifyEnabled = ref(false)
 const systemDefaultThreshold = ref(0)
 const linuxdoOAuthEnabled = ref(false)
@@ -81,7 +87,9 @@ const oidcOAuthProviderName = ref('OIDC')
 const passkeyEnabled = ref(false)
 
 onMounted(async () => {
-  const profileRefresh = authStore.refreshUser().catch((error) => {
+  const profileRefresh = authStore.refreshUser().then(() => {
+    profileReady.value = true
+  }).catch((error) => {
     console.error('Failed to refresh profile:', error)
   })
 

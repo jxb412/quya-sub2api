@@ -349,13 +349,13 @@ func applyUsageBillingBatchBalance(ctx context.Context, tx *sql.Tx, userID int64
 	}
 
 	var newBalance decimal.Decimal
+	var notify service.UsageBalanceNotifySnapshot
 	err := tx.QueryRowContext(ctx, `
 		UPDATE users
 		SET balance = balance - $1,
 			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL
-		RETURNING balance
-	`, group.sum, userID).Scan(&newBalance)
+		WHERE id = $2 AND deleted_at IS NULL`+usageBalanceReturningSQL,
+		group.sum, userID).Scan(&newBalance, &notify.Candidate, &notify.FixedThreshold)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrUserNotFound
 	}
@@ -370,6 +370,7 @@ func applyUsageBillingBatchBalance(ctx context.Context, tx *sql.Tx, userID int64
 		running = running.Sub(cost)
 		balance := running.InexactFloat64()
 		outcomes[i].Result.NewBalance = &balance
+		outcomes[i].Result.BalanceNotify = &notify
 		outcomes[i].Result.BalanceOverdrafted = !sufficient
 	}
 	return nil

@@ -44,6 +44,7 @@ type BalanceNotifyService struct {
 	emailService             *EmailService
 	settingRepo              SettingRepository
 	accountRepo              AccountQuotaReader
+	userRepo                 UserRepository
 	notificationEmailService *NotificationEmailService
 	usageNotifications       *usageNotificationWorker
 }
@@ -91,6 +92,18 @@ func (s *BalanceNotifyService) CheckBalanceAfterDeductionWithKey(ctx context.Con
 func (s *BalanceNotifyService) checkBalanceTransitionWithKey(ctx context.Context, user *User, oldBalance, newBalance float64, deductionKey string) {
 	if !s.canNotifyBalance(user) {
 		return
+	}
+	if s.userRepo != nil {
+		// Most API requests don't cross a threshold. Only consult the database
+		// for candidates; a cached opt-in is never sufficient authority to send.
+		if amount := user.BalanceNotifyThreshold; amount != nil && !crossedDownward(oldBalance, newBalance, resolveBalanceThreshold(*amount, user.BalanceNotifyThresholdType, user.TotalRecharged)) {
+			return
+		}
+		current, err := s.userRepo.GetByID(ctx, user.ID)
+		if err != nil || !s.canNotifyBalance(current) || !current.IsActive() {
+			return
+		}
+		user = current
 	}
 	effectiveThreshold, rechargeURL, ok := s.resolveUserEffectiveThreshold(ctx, user)
 	if !ok {
@@ -160,10 +173,13 @@ func crossedDownward(oldV, newV, threshold float64) bool {
 
 // dispatchBalanceLowEmail sends within the bounded notification task.
 func (s *BalanceNotifyService) dispatchBalanceLowEmail(ctx context.Context, user *User, newBalance, threshold float64, rechargeURL, deductionKey string) {
+	recipients := s.balanceRecipientsForDelivery(ctx, user)
+	if len(recipients) == 0 {
+		return
+	}
 	siteName := s.getSiteName(ctx)
-	recipients := s.collectBalanceNotifyRecipients(user)
 	slog.Info("CheckBalanceAfterDeduction: sending notification",
-		"user_id", user.ID, "recipients", recipients, "new_balance", newBalance, "threshold", threshold)
+		"user_id", user.ID, "recipient_count", len(recipients), "new_balance", newBalance, "threshold", threshold)
 	s.sendBalanceLowEmails(ctx, recipients, user.ID, user.Username, user.Email, newBalance, threshold, siteName, rechargeURL, deductionKey)
 }
 
@@ -347,6 +363,19 @@ func filterVerifiedEmails(entries []NotifyEmailEntry) []string {
 // Only emails with verified=true and disabled=false are included.
 func (s *BalanceNotifyService) collectBalanceNotifyRecipients(user *User) []string {
 	return filterVerifiedEmails(user.BalanceNotifyExtraEmails)
+}
+
+func (s *BalanceNotifyService) balanceRecipientsForDelivery(ctx context.Context, user *User) []string {
+	if user.BalanceNotifyUsesPrimary() && s.userRepo != nil {
+		records, err := s.userRepo.ListUserAuthIdentities(ctx, user.ID)
+		if err == nil {
+			if primary := verifiedBalancePrimary(user, records); primary != "" {
+				entries := []NotifyEmailEntry{{Email: primary, Verified: true}}
+				return filterVerifiedEmails(append(entries, user.BalanceNotifyExtraEmails...))
+			}
+		}
+	}
+	return s.collectBalanceNotifyRecipients(user)
 }
 
 // sendEmails sends an email to all recipients with shared timeout and error logging.
