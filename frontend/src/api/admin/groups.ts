@@ -29,6 +29,7 @@ export interface GroupDegradeCheckPolicy {
   auto_pause: boolean
   recheck_minutes?: number
   reassign_group_ids?: number[]
+  enable_sync_on_reassign?: boolean
   verify_answer: boolean
   revision: number
 }
@@ -52,6 +53,7 @@ export interface GroupDegradeSummary {
   reassigned?: number
   reassign_failed?: number
   reassign_group_ids?: number[]
+  enable_sync_on_reassign?: boolean
   ws_fallbacks?: number
   answer_checks?: number
   degraded_accounts: {

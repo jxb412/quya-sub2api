@@ -249,21 +249,28 @@ func TestGroupDegradePostgresCASAndAtomicity(t *testing.T) {
 	require.Equal(t, int64(1), stats.TotalAccounts)
 }
 
-func groupDegradeMoveFixture(t *testing.T) (*sql.DB, *accountRepository, service.GroupDegradeGuard) {
+func groupDegradeMoveFixture(t *testing.T, enableSync bool) (*sql.DB, *accountRepository, service.GroupDegradeGuard) {
 	t.Helper()
 	db, r, guard := groupDegradePostgres(t)
 	_, err := db.Exec(`
 		INSERT INTO groups(id) VALUES(22),(23);
 		INSERT INTO account_groups(account_id,group_id,priority) VALUES(1,22,89);
+		UPDATE accounts SET extra=extra || '{"openai_disable_sync":true}'::jsonb;
 		UPDATE settings SET value=jsonb_set(value::jsonb,'{policy}', '{"enabled":true,"revision":2,"auto_pause":false,"reassign_group_ids":[22,23]}'::jsonb)::text
 		WHERE key='quya_group_degrade:20'`)
 	require.NoError(t, err)
 	guard.ReassignGroupIDs = []int64{22, 23}
+	if enableSync {
+		_, err = db.Exec(`UPDATE settings SET value=jsonb_set(value::jsonb,'{policy,enable_sync_on_reassign}','true')::text
+			WHERE key='quya_group_degrade:20'`)
+		require.NoError(t, err)
+		guard.EnableSyncOnReassign = true
+	}
 	return db, r, guard
 }
 
 func TestGroupDegradePostgresReassign(t *testing.T) {
-	db, r, guard := groupDegradeMoveFixture(t)
+	db, r, guard := groupDegradeMoveFixture(t, false)
 	ctx := t.Context()
 	bad := service.GroupDegradeResult{Degraded: true}
 	before := groupDegradeSnapshot(t, db, 1)
@@ -274,6 +281,7 @@ func TestGroupDegradePostgresReassign(t *testing.T) {
 	after := groupDegradeSnapshot(t, db, 1)
 	require.True(t, after.Schedulable)
 	require.Equal(t, guard.ReassignGroupIDs, after.GroupIDs)
+	require.True(t, after.IsOpenAISyncDisabled(), "legacy policy must preserve the restriction")
 	require.Equal(t, before.AccountGroups[2], after.AccountGroups[0])
 	require.Equal(t, true, after.Extra["keep"])
 	marker, ok := after.Extra[groupDegradeMarker].(map[string]any)
@@ -305,6 +313,53 @@ func TestGroupDegradePostgresReassign(t *testing.T) {
 	require.Equal(t, []int64{20}, groupDegradeSnapshot(t, db, 3).GroupIDs)
 }
 
+func TestGroupDegradePostgresReassignEnableSync(t *testing.T) {
+	db, r, guard := groupDegradeMoveFixture(t, true)
+	ctx := t.Context()
+	bad := service.GroupDegradeResult{Degraded: true}
+	before := groupDegradeSnapshot(t, db, 1)
+	_, err := db.Exec(`
+		UPDATE accounts SET extra=extra || '{"openai_oauth_responses_websockets_v2_mode":"ctx_pool","openai_sync_upstream_stream":true}'::jsonb WHERE id=1;
+		UPDATE accounts SET schedulable=false WHERE id=2`)
+	require.NoError(t, err)
+	stale := guard
+	stale.EnableSyncOnReassign = false
+	_, err = r.ApplyGroupDegradeResult(ctx, before, 20, stale, bad)
+	require.ErrorIs(t, err, service.ErrGroupDegradeStale, "policy changed during probe")
+	unchanged := groupDegradeSnapshot(t, db, 1)
+	require.True(t, unchanged.IsOpenAISyncDisabled())
+	require.Equal(t, before.AccountGroups, unchanged.AccountGroups)
+
+	paused, err := r.ApplyGroupDegradeResult(ctx, before, 20, guard, bad)
+	require.NoError(t, err)
+	require.False(t, paused)
+	after := groupDegradeSnapshot(t, db, 1)
+	require.True(t, after.Schedulable)
+	require.Equal(t, guard.ReassignGroupIDs, after.GroupIDs)
+	require.NotContains(t, after.Extra, "openai_disable_sync")
+	require.False(t, after.IsOpenAISyncDisabled())
+	require.Equal(t, true, after.Extra["keep"])
+	projected := filterSchedulerExtra(after.Extra)
+	require.NotContains(t, projected, "openai_disable_sync")
+	require.Equal(t, "ctx_pool", projected["openai_oauth_responses_websockets_v2_mode"])
+	require.Equal(t, true, projected["openai_sync_upstream_stream"])
+	var payload []byte
+	require.NoError(t, db.QueryRow("SELECT payload FROM scheduler_outbox WHERE account_id=1 AND event_type=$1",
+		service.SchedulerOutboxEventAccountGroupsChanged).Scan(&payload))
+	require.JSONEq(t, `{"group_ids":[20,21,22,23]}`, string(payload))
+
+	guard.IncludePaused = true
+	for id, verdict := range map[int64]service.GroupDegradeResult{2: bad, 3: {}} {
+		account := groupDegradeSnapshot(t, db, id)
+		_, err = r.ApplyGroupDegradeResult(ctx, account, 20, guard, verdict)
+		require.NoError(t, err)
+		unmoved := groupDegradeSnapshot(t, db, id)
+		require.Equal(t, account.Schedulable, unmoved.Schedulable)
+		require.Equal(t, account.AccountGroups, unmoved.AccountGroups)
+		require.True(t, unmoved.IsOpenAISyncDisabled())
+	}
+}
+
 func TestGroupDegradePostgresReassignRollback(t *testing.T) {
 	for _, tc := range []struct {
 		name, change string
@@ -319,7 +374,7 @@ func TestGroupDegradePostgresReassignRollback(t *testing.T) {
 		{"outbox", `DROP TABLE scheduler_outbox`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db, r, guard := groupDegradeMoveFixture(t)
+			db, r, guard := groupDegradeMoveFixture(t, true)
 			a := groupDegradeSnapshot(t, db, 1)
 			_, err := db.Exec(tc.change)
 			require.NoError(t, err)

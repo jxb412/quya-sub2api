@@ -161,6 +161,16 @@
                 </p>
               </template>
             </div>
+            <div v-if="draft.action === 'reassign'" class="mt-3 space-y-1 rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
+              <label class="flex items-center gap-2 font-medium">
+                <input v-model="draft.enable_sync_on_reassign" type="checkbox" data-testid="degrade-enable-sync-on-reassign"
+                  class="h-4 w-4 rounded text-primary-600" aria-describedby="degrade-enable-sync-hint" />
+                {{ t('admin.groups.degradeCheck.enableSyncOnReassign') }}
+              </label>
+              <p id="degrade-enable-sync-hint" class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+                {{ t('admin.groups.degradeCheck.enableSyncOnReassignHint') }}
+              </p>
+            </div>
             <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.groups.degradeCheck.clearHint') }}</p>
           </fieldset>
         </fieldset>
@@ -195,6 +205,7 @@
               {{ t('admin.groups.degradeCheck.reassignedCount', { count: last.reassigned ?? 0 }) }}
               <span v-if="last.reassign_group_ids?.length">
                 · {{ t('admin.groups.degradeCheck.targets') }} #{{ last.reassign_group_ids.join(', #') }}
+                <span v-if="last.enable_sync_on_reassign"> · {{ t('admin.groups.degradeCheck.enableSyncOnReassign') }}</span>
               </span>
             </p>
             <p v-if="last.reassign_failed" role="alert" class="text-amber-700 dark:text-amber-300">
@@ -293,6 +304,7 @@ function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
     interval_minutes: policy?.interval_minutes ?? 0,
     confirm_rounds: policy?.confirm_rounds ?? 2,
     action: policy?.reassign_group_ids?.length ? 'reassign' : policy?.auto_pause ? 'pause' : 'mark',
+    enable_sync_on_reassign: !!policy?.reassign_group_ids?.length && policy.enable_sync_on_reassign === true,
     verify_answer: policy?.mode !== 'answer' && !!policy?.verify_answer
   }
 }
@@ -321,6 +333,9 @@ const validTargets = computed(() => draft.value.action !== 'reassign' ||
     new Set(targetIDs.value).size === targetIDs.value.length && !invalidTargetIDs.value.length))
 
 watch([targetIDs, () => draft.value.action, () => draft.value.enabled], () => { targetError.value = '' })
+watch(() => draft.value.action, action => {
+  if (action !== 'reassign') draft.value.enable_sync_on_reassign = false
+})
 
 let targetRequest = 0
 async function loadTargets() {

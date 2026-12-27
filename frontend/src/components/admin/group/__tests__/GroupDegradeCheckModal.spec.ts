@@ -17,7 +17,8 @@ vi.mock('vue-i18n', () => ({
 
 const policy = {
   enabled: true, mode: 'quick', confirm_rounds: 2,
-  interval_minutes: 0, auto_pause: false, recheck_minutes: 0, verify_answer: false, revision: 5
+  interval_minutes: 0, auto_pause: false, recheck_minutes: 0, verify_answer: false, revision: 5,
+  enable_sync_on_reassign: false
 }
 const idle = { policy, status: { running: false } }
 const active = { policy, status: { running: true } }
@@ -25,6 +26,7 @@ const group = (id: number) => ({ id, name: 'group-' + id, platform: 'openai' }) 
 const run = '[data-testid="degrade-run"]'
 const save = '[data-testid="degrade-save"]'
 const reassign = 'input[name="degrade-action"][value="reassign"]'
+const enableSync = '[data-testid="degrade-enable-sync-on-reassign"]'
 const recheck = '[data-testid="degrade-recheck"]'
 const minutes = '#degrade-recheck-minutes'
 const picker = '[data-testid="degrade-targets"]'
@@ -119,6 +121,46 @@ describe('group downgrade checks', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="degrade-recheck-status"]').exists()).toBe(false)
     expect(wrapper.find(recheck).exists()).toBe(false)
+  })
+
+  it('keeps legacy reassignment opt-in and requires saving before running with a changed sync policy', async () => {
+    const legacy = { ...policy, reassign_group_ids: [2, 3], enable_sync_on_reassign: undefined }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: legacy })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(enableSync).element.checked).toBe(false)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    for (const [revision, enabled] of [[5, true], [6, false]] as const) {
+      await wrapper.get(enableSync).setValue(enabled)
+      expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+      const expected = { ...legacy, revision, enable_sync_on_reassign: enabled }
+      groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: revision + 1 } })
+      await wrapper.get(save).trigger('click')
+      await flushPromises()
+      expect(groups.setGroupDegradeCheck).toHaveBeenLastCalledWith(1, expected)
+      expect(wrapper.get<HTMLInputElement>(enableSync).element.checked).toBe(enabled)
+      expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    }
+  })
+
+  it.each(['mark', 'pause'])('clears the sync override on switching to %s, even before saving', async action => {
+    const enabled = { ...policy, reassign_group_ids: [2], enable_sync_on_reassign: true }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: enabled })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(enableSync).element.checked).toBe(true)
+    const other = wrapper.get('input[name="degrade-action"][value="' + action + '"]')
+    await other.setValue()
+    expect(wrapper.find(enableSync).exists()).toBe(false)
+    await wrapper.get(reassign).setValue()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(enableSync).element.checked).toBe(false)
+    await other.setValue()
+    const expected = { ...policy, auto_pause: action === 'pause', reassign_group_ids: [] }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck).toHaveBeenCalledWith(1, expected)
   })
 
   it('loads only other active OpenAI groups on demand and saves multiple filtered selections instead of pausing', async () => {
@@ -235,7 +277,7 @@ describe('group downgrade checks', () => {
       policy: { ...policy, reassign_group_ids: [3] },
       status: {
         running: false, last_run: {
-          reassigned: 1, reassign_failed: 2, reassign_group_ids: [4, 5],
+          reassigned: 1, reassign_failed: 2, reassign_group_ids: [4, 5], enable_sync_on_reassign: true,
           degraded_accounts: [
             { account_id: 71, account_name: 'test', reassigned: true, message: 'Mismatch' },
             { account_id: 72, account_name: 'test-2', reassign_failed: true, message: 'Mismatch' }
@@ -252,6 +294,8 @@ describe('group downgrade checks', () => {
     expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
     expect(wrapper.get('section').text()).toContain('degradeCheck.reassignedCount{"count":1}')
     expect(wrapper.get('section').text()).toContain('#4, #5')
+    expect(wrapper.get('section').text()).toContain('degradeCheck.enableSyncOnReassign')
+    expect(wrapper.get<HTMLInputElement>(enableSync).element.checked).toBe(false)
     expect(wrapper.get('section li').text()).toContain('degradeCheck.reassigned')
     expect(wrapper.get('section li:last-child').text()).toContain('degradeCheck.moveFailed')
     expect(wrapper.get('section [role="alert"]').text()).toContain('degradeCheck.reassignFailed{"count":2}')

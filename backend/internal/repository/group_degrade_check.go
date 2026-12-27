@@ -264,7 +264,8 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		return false, service.ErrGroupDegradeStale
 	}
 
-	if !state.Policy.ValidReassignment(groupID) || !slices.Equal(state.Policy.ReassignGroupIDs, guard.ReassignGroupIDs) {
+	if !state.Policy.ValidReassignment(groupID) || !slices.Equal(state.Policy.ReassignGroupIDs, guard.ReassignGroupIDs) ||
+		state.Policy.EnableSyncOnReassign != guard.EnableSyncOnReassign {
 		return false, service.ErrGroupDegradeStale
 	}
 	pause := result.Degraded && state.Policy.AutoPause && account.Schedulable
@@ -331,11 +332,14 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		return false, err
 	}
 	// Check wall-clock lease expiry after all lock waits, not at tx start.
+	// Clear only the client sync restriction on the live row, together with
+	// the successful move. Transport settings and other concurrent edits stay intact.
 	update := `
-		UPDATE accounts SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('fast_degrade_check', $2::jsonb),
+		UPDATE accounts SET extra = COALESCE(CASE WHEN $5 THEN extra - 'openai_disable_sync' ELSE extra END, '{}'::jsonb)
+				|| jsonb_build_object('fast_degrade_check', $2::jsonb),
 			schedulable = schedulable AND NOT $3, updated_at = clock_timestamp()
 		WHERE id = $1 AND clock_timestamp() < to_timestamp($4)`
-	args := []any{account.ID, string(data), pause, state.LeaseUntil}
+	args := []any{account.ID, string(data), pause, state.LeaseUntil, move && state.Policy.EnableSyncOnReassign}
 	if resume {
 		// A fresh resume epoch invalidates pre-pause failure streaks in every group.
 		// Eligibility can change between the start of the probe and this write.

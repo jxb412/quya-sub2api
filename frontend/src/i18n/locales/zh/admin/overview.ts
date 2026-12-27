@@ -1076,6 +1076,8 @@ export default {
         reassignHint: '标记并转入所选分组，不暂停账号。',
         targets: '目标分组',
         targetHint: '转组会移出账号的所有原分组，仅保留下方勾选的分组。已暂停的账号不会转组，也不会自动恢复。',
+        enableSyncOnReassign: '转组后启用同步调用',
+        enableSyncOnReassignHint: '仅在自动转组成功时关闭账号的“禁用同步调用”，允许非流式请求。未勾选时保留账号原设置。',
         targetSearch: '按分组名称或 ID 筛选',
         targetsFailed: '未能加载目标分组，请刷新重试。',
         targetCycle: '所选分组会形成自动转组循环，请更换目标分组。',

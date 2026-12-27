@@ -30,11 +30,12 @@ var (
 )
 
 type GroupDegradeGuard struct {
-	Recheck          bool
-	ReassignGroupIDs []int64
-	Revision         int64
-	RunID            string
-	IncludePaused    bool
+	EnableSyncOnReassign bool
+	Recheck              bool
+	ReassignGroupIDs     []int64
+	Revision             int64
+	RunID                string
+	IncludePaused        bool
 }
 
 type GroupDegradeResult struct {
@@ -49,15 +50,16 @@ type GroupDegradeInterceptionStats struct {
 }
 
 type GroupDegradePolicy struct {
-	RecheckMinutes   int     `json:"recheck_minutes,omitempty"`
-	ReassignGroupIDs []int64 `json:"reassign_group_ids,omitempty"`
-	Mode             string  `json:"mode"`
-	ConfirmRounds    int     `json:"confirm_rounds"`
-	Enabled          bool    `json:"enabled"`
-	IntervalMinutes  int     `json:"interval_minutes"`
-	AutoPause        bool    `json:"auto_pause"`
-	VerifyAnswer     bool    `json:"verify_answer"`
-	Revision         int64   `json:"revision"`
+	EnableSyncOnReassign bool    `json:"enable_sync_on_reassign,omitempty"`
+	RecheckMinutes       int     `json:"recheck_minutes,omitempty"`
+	ReassignGroupIDs     []int64 `json:"reassign_group_ids,omitempty"`
+	Mode                 string  `json:"mode"`
+	ConfirmRounds        int     `json:"confirm_rounds"`
+	Enabled              bool    `json:"enabled"`
+	IntervalMinutes      int     `json:"interval_minutes"`
+	AutoPause            bool    `json:"auto_pause"`
+	VerifyAnswer         bool    `json:"verify_answer"`
+	Revision             int64   `json:"revision"`
 }
 
 type GroupDegradeItem struct {
@@ -71,29 +73,30 @@ type GroupDegradeItem struct {
 }
 
 type GroupDegradeSummary struct {
-	Resumed          int `json:"resumed,omitempty"`
-	Waiting          int `json:"waiting,omitempty"`
-	nextRecheck      *time.Time
-	ReassignGroupIDs []int64 `json:"reassign_group_ids,omitempty"`
-	Reassigned       int     `json:"reassigned"`
-	ReassignFailed   int     `json:"reassign_failed"`
-	Pending          int     `json:"pending"`
-	nextStreaks      map[int64]degradeStreak
-	GroupID          int64              `json:"group_id"`
-	Trigger          string             `json:"trigger"`
-	StartedAt        time.Time          `json:"started_at"`
-	FinishedAt       time.Time          `json:"finished_at"`
-	DurationMs       int64              `json:"duration_ms"`
-	Total            int                `json:"total"`
-	Normal           int                `json:"normal"`
-	Degraded         int                `json:"degraded"`
-	Paused           int                `json:"paused"`
-	Inconclusive     int                `json:"inconclusive"`
-	AnswerChecks     int                `json:"answer_checks"`
-	WSFallbacks      int                `json:"ws_fallbacks"`
-	AutoPause        bool               `json:"auto_pause"`
-	IncludePaused    bool               `json:"include_paused"`
-	DegradedAccounts []GroupDegradeItem `json:"degraded_accounts"`
+	EnableSyncOnReassign bool `json:"enable_sync_on_reassign,omitempty"`
+	Resumed              int  `json:"resumed,omitempty"`
+	Waiting              int  `json:"waiting,omitempty"`
+	nextRecheck          *time.Time
+	ReassignGroupIDs     []int64 `json:"reassign_group_ids,omitempty"`
+	Reassigned           int     `json:"reassigned"`
+	ReassignFailed       int     `json:"reassign_failed"`
+	Pending              int     `json:"pending"`
+	nextStreaks          map[int64]degradeStreak
+	GroupID              int64              `json:"group_id"`
+	Trigger              string             `json:"trigger"`
+	StartedAt            time.Time          `json:"started_at"`
+	FinishedAt           time.Time          `json:"finished_at"`
+	DurationMs           int64              `json:"duration_ms"`
+	Total                int                `json:"total"`
+	Normal               int                `json:"normal"`
+	Degraded             int                `json:"degraded"`
+	Paused               int                `json:"paused"`
+	Inconclusive         int                `json:"inconclusive"`
+	AnswerChecks         int                `json:"answer_checks"`
+	WSFallbacks          int                `json:"ws_fallbacks"`
+	AutoPause            bool               `json:"auto_pause"`
+	IncludePaused        bool               `json:"include_paused"`
+	DegradedAccounts     []GroupDegradeItem `json:"degraded_accounts"`
 }
 
 type GroupDegradeStatus struct {
@@ -276,6 +279,9 @@ func (p GroupDegradePolicy) valid() bool {
 
 // A non-empty list selects reassignment. Older policies have no list.
 func (p GroupDegradePolicy) ValidReassignment(source int64) bool {
+	if p.EnableSyncOnReassign && len(p.ReassignGroupIDs) == 0 {
+		return false
+	}
 	if len(p.ReassignGroupIDs) > 50 || (p.AutoPause && len(p.ReassignGroupIDs) > 0) {
 		return false
 	}
@@ -550,8 +556,12 @@ func (s *GroupDegradeService) check(ctx context.Context, id int64, d degradeDocu
 	}
 	summary := &GroupDegradeSummary{nextStreaks: make(map[int64]degradeStreak), GroupID: id, Trigger: d.Trigger, StartedAt: *d.StartedAt, AutoPause: d.Policy.AutoPause, IncludePaused: includePaused, DegradedAccounts: []GroupDegradeItem{}}
 	summary.ReassignGroupIDs = d.Policy.ReassignGroupIDs
-	guard := GroupDegradeGuard{Revision: d.Policy.Revision, RunID: d.RunID, IncludePaused: includePaused, ReassignGroupIDs: d.Policy.ReassignGroupIDs}
-	guard.Recheck = d.Trigger == groupDegradeRecheck
+	summary.EnableSyncOnReassign = d.Policy.EnableSyncOnReassign
+	guard := GroupDegradeGuard{
+		Revision: d.Policy.Revision, RunID: d.RunID, IncludePaused: includePaused,
+		Recheck:          d.Trigger == groupDegradeRecheck,
+		ReassignGroupIDs: d.Policy.ReassignGroupIDs, EnableSyncOnReassign: d.Policy.EnableSyncOnReassign,
+	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	workers := make(chan struct{}, 4)

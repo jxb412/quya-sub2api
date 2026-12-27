@@ -1,12 +1,12 @@
 # Quya 自有修改档案
 
-维护日期为 2026-12-26。范围是本仓库当前代码及其可核实历史。运行环境的账号、密钥、连接配置和客户对话不在这里保存。
+维护日期为 2026-12-27。范围是本仓库当前代码及其可核实历史。运行环境的账号、密钥、连接配置和客户对话不在这里保存。
 
 | 记录 | 用途 |
 | --- | --- |
 | [自定义功能索引](CUSTOMIZATIONS.md) | 汇总 Q01–Q33，按功能查找代码、维护状态和验证入口 |
 | [Q33 个人余额提醒](changes/2026-12-26-balance-notify.md) | 用户自选阈值和已验证的收件邮箱，实际扣费使余额跌破阈值时提醒 |
-| [Q32 分组巡检](changes/2026-12-24-group-degrade-check.md) | 快检、独立答题、[暂停后自动复检](changes/2026-12-25-group-recheck.md)和[多目标转组](changes/2026-12-25-group-reassign.md) |
+| [Q32 分组巡检](changes/2026-12-24-group-degrade-check.md) | 快检、独立答题、[暂停后自动复检](changes/2026-12-25-group-recheck.md)、[多目标转组](changes/2026-12-25-group-reassign.md)及[转组后启用同步调用](changes/2026-12-27-group-reassign-sync.md) |
 | [Q31 API Key Zstd 统计与并发](changes/2026-12-24-api-key-zstd-stats.md) | 后台自定义压缩并发，查看成功占比、跳过、回退、请求体大小和耗时 |
 | [Q30 GPT 用量补全](changes/2026-12-24-gpt-usage-fallback.md) | 成功回答缺失用量时，按标准格式回传并沿用原有计费流程 |
 | [当前功能台账](REGISTER.md) | 按稳定编号记录必须保留的行为、配置、源码、测试及官方替代规则 |

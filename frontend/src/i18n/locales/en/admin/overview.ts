@@ -1058,6 +1058,8 @@ export default {
         reassignHint: 'Flag and move the account without pausing it.',
         targets: 'Destination groups',
         targetHint: 'Reassignment removes all original group memberships. Only the selected groups remain. Paused accounts are neither moved nor resumed.',
+        enableSyncOnReassign: 'Allow non-streaming requests after reassignment',
+        enableSyncOnReassignHint: 'Turns off “Disable non-streaming requests” only when automatic reassignment succeeds. Leave unchecked to keep each account’s current setting.',
         targetSearch: 'Filter by group name or ID',
         targetsFailed: 'Could not load destination groups. Refresh to try again.',
         targetCycle: 'These destinations create a reassignment loop. Choose different groups.',

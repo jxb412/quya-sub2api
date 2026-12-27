@@ -242,9 +242,17 @@ func TestGroupDegradeReassignmentTargets(t *testing.T) {
 			require.Empty(t, f.raw)
 		})
 	}
+	for _, pause := range []bool{false, true} {
+		_, err := s.Update(t.Context(), 8, GroupDegradePolicy{
+			Enabled: true, Mode: "quick", ConfirmRounds: 1, AutoPause: pause, EnableSyncOnReassign: true,
+		})
+		require.ErrorIs(t, err, ErrGroupDegradeTargets)
+		require.Empty(t, f.raw)
+	}
 	state, err := s.Update(t.Context(), 8, GroupDegradePolicy{Enabled: true, Mode: "quick", ConfirmRounds: 1, ReassignGroupIDs: ids[:50]})
 	require.NoError(t, err)
 	require.Equal(t, ids[:50], state.Policy.ReassignGroupIDs)
+	require.False(t, state.Policy.EnableSyncOnReassign)
 }
 
 func TestGroupDegradeReassignmentCycle(t *testing.T) {
@@ -292,7 +300,7 @@ func TestGroupDegradeReassignmentResults(t *testing.T) {
 	s.probe = func(context.Context, *Account) groupDegradeOutcome {
 		return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "silent_model_rewrite"}
 	}
-	p := GroupDegradePolicy{Enabled: true, Mode: "quick", ConfirmRounds: 2, ReassignGroupIDs: []int64{9, 10}}
+	p := GroupDegradePolicy{Enabled: true, Mode: "quick", ConfirmRounds: 2, ReassignGroupIDs: []int64{9, 10}, EnableSyncOnReassign: true}
 	state, err := s.Update(ctx, 8, p)
 	require.NoError(t, err)
 	run := func() degradeDocument {
@@ -320,6 +328,7 @@ func TestGroupDegradeReassignmentResults(t *testing.T) {
 	require.Zero(t, r.Pending)
 	require.True(t, r.IncludePaused)
 	require.Equal(t, []int64{9, 10}, r.ReassignGroupIDs)
+	require.True(t, r.EnableSyncOnReassign)
 	require.Len(t, r.DegradedAccounts, 3)
 	require.Equal(t, int64(1), r.DegradedAccounts[0].AccountID)
 	require.True(t, r.DegradedAccounts[0].Reassigned)
@@ -332,6 +341,7 @@ func TestGroupDegradeReassignmentResults(t *testing.T) {
 	require.False(t, r.DegradedAccounts[2].ReassignFailed)
 	require.NotContains(t, f.raw, "private storage error")
 	require.Equal(t, []int64{9, 10}, f.guards[1].ReassignGroupIDs)
+	require.True(t, f.guards[1].EnableSyncOnReassign)
 	require.NotContains(t, second.Streaks, int64(1))
 	require.Equal(t, 2, second.Streaks[2].Count)
 	require.NotContains(t, second.Streaks, int64(3))
@@ -339,12 +349,14 @@ func TestGroupDegradeReassignmentResults(t *testing.T) {
 	// The previous run must retain its own targets and counters after an edit.
 	p = state.Policy
 	p.ReassignGroupIDs = []int64{10}
+	p.EnableSyncOnReassign = false
 	_, err = s.Update(ctx, 8, p)
 	require.NoError(t, err)
 	current, _, err := s.load(ctx, 8)
 	require.NoError(t, err)
 	require.Empty(t, current.Streaks)
 	require.Equal(t, []int64{10}, current.Policy.ReassignGroupIDs)
+	require.False(t, current.Policy.EnableSyncOnReassign)
 	require.Equal(t, r, current.LastRun)
 }
 
