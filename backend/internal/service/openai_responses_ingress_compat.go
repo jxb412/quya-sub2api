@@ -167,10 +167,6 @@ type convertedLegacyResponsesMessages struct {
 	hasReasoningEffort bool
 }
 
-func convertLegacyResponsesMessages(cfg *config.Config, body []byte, upstreamModel string) (convertedLegacyResponsesMessages, error) {
-	return convertLegacyResponsesMessagesWithPromptPolicy(cfg, body, upstreamModel, false)
-}
-
 func convertLegacyResponsesMessagesWithPromptPolicy(cfg *config.Config, body []byte, upstreamModel string, zeroPromptInjection bool) (convertedLegacyResponsesMessages, error) {
 	var converted convertedLegacyResponsesMessages
 	var chatRequest apicompat.ChatCompletionsRequest

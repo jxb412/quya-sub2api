@@ -176,7 +176,7 @@ func TestChatReasoningDetails_NonAnthropicPathKeepsLegacyConversion(t *testing.T
 		{"role":"assistant","content":"checking","reasoning_content":"summary",
 		 "reasoning_details":[` + thinkingDetailJSON + `,` + redactedDetailJSON + `]}]}`)
 
-	converted, err := convertLegacyResponsesMessages(nil, body, "")
+	converted, err := convertLegacyResponsesMessagesWithPromptPolicy(nil, body, "", false)
 	require.NoError(t, err)
 	input, err := json.Marshal(converted.input)
 	require.NoError(t, err)
