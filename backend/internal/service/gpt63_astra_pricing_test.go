@@ -48,7 +48,7 @@ func TestGPT63AstraCharges(t *testing.T) {
 func TestGPT63AstraUsesExactRemoteAndCustomPrices(t *testing.T) {
 	// Deliberately different from the bundled card, including a 12h priority
 	// rate that cannot be derived from the short-write multiplier.
-	body := []byte(`{"gpt-6.3-astra":{
+	body := []byte(`{"deployment":{"alias_of":"astra-latest"},"astra-latest":{"alias_of":"gpt-6.3-astra"},"gpt-6.3-astra":{
 		"input_cost_per_token":0.000009, "input_cost_per_token_priority":0.000012,
 		"output_cost_per_token":0.000045, "cache_read_input_token_cost":0.000001,
 		"cache_creation_input_token_cost":0.00001, "cache_creation_input_token_cost_priority":0.00002,
@@ -64,7 +64,7 @@ func TestGPT63AstraUsesExactRemoteAndCustomPrices(t *testing.T) {
 	require.NoError(t, err)
 	billing := NewBillingService(cfg, s)
 	usage := UsageTokens{InputTokens: 1000, OutputTokens: 100, CacheReadTokens: 250, CacheCreationTokens: 1000, CacheCreation12hTokens: 1000}
-	for _, model := range []string{"gpt-6.3-astra", "gpt-6.3-astra-high", "gpt-6.3-astra-2026-12-11"} {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.3-astra-high", "gpt-6.3-astra-2026-12-11", "deployment"} {
 		cost, err := billing.CalculateCost(model, usage, 1)
 		require.NoError(t, err)
 		require.InDelta(t, .009, cost.InputCost, 1e-12)

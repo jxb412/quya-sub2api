@@ -299,16 +299,18 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 	}
 	SetActualOpenAIUpstreamEndpoint(c, openAIResponsesUpstreamEndpoint)
 	if account.IsOpenAI() && (account.IsOpenAIApiKey() || account.IsOpenAIOAuthLike()) {
-		normalizedReasoningBody, reasoningChanged, reasoningErr := normalizeOpenAIResponsesReasoningContentReplayWithInput(body, requestView.Input)
-		if reasoningErr != nil {
-			return nil, fmt.Errorf("normalize OpenAI Responses reasoning content replay: %w", reasoningErr)
-		}
-		if reasoningChanged {
-			body = normalizedReasoningBody
-			originalBody = normalizedReasoningBody
-			requestView = newOpenAIRequestView(normalizedReasoningBody)
-			reqModel, reqStream, promptCacheKey = requestView.Model, requestView.Stream, requestView.PromptCacheKey
-			originalModel = reqModel
+		if shouldNormalizeOpenAIResponsesReasoningContentReplay(account) {
+			normalizedReasoningBody, reasoningChanged, reasoningErr := normalizeOpenAIResponsesReasoningContentReplayWithInput(body, requestView.Input)
+			if reasoningErr != nil {
+				return nil, fmt.Errorf("normalize OpenAI Responses reasoning content replay: %w", reasoningErr)
+			}
+			if reasoningChanged {
+				body = normalizedReasoningBody
+				originalBody = normalizedReasoningBody
+				requestView = newOpenAIRequestView(normalizedReasoningBody)
+				reqModel, reqStream, promptCacheKey = requestView.Model, requestView.Stream, requestView.PromptCacheKey
+				originalModel = reqModel
+			}
 		}
 		sanitizedBody, changed, sanitizeErr := sanitizeOpenAIResponsesInputItemIDsWithInput(body, requestView.Input)
 		if sanitizeErr != nil {
@@ -903,16 +905,35 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 		requestView = newOpenAIRequestView(body)
 		reqBody = nil
 	}
-	// 剥离本会话已被上游判定失效的加密项（invalid_encrypted_content lineage），
+	// 剥离本会话或同 API Key 在目标账号上已被上游判定失效的加密项（invalid_encrypted_content lineage），
 	// 阻断同一失效密文随客户端历史在每一轮重复触发"被拒→剥离→重试/重连"。
-	// lineage 会话键统一按进场形态的 body 派生：后续重试可能改写 body，
-	// 延迟计算会与下一请求的进场键漂移。
+	// 会话键优先沿用客户端原始身份派生的执行作用域（与 WS 接入路径一致），
+	// 避免账号 namespace/指纹改写或重试体改写导致键漂移。
 	lineageGroupID := getOpenAIGroupIDFromContext(c)
-	lineageEntryBody := body
 	lineageSessionHash := ""
+	resolveLineageSessionHash := func() string {
+		if lineageSessionHash != "" {
+			return lineageSessionHash
+		}
+		if wsExecutionScope != "" {
+			lineageSessionHash = wsExecutionScope
+			return lineageSessionHash
+		}
+		if scope, _ := resolveOpenAIWSExecutionScope(c, canonicalImageIntentBody, apiKeyID); scope != "" {
+			lineageSessionHash = scope
+			return lineageSessionHash
+		}
+		lineageSessionHash = s.GenerateSessionHash(c, canonicalImageIntentBody)
+		return lineageSessionHash
+	}
+	rememberEncryptedRejection := func(payload []byte, message string) {
+		digests, targeted := collectOpenAIEncryptedContentDigestsForErrorRaw(payload, message)
+		if len(digests) > 0 {
+			s.markOpenAIWSInvalidEncryptedContentLineageForAccount(lineageGroupID, resolveLineageSessionHash(), apiKeyID, account.ID, digests, targeted)
+		}
+	}
 	if stateStore := s.getOpenAIWSStateStore(); stateStore != nil && stateStore.HasAnySessionInvalidEncryptedContent() {
-		lineageSessionHash = s.GenerateSessionHash(c, body)
-		if invalidDigests := stateStore.GetSessionInvalidEncryptedContentDigests(lineageGroupID, lineageSessionHash); len(invalidDigests) > 0 {
+		if invalidDigests := s.invalidEncryptedContentDigestsForAccount(lineageGroupID, resolveLineageSessionHash(), apiKeyID, account.ID); len(invalidDigests) > 0 {
 			strippedBody, strippedCount := s.stripSessionInvalidEncryptedContentLogged(
 				body, invalidDigests, "invalid_encrypted_lineage_strip", account.ID, 0,
 			)
@@ -982,7 +1003,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 		agentTaskRecoveryTried := false
 		wsInvalidEncryptedContentRecoveryTried := openAIEncryptedRecoveryUsed(c)
 		recoverInvalidEncryptedContent := func(attempt int) bool {
-			if wsInvalidEncryptedContentRecoveryTried || (ctx != nil && ctx.Err() != nil) || (wsResult != nil &&
+			if (ctx != nil && ctx.Err() != nil) || (wsResult != nil &&
 				(openAIUsageHasTokens(&wsResult.Usage) || wsResult.ImageCount > 0 || wsResult.SearchCount > 0)) {
 				return false
 			}
@@ -992,7 +1013,11 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			if err != nil {
 				return false
 			}
-			retryBody, strategy, err := prepareOpenAIEncryptedContentRecovery(ctx, currentBody)
+			rememberEncryptedRejection(currentBody, wsErr.Error())
+			if wsInvalidEncryptedContentRecoveryTried {
+				return false
+			}
+			retryBody, strategy, err := prepareOpenAIEncryptedContentRecovery(ctx, currentBody, wsErr.Error())
 			if err != nil || len(retryBody) == 0 {
 				logOpenAIWSModeInfo(
 					"reconnect_invalid_encrypted_content_recovery_skip account_id=%d attempt=%d reason=no_safe_content_recovery",
@@ -1006,14 +1031,6 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 				return false
 			}
 			wsReqBody = recovered
-			if strategy == "reasoning" {
-				if invalidDigests := collectOpenAIEncryptedContentDigestsRaw(lineageEntryBody); len(invalidDigests) > 0 {
-					if lineageSessionHash == "" {
-						lineageSessionHash = s.GenerateSessionHash(c, lineageEntryBody)
-					}
-					s.markOpenAIWSInvalidEncryptedContentLineage(lineageGroupID, lineageSessionHash, invalidDigests)
-				}
-			}
 			previousResponseID := openAIWSPayloadString(wsReqBody, "previous_response_id")
 			hasFunctionCallOutput := HasFunctionCallOutput(wsReqBody)
 
@@ -1200,13 +1217,19 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 		firstOutputTimeout = s.openAIFirstOutputTimeout(reasoningEffortValue)
 	}
 
-	httpInvalidEncryptedContentRetryTried := openAIEncryptedRecoveryUsed(c)
-	compactModelFallbackRetried := false
-	agentTaskRecoveryTried := false
+	// An alternate gateway gets exactly one HTTP attempt, including internal retries.
+	filteredRetry, filteredEnabled := ctx.Value(requestFilteredKey{}).(bool)
+	var filteredHost string
+	if filteredEnabled {
+		filteredHost = s.OpenAIRequestFilteredHost(account)
+	}
+	httpInvalidEncryptedContentRetryTried := filteredRetry || openAIEncryptedRecoveryUsed(c)
+	compactModelFallbackRetried := filteredRetry
+	agentTaskRecoveryTried := filteredRetry
 	// #8933: the whole request gets at most one extra attempt after an upstream
 	// connection reset that happened before any byte reached the client. The
 	// retry stays on the same account and is invisible to failover accounting.
-	connectionResetRetryUsed := false
+	connectionResetRetryUsed := filteredRetry
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
 	for {
 		// Build upstream request
@@ -1227,6 +1250,31 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 				headerGuard.close()
 			}
 			return nil, err
+		}
+
+		// The native API-key path sends body unchanged after per-account
+		// normalization. Never replay tools, including implicit image bridges.
+		unsafeReplay := filteredRetry && (filteredHost == "" || imageIntent || !OpenAIRequestFilteredReplaySafe(c, body))
+		wrongDestination := filteredHost != "" && (upstreamReq.URL.Scheme != "https" ||
+			!strings.EqualFold(strings.TrimSuffix(upstreamReq.URL.Hostname(), "."), filteredHost))
+		if unsafeReplay || wrongDestination {
+			if headerGuard != nil {
+				headerGuard.close()
+			}
+			_ = upstreamReq.Body.Close()
+			failure := requestFilteredFailure()
+			failure.NextAccountAction = NextAccountStop
+			return nil, failure
+		}
+		if filteredHost != "" {
+			upstreamReq = upstreamReq.WithContext(WithHTTPUpstreamRedirectsDisabled(upstreamReq.Context()))
+			if filteredRetry {
+				// Send plain HTTP so a Zstd rejection cannot create another attempt.
+				upstreamReq = upstreamReq.WithContext(WithUpstreamRequestCompressionDisabled(upstreamReq.Context()))
+				// Recovered-error events auto-enrich with client identifiers.
+				// Emit only fixed fields through the Ops system log instead.
+				logger.WriteSinkEvent("info", requestFilteredAuditComponent, "alternate_attempt", nil)
+			}
 		}
 
 		// Get proxy URL
@@ -1281,6 +1329,15 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			resp.Body = &openAIRequestContextReadCloser{ReadCloser: resp.Body, cleanup: headerGuard.close}
 		}
 
+		if filteredHost != "" && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			_ = resp.Body.Close()
+			if filteredRetry {
+				return nil, requestFilteredFailure()
+			}
+			return nil, &UpstreamFailoverError{StatusCode: http.StatusBadGateway,
+				Stage: GatewayFailureStageRequestCompatibility, Scope: GatewayFailureScopeRequest, NextAccountAction: NextAccountStop}
+		}
+
 		// Handle error response
 		if resp.StatusCode >= 400 {
 			respBody, upstreamMsg, complete := s.readOpenAIUpstreamErrorWithCompleteness(resp)
@@ -1306,25 +1363,27 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			}
 			respBody = s.redactAgentIdentitySensitiveBody(ctx, account, respBody)
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
+			if filteredHost != "" && resp.StatusCode == http.StatusBadRequest && s.requestFilteredSignal(c, respBody) {
+				failure := requestFilteredFailure()
+				if !complete || !openAIEncryptedRecoveryTransportAllowed(ctx) || imageIntent || !OpenAIRequestFilteredReplaySafe(c, body) {
+					failure.NextAccountAction = NextAccountStop
+				}
+				logger.WriteSinkEvent("info", requestFilteredAuditComponent, "rejected", nil)
+				return nil, failure
+			}
 			invalidEncryptedContentError := isOpenAIInvalidEncryptedContentError(resp.StatusCode, upstreamMsg, respBody)
 			if invalidEncryptedContentError {
+				if complete {
+					rememberEncryptedRejection(body, upstreamMsg)
+				}
 				logOpenAIEncryptedRequestFailure(ctx, account, canonicalImageIntentBody, body, resp.Header.Get("x-request-id"), resp.StatusCode, "http")
 			}
 			if complete && !httpInvalidEncryptedContentRetryTried && invalidEncryptedContentError && openAIEncryptedRecoveryTransportAllowed(ctx) && !openAIEncryptedErrorHasReportedUsage(respBody) && !openAIEncryptedErrorHasOutput(respBody) {
-				retryBody, strategy, recoveryErr := prepareOpenAIEncryptedContentRecovery(ctx, body)
+				retryBody, strategy, recoveryErr := prepareOpenAIEncryptedContentRecovery(ctx, body, upstreamMsg)
 				if recoveryErr != nil {
 					return nil, fmt.Errorf("prepare encrypted-content recovery: %w", recoveryErr)
 				}
 				if len(retryBody) > 0 {
-					if strategy == "reasoning" {
-						invalidDigests := collectOpenAIEncryptedContentDigestsRaw(lineageEntryBody)
-						if len(invalidDigests) > 0 {
-							if lineageSessionHash == "" {
-								lineageSessionHash = s.GenerateSessionHash(c, lineageEntryBody)
-							}
-							s.markOpenAIWSInvalidEncryptedContentLineage(lineageGroupID, lineageSessionHash, invalidDigests)
-						}
-					}
 					body = retryBody
 					requestView = newOpenAIRequestView(body)
 					reqBody = nil
@@ -1351,9 +1410,28 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 				}
 				return result, errors.Join(responseError, ErrOpenAIInvalidEncryptedContent)
 			}
+			if complete && !httpInvalidEncryptedContentRetryTried && isOpenAIAccountBoundHistoryError(resp.StatusCode, respBody) &&
+				openAIEncryptedRecoveryTransportAllowed(ctx) && !openAIEncryptedErrorHasReportedUsage(respBody) && !openAIEncryptedErrorHasOutput(respBody) {
+				retryBody, retry, retryErr := buildOpenAISelfContainedRetryBody(body)
+				if retryErr != nil {
+					return nil, retryErr
+				}
+				if retry {
+					body = retryBody
+					requestView = newOpenAIRequestView(body)
+					reqBody = nil
+					httpInvalidEncryptedContentRetryTried = true
+					markOpenAIEncryptedRecoveryUsed(c)
+					beginUpstreamResponseModelObservation(c)
+					rejectedFieldRetryState.remember(body)
+					logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying non-WSv2 request once without account-bound history (account: %s)", account.Name)
+					continue
+				}
+				logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Skip account-bound history retry because the request is not self-contained without it (account: %s)", account.Name)
+			}
 			if retryBody, reason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, respBody); retryErr != nil {
 				return nil, fmt.Errorf("normalize rejected Responses field retry body: %w", retryErr)
-			} else if complete && changed && openAIEncryptedRecoveryTransportAllowed(ctx) && rejectedFieldRetryState.Allow(retryBody) {
+			} else if !filteredRetry && complete && changed && openAIEncryptedRecoveryTransportAllowed(ctx) && rejectedFieldRetryState.Allow(retryBody) {
 				body = retryBody
 				requestView = newOpenAIRequestView(body)
 				reqBody = nil
@@ -1413,11 +1491,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 					upstreamModel,
 				)
 			}
-			result, responseError := s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
-			if invalidEncryptedContentError {
-				responseError = errors.Join(responseError, ErrOpenAIInvalidEncryptedContent)
-			}
-			return result, responseError
+			return s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
 		}
 		defer func() { _ = resp.Body.Close() }()
 
@@ -1447,15 +1521,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 				logOpenAIEncryptedRequestFailure(ctx, account, canonicalImageIntentBody, body, resp.Header.Get("x-request-id"), resp.StatusCode, "sse")
 				var recovery *openAIStreamInvalidEncryptedContentError
 				if !httpInvalidEncryptedContentRetryTried && errors.As(err, &recovery) {
-					if recovery.strategy == "reasoning" {
-						invalidDigests := collectOpenAIEncryptedContentDigestsRaw(lineageEntryBody)
-						if len(invalidDigests) > 0 {
-							if lineageSessionHash == "" {
-								lineageSessionHash = s.GenerateSessionHash(c, lineageEntryBody)
-							}
-							s.markOpenAIWSInvalidEncryptedContentLineage(lineageGroupID, lineageSessionHash, invalidDigests)
-						}
-					}
+					rememberEncryptedRejection(body, recovery.message)
 					body = recovery.retryBody
 					requestView = newOpenAIRequestView(body)
 					reqBody = nil
@@ -1542,20 +1608,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 			imageOutputSizes = streamResult.imageOutputSizes
 			searchCount = streamResult.searchCount
 		} else {
-			nonStreamResult, err := s.handleNonStreamingResponseWithEncryptedRecovery(ctx, resp, c, account, originalModel, upstreamModel, openAINonStreamEncryptedOptions{allowRecovery: !httpInvalidEncryptedContentRetryTried}, body)
+			nonStreamResult, err := s.handleNonStreamingResponseWithOptions(ctx, resp, c, account, originalModel, upstreamModel, openAINonStreamingOptions{encrypted: openAINonStreamEncryptedOptions{allowRecovery: !httpInvalidEncryptedContentRetryTried}}, body)
 			if errors.Is(err, ErrOpenAIInvalidEncryptedContent) {
 				logOpenAIEncryptedRequestFailure(ctx, account, canonicalImageIntentBody, body, resp.Header.Get("x-request-id"), resp.StatusCode, "nonstream")
 				var recovery *openAIStreamInvalidEncryptedContentError
 				if !httpInvalidEncryptedContentRetryTried && errors.As(err, &recovery) && openAIEncryptedRecoveryTransportAllowed(ctx) {
-					if recovery.strategy == "reasoning" {
-						invalidDigests := collectOpenAIEncryptedContentDigestsRaw(lineageEntryBody)
-						if len(invalidDigests) > 0 {
-							if lineageSessionHash == "" {
-								lineageSessionHash = s.GenerateSessionHash(c, lineageEntryBody)
-							}
-							s.markOpenAIWSInvalidEncryptedContentLineage(lineageGroupID, lineageSessionHash, invalidDigests)
-						}
-					}
+					rememberEncryptedRejection(body, recovery.message)
 					body = recovery.retryBody
 					requestView = newOpenAIRequestView(body)
 					reqBody = nil

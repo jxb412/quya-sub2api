@@ -93,7 +93,8 @@ onMounted(async () => {
     console.error('Failed to refresh profile:', error)
   })
 
-  const settingsLoad = appStore.fetchPublicSettings()
+  // Another node may have saved the reminder switch after this HTML was cached.
+  const settingsLoad = appStore.fetchPublicSettings(true)
     .then((settings) => {
       if (!settings) {
         return

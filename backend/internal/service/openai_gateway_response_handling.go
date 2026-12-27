@@ -414,7 +414,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			if cleanEOF && allowRecovery && openAIEncryptedRecoveryTransportAllowed(ctx) && !clientDisconnected &&
 				!openAIStreamClientOutputStarted(c, clientOutputStarted) && !responsesSemanticOutputSeen &&
 				!encryptedReplayUnsafeUsage && !encryptedReplayOutputSeen && !openAIStreamResetHasBillableResult(resultWithUsage()) {
-				if retryBody, strategy, recoveryErr := prepareOpenAIEncryptedContentRecovery(ctx, requestBody); recoveryErr == nil && len(retryBody) > 0 {
+				if retryBody, strategy, recoveryErr := prepareOpenAIEncryptedContentRecovery(ctx, requestBody, failedMessage); recoveryErr == nil && len(retryBody) > 0 {
 					return resultWithUsage(), &openAIStreamInvalidEncryptedContentError{message: failedMessage, retryBody: retryBody, strategy: strategy}
 				}
 			}
@@ -440,7 +440,21 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}
 		if codexFailureTerminal && sawBareError && !sawResponseFailed && !clientDisconnected {
 			applyAttemptResponseHeaders()
-			if _, err := writePendingString(buildOpenAIResponseFailedSSE(responseID, originalModel, createdAtStamper.Value(), bareErrorPayload, failedMessage)); err != nil {
+			// 裸 error 被抑制后由本函数合成 response.failed：合成帧同样代表客户端最终看到
+			// 的错误，命中规则时用自定义文案，但 code/type 仍取上游原值。ops 记录与账号
+			// 状态副作用已在上方用原始 payload 完成。cyber policy 帧与写路径保持一致，
+			// 不套用管理员文案。
+			failedSource := bareErrorPayload
+			if account != nil {
+				if hit, _, _ := detectOpenAICyberPolicy(bareErrorPayload); !hit {
+					if message, ok := openAIStreamFailedErrorPassthroughMessage(c, account.Platform, bareErrorPayload, "error"); ok {
+						if rewritten, changed := rewriteOpenAIStreamFailedErrorMessage(bareErrorPayload, message); changed {
+							failedSource = rewritten
+						}
+					}
+				}
+			}
+			if _, err := writePendingString(buildOpenAIResponseFailedSSE(responseID, originalModel, createdAtStamper.Value(), failedSource, failedMessage)); err != nil {
 				handlePendingWriteError(err)
 			} else {
 				failureDelivered = true
@@ -544,6 +558,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete after disconnect: %w", scanErr), true
 		}
 		s.recordOpenAIProxyStreamDisconnect(account, scanErr, upstreamRequestID)
+		if !failureDelivered {
+			s.recordOpenAIStreamReadErrorAfterOutput(c, account, false, upstreamRequestID, scanErr)
+		}
 		code, message := classifyOpenAIUpstreamStreamReadError(scanErr)
 		sendErrorEvent(code, message)
 		return resultWithUsage(), fmt.Errorf("stream read error: %w", scanErr), true
@@ -637,7 +654,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				logOpenAICapacityFailoverSuppressed(ctx, account, "native_sse", upstreamRequestID, eventType)
 				capacityFailoverSuppressedLogged = true
 			}
-			if eventType == "response.incomplete" {
+			if eventType == "response.incomplete" || IsOpenAIRefusalStreamEvent(eventType, dataBytes) {
 				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, dataBytes, upstreamRequestID)
 			}
 			cyberHit := false
@@ -694,7 +711,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 							openAIEncryptedRecoveryTransportAllowed(ctx) && !encryptedReplayUnsafeUsage &&
 							!encryptedReplayOutputSeen &&
 							!openAIStreamResetHasBillableResult(resultWithUsage()) {
-							if retryBody, strategy, recoveryErr := prepareOpenAIEncryptedContentRecovery(ctx, requestBody); recoveryErr == nil && len(retryBody) > 0 {
+							if retryBody, strategy, recoveryErr := prepareOpenAIEncryptedContentRecovery(ctx, requestBody, failedMessage); recoveryErr == nil && len(retryBody) > 0 {
 								streamEarlyErr = &openAIStreamInvalidEncryptedContentError{message: failedMessage, retryBody: retryBody, strategy: strategy}
 								return
 							}
@@ -719,9 +736,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						afterOutputFailureRecorded = true
 					}
 				}
+				safeguardHit := !cyberHit && isClaudeSafeguardForAccount(account, http.StatusOK, dataBytes, originalModel, mappedModel)
 				if !outputStarted {
 					shouldFailover := false
-					if !cyberHit {
+					if !cyberHit && !safeguardHit {
 						if eventType == "error" {
 							shouldFailover = openAIStreamErrorEventShouldFailover(dataBytes, failedMessage, openAIStreamPolicyAccount(c, account))
 						} else {
@@ -744,7 +762,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 					}
 				}
 				if !cyberHit {
-					MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, dataBytes, upstreamRequestID)
+					if !MarkClaudeSafeguardErrorForAccount(c, account, http.StatusOK, dataBytes, nil, originalModel, mappedModel) {
+						MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, dataBytes, upstreamRequestID)
+					}
 				}
 				if !outputStarted && !cyberHit && !sawBareError {
 					if status, errType, errMsg, matched := applyOpenAIStreamFailedErrorPassthroughRule(c, account.Platform, dataBytes, failedMessage); matched {
@@ -755,13 +775,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 							s.recordOpenAIStreamUpstreamError(c, account, false, upstreamRequestID, "http_error", dataBytes, failedMessage)
 						}
 						MarkResponseCommitted(c)
-						c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-						c.JSON(status, gin.H{
-							"error": gin.H{
-								"type":    errType,
-								"message": errMsg,
-							},
-						})
+						writeOpenAIJSONOrCommittedSSEError(c, status, errType, errMsg)
 						streamEarlyErr = fmt.Errorf("upstream response failed: passthrough rule matched message=%s", errMsg)
 						if invalidEncryptedFailure {
 							streamEarlyErr = errors.Join(streamEarlyErr, ErrOpenAIInvalidEncryptedContent)
@@ -825,6 +839,13 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				line = "data: " + data
 				eventType = effectiveOpenAISSEEventType(dataBytes, eventType)
 			}
+			// 规则匹配必须用 sanitize 前的 payload：sanitize 会把容量降载码改写为客户端
+			// 可重试码、改写上下文超限 type/code；在改写后匹配会让按错误码配置的规则出现
+			// “流前命中、已提交后不命中”的不一致。
+			ruleMatchPayload := dataBytes
+			if eventType != "error" && eventType != "response.failed" {
+				ruleMatchPayload = nil
+			}
 			if sanitizedData, sanitized := sanitizeOpenAIResponseFailedEventForClient(
 				dataBytes,
 				eventType,
@@ -833,6 +854,18 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				dataBytes = sanitizedData
 				data = string(sanitizedData)
 				line = "data: " + data
+			}
+			if !cyberHit && account != nil && ruleMatchPayload != nil && openAIStreamClientOutputStarted(c, clientOutputStarted) {
+				// 已向客户端输出内容后无法再改 HTTP 状态码；命中错误透传规则时只替换
+				// 终止帧的文案（事件类型/错误码/sequence_number 保持不变），避免把上游
+				// 内部路由与 request_id 直接暴露给客户端。
+				if message, ok := openAIStreamFailedErrorPassthroughMessage(c, account.Platform, ruleMatchPayload, eventType); ok {
+					if rewritten, changed := rewriteOpenAIStreamFailedErrorMessage(dataBytes, message); changed {
+						dataBytes = rewritten
+						data = string(rewritten)
+						line = "data: " + data
+					}
+				}
 			}
 			if stampedData, stamped := createdAtStamper.Stamp(dataBytes, eventType); stamped {
 				dataBytes = stampedData
@@ -1990,11 +2023,19 @@ func openAICacheCreationTTLTokens(details gjson.Result, aggregate int) (int, int
 	return int(a), int(b)
 }
 
-func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string, requestBody ...[]byte) (*openaiNonStreamingResult, error) {
-	return s.handleNonStreamingResponseWithEncryptedRecovery(ctx, resp, c, account, originalModel, mappedModel, openAINonStreamEncryptedOptions{}, requestBody...)
+type openAINonStreamingOptions struct {
+	convertGrokCompact bool
+	bridgeSSE          bool
+	encrypted          openAINonStreamEncryptedOptions
 }
 
-func (s *OpenAIGatewayService) handleNonStreamingResponseWithEncryptedRecovery(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string, encryptedOptions openAINonStreamEncryptedOptions, requestBody ...[]byte) (*openaiNonStreamingResult, error) {
+func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string, requestBody ...[]byte) (*openaiNonStreamingResult, error) {
+	return s.handleNonStreamingResponseWithOptions(ctx, resp, c, account, originalModel, mappedModel, openAINonStreamingOptions{
+		convertGrokCompact: account != nil && account.IsGrok() && isOpenAIResponsesCompactPath(c),
+	}, requestBody...)
+}
+
+func (s *OpenAIGatewayService) handleNonStreamingResponseWithOptions(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string, opts openAINonStreamingOptions, requestBody ...[]byte) (*openaiNonStreamingResult, error) {
 	body, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
 	if err != nil {
 		return nil, err
@@ -2010,19 +2051,23 @@ func (s *OpenAIGatewayService) handleNonStreamingResponseWithEncryptedRecovery(c
 	}
 
 	if failedSSE, encryptedFailure := openAINonStreamEncryptedFailureSSE(body); encryptedFailure {
-		return s.handleSSEToJSONWithEncryptedRecovery(ctx, resp, c, account, failedSSE, originalModel, mappedModel, encryptedOptions, requestBody...)
+		return s.handleSSEToJSONWithOptions(ctx, resp, c, account, failedSSE, originalModel, mappedModel, opts, requestBody...)
 	}
 	// Physical SSE framing works for all account types. Some relays label a
 	// complete JSON response with usage as SSE; preserve its JSON billing path.
 	bodyLooksLikeSSE := bodyHasSSEFraming(body)
 	if bodyLooksLikeSSE {
-		return s.handleSSEToJSONWithEncryptedRecovery(ctx, resp, c, account, body, originalModel, mappedModel, encryptedOptions, requestBody...)
+		return s.handleSSEToJSONWithOptions(ctx, resp, c, account, body, originalModel, mappedModel, opts, requestBody...)
 	}
-	if account != nil && account.IsGrok() && isOpenAIResponsesCompactPath(c) && gjson.ValidBytes(body) {
-		body, err = convertGrokResponseToOpenAICompact(body)
-		if err != nil {
-			return nil, fmt.Errorf("convert Grok compact response: %w", err)
+	if opts.convertGrokCompact && gjson.ValidBytes(body) {
+		converted, convertErr := convertGrokResponseToOpenAICompact(body)
+		if convertErr != nil {
+			// Keep observed usage for settlement and replay protection, but
+			// never estimate usage or emit a successful compact response here.
+			reported, _ := extractOpenAIUsageFromJSONBytes(body)
+			return openAIJSONResult(body, &reported), fmt.Errorf("convert Grok compact response: %w", convertErr)
 		}
+		body = converted
 	}
 	meter := newHTTPGPTUsageFallback(account, resp.StatusCode, mappedModel, requestBody...)
 	if !gptUsageClientCanceled(c) {
@@ -2045,7 +2090,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponseWithEncryptedRecovery(c
 			// A visible, completed document is valid without provider usage.
 			usageOK = true
 		} else if !usageOK {
-			return s.handleSSEToJSONWithEncryptedRecovery(ctx, resp, c, account, body, originalModel, mappedModel, encryptedOptions, requestBody...)
+			return s.handleSSEToJSONWithOptions(ctx, resp, c, account, body, originalModel, mappedModel, opts, requestBody...)
 		}
 	}
 
@@ -2097,10 +2142,14 @@ func (s *OpenAIGatewayService) handleNonStreamingResponseWithEncryptedRecovery(c
 		c.Writer.Header().Set("Content-Type", contentType)
 	}
 
-	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
+	if !writeOpenAICompactSSEBridgeWithStream(c, resp.StatusCode, body, opts.bridgeSSE) {
 		c.Data(resp.StatusCode, contentType, body)
 	}
 
+	return openAIJSONResult(body, usage), nil
+}
+
+func openAIJSONResult(body []byte, usage *OpenAIUsage) *openaiNonStreamingResult {
 	return &openaiNonStreamingResult{
 		OpenAIUsage:      usage,
 		usage:            usage,
@@ -2108,7 +2157,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponseWithEncryptedRecovery(c
 		imageCount:       countOpenAIResponseImageOutputsFromJSONBytes(body),
 		imageOutputSizes: collectOpenAIResponseImageOutputSizesFromJSONBytes(body),
 		searchCount:      countGrokNativeSearchCallsFromJSONBytes(body),
-	}, nil
+	}
 }
 
 func isOpenAIPendingBackgroundResponse(request, body []byte) bool {
@@ -2177,29 +2226,31 @@ func bodyHasSSEFraming(body []byte) bool {
 }
 
 func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel, mappedModel string, requestBody ...[]byte) (*openaiNonStreamingResult, error) {
-	return s.handleSSEToJSONWithEncryptedRecovery(c.Request.Context(), resp, c, account, body, originalModel, mappedModel, openAINonStreamEncryptedOptions{}, requestBody...)
+	return s.handleSSEToJSONWithOptions(c.Request.Context(), resp, c, account, body, originalModel, mappedModel, openAINonStreamingOptions{convertGrokCompact: account != nil && account.IsGrok() && isOpenAIResponsesCompactPath(c)}, requestBody...)
 }
 
-func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel, mappedModel string, encryptedOptions openAINonStreamEncryptedOptions, requestBody ...[]byte) (*openaiNonStreamingResult, error) {
+func (s *OpenAIGatewayService) handleSSEToJSONWithOptions(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel, mappedModel string, opts openAINonStreamingOptions, requestBody ...[]byte) (*openaiNonStreamingResult, error) {
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
 	usage := s.parseSSEUsageFromBody(bodyText)
 	var encryptedErr error
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") && openAIStreamInvalidEncryptedContentEvent(terminalPayload) {
 		message := extractOpenAISSEErrorMessage(terminalPayload)
-		s.recordOpenAIStreamUpstreamError(c, account, encryptedOptions.passthrough, resp.Header.Get("x-request-id"), "encrypted_content_rejected", terminalPayload, message)
+		s.recordOpenAIStreamUpstreamError(c, account, opts.encrypted.passthrough, resp.Header.Get("x-request-id"), "encrypted_content_rejected", terminalPayload, message)
 		var input []byte
 		if len(requestBody) > 0 {
 			input = requestBody[0]
 		}
-		if retry := prepareOpenAINonStreamEncryptedRetry(ctx, c, bodyText, terminalPayload, input, encryptedOptions.allowRecovery); retry != nil {
+		if retry := prepareOpenAINonStreamEncryptedRetry(ctx, c, bodyText, terminalPayload, input, opts.encrypted.allowRecovery); retry != nil {
 			return nil, retry
 		}
 		encryptedErr = ErrOpenAIInvalidEncryptedContent
 		bodyText = openAIEncryptedFailureRecoveryFrames(bodyText, terminalPayload)
 	} else if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
 		if !markOpenAICyberPolicyEvent(c, terminalPayload, http.StatusOK, usage) {
-			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, terminalPayload, resp.Header.Get("x-request-id"))
+			if !MarkClaudeSafeguardErrorForAccount(c, account, http.StatusOK, terminalPayload, nil, originalModel, mappedModel) {
+				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, terminalPayload, resp.Header.Get("x-request-id"))
+			}
 		}
 		msg := extractOpenAISSEErrorMessage(terminalPayload)
 		if msg == "" {
@@ -2221,8 +2272,10 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.
 			result := &openaiNonStreamingResult{OpenAIUsage: usage, usage: usage, imageCount: countOpenAIImageOutputsFromSSEBody(bodyText), imageOutputSizes: collectOpenAIImageOutputSizesFromSSEBody(bodyText), searchCount: countGrokNativeSearchCallsFromSSEBody(bodyText)}
 			return result, s.writeOpenAINonStreamingProtocolError(resp, c, account, terminalPayload, msg)
 		}
-		if compactErr := newOpenAICompactFallbackSignal(c, terminalPayload, msg); compactErr != nil {
-			return nil, compactErr
+		if !opts.convertGrokCompact {
+			if compactErr := newOpenAICompactFallbackSignal(c, terminalPayload, msg); compactErr != nil {
+				return nil, compactErr
+			}
 		}
 		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
 			return nil, failoverErr
@@ -2234,7 +2287,9 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.
 		if terminalType == "response.incomplete" {
 			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, terminalPayload, resp.Header.Get("x-request-id"))
 		}
-		finalResponse, ok = extractOpenAINonCompletedTerminalResponse(terminalType, terminalPayload)
+		if !opts.convertGrokCompact {
+			finalResponse, ok = extractOpenAINonCompletedTerminalResponse(terminalType, terminalPayload)
+		}
 	}
 
 	// 2026-11-28: a clean EOF is not a completed turn. Preserve usable output
@@ -2242,8 +2297,15 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.
 	// A stream with no deliverable output still fails instead of leaking raw SSE.
 	recovered := !ok
 	responseID := ""
+	if recovered && opts.convertGrokCompact && encryptedErr == nil {
+		result := openAIBufferedSSEResult(bodyText, extractOpenAIResponseIDFromJSONBytes(terminalPayload), usage)
+		if terminalOK && terminalType != "" {
+			return result, fmt.Errorf("convert Grok compact response: terminal event %s", terminalType)
+		}
+		return result, fmt.Errorf("convert Grok compact response: missing terminal response")
+	}
 	if recovered {
-		finalResponse, responseID, ok = s.recoverOpenAINonStreamingResponse(resp, c, account, encryptedOptions.passthrough, bodyText, terminalType, mappedModel, usage, requestBody...)
+		finalResponse, responseID, ok = s.recoverOpenAINonStreamingResponse(resp, c, account, opts.encrypted.passthrough, bodyText, terminalType, mappedModel, usage, requestBody...)
 		if !ok {
 			if encryptedErr != nil {
 				result := &openaiNonStreamingResult{OpenAIUsage: usage, usage: usage, responseID: extractOpenAIResponseIDFromJSONBytes(terminalPayload), imageCount: countOpenAIImageOutputsFromSSEBody(bodyText), imageOutputSizes: collectOpenAIImageOutputSizesFromSSEBody(bodyText), searchCount: countGrokNativeSearchCallsFromSSEBody(bodyText)}
@@ -2264,7 +2326,16 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.
 			}
 		}
 	}
+	if opts.convertGrokCompact && !recovered {
+		converted, convertErr := convertGrokResponseToOpenAICompact(finalResponse)
+		if convertErr != nil {
+			result := openAIBufferedSSEResult(bodyText, extractOpenAIResponseIDFromJSONBytes(finalResponse), usage)
+			return result, fmt.Errorf("convert Grok compact response: %w", convertErr)
+		}
+		finalResponse = converted
+	}
 	finalResponse = supplementCompactionItemFromSSE(c, finalResponse, bodyText)
+	MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, finalResponse, resp.Header.Get("x-request-id"))
 	if !recovered {
 		var usageErr error
 		finalResponse, usageErr = ensureBufferedResponsesUsage(c, account, resp.StatusCode, finalResponse, bodyText, terminalType, mappedModel, usage, requestBody...)
@@ -2309,7 +2380,7 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.
 		bridged = writeOpenAIRecoveredCompactSSE(c, body)
 	} else {
 		responseID = extractOpenAIResponseIDFromJSONBytes(body)
-		bridged = writeOpenAICompactSSEBridge(c, resp.StatusCode, body)
+		bridged = writeOpenAICompactSSEBridgeWithStream(c, resp.StatusCode, body, opts.bridgeSSE)
 	}
 	if !bridged {
 		// 上游的 Content-Type（text/event-stream）已复制到响应头，而 c.Data
@@ -2318,6 +2389,10 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.
 		c.Data(resp.StatusCode, contentType, body)
 	}
 
+	return openAIBufferedSSEResult(bodyText, responseID, usage), encryptedErr
+}
+
+func openAIBufferedSSEResult(bodyText, responseID string, usage *OpenAIUsage) *openaiNonStreamingResult {
 	return &openaiNonStreamingResult{
 		OpenAIUsage:      usage,
 		usage:            usage,
@@ -2325,7 +2400,7 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithEncryptedRecovery(ctx context.
 		imageCount:       countOpenAIImageOutputsFromSSEBody(bodyText),
 		imageOutputSizes: collectOpenAIImageOutputSizesFromSSEBody(bodyText),
 		searchCount:      countGrokNativeSearchCallsFromSSEBody(bodyText),
-	}, encryptedErr
+	}
 }
 
 func extractOpenAISSETerminalEvent(body string) (string, []byte, bool) {
@@ -2602,7 +2677,8 @@ func (s *OpenAIGatewayService) writeOpenAINonStreamingProtocolError(resp *http.R
 		errType, code, param, clientMsg := openAINonStreamingClientErrorPayload(account, payload, message)
 		MarkOpsRequestScopedError(c, errType)
 		setOpsUpstreamError(c, http.StatusBadRequest, clientMsg, "")
-		if openAICompactClientWantsStream(c) && StopOpenAICompactSSEKeepaliveCommitted(c) {
+		if isOpenAISSEStreamCommitted(c) {
+			MarkResponseCommitted(c)
 			sseCode := code
 			if sseCode == "" {
 				sseCode = errType
@@ -2649,7 +2725,7 @@ func (s *OpenAIGatewayService) writeOpenAINonStreamingProtocolErrorWithCode(resp
 	setOpsUpstreamError(c, http.StatusBadGateway, message, "")
 	// body-signal compact 心跳可能已把响应头提交为 200，此时只能以
 	// response.failed 终止事件回传错误，不能再写 JSON+状态码。
-	if openAICompactClientWantsStream(c) && StopOpenAICompactSSEKeepaliveCommitted(c) {
+	if isOpenAISSEStreamCommitted(c) {
 		writeOpenAICompactSSEFailureWithCode(c, http.StatusBadGateway, code, message)
 		return fmt.Errorf("non-streaming openai protocol error: %s", message)
 	}

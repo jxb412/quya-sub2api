@@ -246,7 +246,7 @@ func prepareOpenAINonStreamEncryptedRetry(ctx context.Context, c *gin.Context, b
 		return nil
 	}
 	message := extractOpenAISSEErrorMessage(terminal)
-	if retryBody, strategy, err := prepareOpenAIEncryptedContentRecovery(ctx, requestBody); err == nil && len(retryBody) > 0 {
+	if retryBody, strategy, err := prepareOpenAIEncryptedContentRecovery(ctx, requestBody, message); err == nil && len(retryBody) > 0 {
 		return &openAIStreamInvalidEncryptedContentError{message: message, retryBody: retryBody, strategy: strategy}
 	}
 	return nil

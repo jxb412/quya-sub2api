@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,7 +123,7 @@ func TestChatCompletionsBufferedResponsesOversizedLineDoesNotFailover(t *testing
 	require.NotErrorAs(t, err, &failoverErr)
 }
 
-func TestAnthropicBufferedResponsesReadErrorKeepsExistingBehavior(t *testing.T) {
+func TestAnthropicBufferedResponsesReadErrorReturnsFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	rec := httptest.NewRecorder()
@@ -144,9 +145,49 @@ func TestAnthropicBufferedResponsesReadErrorKeepsExistingBehavior(t *testing.T) 
 		time.Now(),
 	)
 
-	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-	require.Equal(t, io.ErrUnexpectedEOF, err, "Messages 路径必须保持原始读取错误，不引入 Chat failover 包装")
 	require.Nil(t, result)
 	var failoverErr *UpstreamFailoverError
-	require.NotErrorAs(t, err, &failoverErr)
+	require.ErrorAs(t, err, &failoverErr)
+	require.Equal(t, OpenAIUpstreamStreamReadErrorCode, failoverErr.StreamReadErrorCode)
+	require.Empty(t, rec.Body.String())
+	require.False(t, c.Writer.Written())
+}
+
+func TestCompatReadErrorWithHeldUsageDoesNotFailOver(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, mode := range []string{"chat/stream", "messages/stream", "chat/buffered", "messages/buffered"} {
+		t.Run(mode, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+mode, nil)
+			// A progressive usage event has no translated client chunk.
+			prefix := `data: {"type":"response.in_progress","response":{"id":"resp_billed","status":"in_progress","usage":{"input_tokens":17,"output_tokens":2}}}` + "\n\n"
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(io.MultiReader(strings.NewReader(prefix), &openAICompatBufferedReadErrorCloser{err: io.ErrUnexpectedEOF})),
+			}
+			svc := &OpenAIGatewayService{}
+			account := &Account{ID: 40, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+			var result *OpenAIForwardResult
+			var err error
+			switch mode {
+			case "chat/stream":
+				result, err = svc.handleChatStreamingResponse(resp, c, account, "gpt-5.4", "gpt-5.4", "gpt-5.4", time.Now(), 70*1024)
+			case "messages/stream":
+				result, err = svc.handleAnthropicStreamingResponse(resp, c, account, "gpt-5.4", "gpt-5.4", "gpt-5.4", time.Now())
+			case "chat/buffered":
+				result, err = svc.handleChatBufferedStreamingResponse(resp, c, account, "gpt-5.4", "gpt-5.4", "gpt-5.4", time.Now())
+			case "messages/buffered":
+				result, err = svc.handleAnthropicBufferedStreamingResponse(resp, c, account, "gpt-5.4", "gpt-5.4", "gpt-5.4", time.Now())
+			}
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			var failover *UpstreamFailoverError
+			require.False(t, errors.As(err, &failover))
+			require.NotNil(t, result)
+			require.EqualValues(t, 17, result.Usage.InputTokens)
+			require.EqualValues(t, 2, result.Usage.OutputTokens)
+			require.Empty(t, rec.Body.String())
+		})
+	}
 }

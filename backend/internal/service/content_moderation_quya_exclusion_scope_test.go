@@ -86,6 +86,47 @@ func TestQuyaOpenAISafetyScope(t *testing.T) {
 	require.Len(t, repo.snapshotLogs(), 3, "any of plan, type or ID suffices for an in-scope user and group")
 }
 
+func TestQuyaOpenAISafetyScopeExclusionsCannotTriggerLaterBan(t *testing.T) {
+	repo := &contentModerationTestRepo{}
+	users := &contentModerationTestUserRepo{user: &User{ID: 12, Role: RoleUser, Status: StatusActive}}
+	svc := NewContentModerationService(
+		&contentModerationTestSettingRepo{values: map[string]string{
+			SettingKeyRiskControlEnabled:       "true",
+			SettingKeyCyberPolicyUserAllowlist: "13",
+			SettingKeyContentModerationConfig:  `{"all_groups":true,"user_ids":[12,13],"account_ids":[42,43],"excluded_account_ids":[42],"auto_ban_enabled":true,"ban_threshold":2,"violation_window_hours":24}`,
+		}},
+		repo, nil, nil, users, nil, nil, nil,
+	)
+	t.Cleanup(svc.Stop)
+
+	record := func(userID, accountID int64) {
+		svc.RecordOpenAISafetyEvent(t.Context(), OpenAISafetyRecordInput{
+			UserID: userID, AccountID: accountID, Model: "gpt-6.3-astra",
+			Category: "openai_safety:refusal", UpstreamCode: "refusal",
+		})
+	}
+	record(11, 43)
+	require.Empty(t, repo.snapshotLogs(), "outside selected users")
+	record(12, 42)
+	record(13, 43)
+	evidence := repo.snapshotLogs()
+	require.Len(t, evidence, 2)
+	for _, row := range evidence {
+		require.Equal(t, ContentModerationModeCyberLogOnly, row.Mode)
+		require.Zero(t, row.ViolationCount)
+		require.False(t, row.AutoBanned)
+	}
+
+	record(12, 43)
+	require.Equal(t, StatusActive, users.user.Status, "excluded account must not contribute a historical violation")
+	record(12, 43)
+	logs := repo.snapshotLogs()
+	require.Len(t, logs, 4)
+	require.Equal(t, 1, logs[2].ViolationCount)
+	require.Equal(t, 2, logs[3].ViolationCount)
+	require.True(t, logs[3].AutoBanned, "in-scope refusals retain the configured threshold")
+}
+
 func TestQuyaContentModerationWorkerUsesUpdatedUserScope(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := defaultContentModerationModelFilterTestConfig()

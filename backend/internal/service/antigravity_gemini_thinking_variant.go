@@ -73,7 +73,7 @@ func geminiThinkingLevelFromBody(body []byte) string {
 	}
 	tc := probe.GenerationConfig.ThinkingConfig
 	switch strings.ToLower(strings.TrimSpace(tc.ThinkingLevel)) {
-	case "low":
+	case "minimal", "low":
 		return "low"
 	case "medium":
 		return "medium"

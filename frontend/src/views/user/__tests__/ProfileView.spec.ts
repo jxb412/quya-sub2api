@@ -99,7 +99,10 @@ describe('ProfileView', () => {
   })
 
   it('places opt-in settings by the profile and passes only the verified address and the sender', async () => {
-    fetchPublicSettingsMock.mockResolvedValue({ balance_low_notify_enabled: true, balance_low_notify_threshold: 20 })
+    // The HTML shell on a different node still reports the old, disabled switch.
+    fetchPublicSettingsMock.mockImplementation(async (force = false) => force
+      ? { balance_low_notify_enabled: true, balance_low_notify_threshold: 0 }
+      : { balance_low_notify_enabled: false, balance_low_notify_threshold: 20 })
     authState.user = {
       ...authState.user, balance_notify_enabled: undefined, balance_notify_sender: 'sender@example.org',
       balance_notify_primary_email: 'verified@example.org', balance_notify_primary: true,
@@ -123,7 +126,7 @@ describe('ProfileView', () => {
     const card = wrapper.getComponent({ name: 'ProfileBalanceNotifyCard' })
     expect(card.props()).toMatchObject({
       enabled: false, balance: 10, sender: 'sender@example.org', primary: true,
-      primaryEmail: 'verified@example.org', systemDefaultThreshold: 20, unsubscribed: ['extra@example.org']
+      primaryEmail: 'verified@example.org', systemDefaultThreshold: 0, unsubscribed: ['extra@example.org']
     })
     expect(wrapper.get('[data-testid="profile-info-card"]').element.nextElementSibling).toBe(card.element)
   })

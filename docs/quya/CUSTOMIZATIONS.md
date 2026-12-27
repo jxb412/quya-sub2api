@@ -1,6 +1,6 @@
 # Quya 自定义功能索引
 
-核对日期为 2026-12-27，比较基线为[官方 v0.2.32](changes/2026-12-22-upstream-v0.2.32.md)（`998890b2d`）。下表按 [台账](REGISTER.md) 的稳定编号列出 33 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
+核对日期为 2026-12-28，Quya `0.4.53-quya.1` 比较基线为[官方 v0.2.33](changes/2026-12-28-upstream-v0.2.33.md)（`efc24fdc0`）。下表按 [台账](REGISTER.md) 的稳定编号列出 33 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
 
 ## 请求入口与传输
 
@@ -39,7 +39,7 @@
 | Q21 | 安装、数据库与发行 | 安装和数据库初始化独立控制，默认均关闭。保留 Quya 更新来源、管理员文档链接、镜像标签、amd64 构建和回滚方式。 | [启动入口](../../backend/cmd/server/main.go) · [发行流程](../../.github/workflows/release.yml) · [版本与回滚](../../frontend/src/components/common/VersionBadge.vue) |
 | Q22 | Codex Native Transport 与 BPS | 保留插件身份、指纹和会话隔离、工具兼容及侧车。BPS 和用量覆盖默认关闭，启用用量覆盖会改变宿主收到的缓存拆分，可能影响计费。 | [插件配置](../../contrib/codex-native-transport/src/config.rs) · [用量覆盖](../../contrib/codex-native-transport/src/resistor.rs) · [侧车](../../contrib/bps-auth/) |
 | Q23 | OAuth 对话代理池 | 独立 OpenAI OAuth 账号按设备、对话或轮询分配。默认关闭。共享绑定命中续期 30 天，HTTP、WS、Live 统一出口，后台刷新沿用账号原代理。 | [对话代理](../../backend/internal/service/quya_conversation_proxy.go) · [代理池专题](changes/2026-12-11-account-proxy-pool.md) |
-| Q33 | 个人余额提醒 | 主邮箱须由用户主动选择并通过验证。保留已验证的额外邮箱，合并去重。实际扣余额跌破阈值才发送，充值恢复后可再次触发。 | [个人资料](../../frontend/src/components/user/profile/ProfileBalanceNotifyCard.vue) · [收件规则](../../backend/internal/service/balance_notify_profile.go) · [兼容与验收](changes/2026-12-26-balance-notify.md) |
+| Q33 | 个人余额提醒 | 进入个人资料时刷新总开关和默认阈值，用户自主设置是否开启及金额。主邮箱须主动选择并通过验证。保留已验证的额外邮箱，合并去重。实际扣余额跌破阈值才发送，充值恢复后可再次触发。 | [页面刷新](../../frontend/src/views/user/ProfileView.vue) · [个人设置](../../frontend/src/components/user/profile/ProfileBalanceNotifyCard.vue) · [收件规则](../../backend/internal/service/balance_notify_profile.go) · [兼容与验收](changes/2026-12-26-balance-notify.md) |
 
 ## 网关时限与本地拦截
 
@@ -56,3 +56,5 @@
 | Q31 | API Key Zstd 并发与统计 | 每进程默认并发 16，可设 1–32；按集群统计压缩、跳过、回退、请求体大小和耗时。 | [规则及回归](changes/2026-12-24-api-key-zstd-stats.md) |
 
 Q26 按上游账号限制单次输入大小，Q27 按会员限制指定模型的请求次数。Q27 的规则存入现有 `settings` 表的 `model_request_limits` 配置项，清空数组后不再应用默认规则。Q10 管理上游报错后的重试，不处理 Q27 的本地拒绝。
+
+v0.2.33 的 [8K 用量约束](../../backend/migrations/254_allow_8k_image_usage.sql)与 Q02 的零新增提示词均使用迁移编号 254。两份 SQL 按完整文件名分别核对，见[迁移台账](REGISTER.md#数据库与文档边界)。

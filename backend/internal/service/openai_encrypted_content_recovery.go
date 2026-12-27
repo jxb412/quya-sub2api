@@ -51,8 +51,8 @@ func openAIEncryptedRecoveryTransportAllowed(ctx context.Context) bool {
 // plaintext envelopes and remove only supported unusable encrypted history in
 // one bounded retry. The planner preserves tool identities and refuses an empty
 // tool result. The caller owns the shared retry budget and output/usage guards.
-func prepareOpenAIEncryptedContentRecovery(ctx context.Context, body []byte) ([]byte, string, error) {
-	plan, err := planOpenAIEncryptedHistoryRecovery(body)
+func prepareOpenAIEncryptedContentRecovery(ctx context.Context, body []byte, message ...string) ([]byte, string, error) {
+	plan, err := planOpenAIEncryptedHistoryRecovery(body, message...)
 	if err == nil && len(plan.Body) > 0 {
 		logger.FromContext(ctx).With(
 			zap.String("component", "service.openai_gateway"),

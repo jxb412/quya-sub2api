@@ -1,6 +1,6 @@
 # 当前自有修改台账
 
-核对日期为 2026-12-27，合并基线为 Quya `abd27924d` 和官方 `998890b2d`。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
+核对日期为 2026-12-28。Quya `0.4.53-quya.1` 由 `97c04bf7b` 合入官方 v0.2.33（`efc24fdc0`）。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
 
 ## 入口、传输与请求内容
 
@@ -98,6 +98,12 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## 共享冲突热点
 
+[官方 v0.2.33](changes/2026-12-28-upstream-v0.2.33.md)：
+
+- Q07/Q10/Q25：流式 `usage_limit_reached` 按明确额度耗尽处理，跳过同号重试；首次 OAuth 429 后最多再换两个账号。直连 API Key 沿用普通换号上限。仅写过心跳时仍允许安全重试；已计量或已执行工具时，读断不能触发重放。指定 400 跨主机回退默认关闭，不用于显式 `ctx_pool`、视频和已进入 OAuth 429 预算的请求。见[流式回归](../../backend/internal/handler/openai_stream_usage_limit_failover_test.go)和[跨主机回归](../../backend/internal/handler/openai_request_filtered_test.go)。
+- Q11：官方非生图上游拒答可能参与违规计数。保留指定用户、分组、模型及账号范围；白名单和排除账号在 OpenAI 上游安全事件中只留证，不参加后续累计。切号和同号重试均清除丢弃尝试的拒答标记。见[风控回归](../../backend/internal/service/content_moderation_quya_exclusion_scope_test.go)。
+- Q15/Q16：合入官方 231 项价卡及图片计量修正，保留 Neon 元数据、隐式缓存修正、Astra 12 小时价格和显式覆盖；Gemini 3+ 原生文本搜索按实际查询和分组单价另计。
+
 [官方 v0.2.32](changes/2026-12-22-upstream-v0.2.32.md)：Q02 的零新增和 8K 价格同时进鉴权快照 v30。Q18 自动重置关闭时按累计值展示，不附加倒计时。Q28 叠加视频套餐动态探测，区分暂时满载与无合格渠道。Q05/Q06/Q07/Q10/Q25 保留输出与计费边界，响应不完整、已有用量或密文拒绝时禁止通过删除字段重放。
 
 [v0.2.30 视频桥接](changes/2026-12-17-upstream-v0.2.30.md)默认关闭。复验 Q01/Q02/Q03/Q07/Q10/Q23/Q26 时，检查 `backend/internal/service/codex_video_read_bridge_test.go` 的 `TestQuyaVideoReadPolicies` 和 `TestQuyaVideoReadOAuth429RetryBoundary`。该版本桥接只接受直连 OAuth 非流式请求；主线新增 API Key 中继后按 Q28 分流，先校验客户入口和输入上限，再走独立 HTTP 轮次。上传前创建文件收到普通 429 时沿用账号重试策略，上传后禁止重放整段视频。
@@ -117,6 +123,7 @@ Q07、Q10 的[指定 502 和 503 消息](changes/2026-12-14-oauth-retry-messages
 - 官方 v0.2.32：`backend/migrations/253_group_image_price_8k.sql`，可空 8K 单价；与 Q17 迁移按完整文件名并存。
 - Q17：`backend/migrations/253_quya_subscription_renewal_activations.sql`，续购激活回执表。
 - Q02：`backend/migrations/254_group_openai_zero_prompt_injection.sql`，`groups.openai_zero_prompt_injection`。
+- 官方 v0.2.33 新增 [254_allow_8k_image_usage.sql](../../backend/migrations/254_allow_8k_image_usage.sql)，放宽 `usage_logs` 图片尺寸约束以支持 8K，保留视频豁免。两份 254 与两份 253 均按完整文件名登记，勿重命名或改写旧迁移。发布前分别核验主库和逻辑备库的约束与账本。
 - Q23：配置复用 `accounts.credentials`，运行时绑定使用 Redis，无 SQL 迁移。
 - 近期账号开关保存在既有 `accounts.extra`。Q06 的两次补丁没有数据库迁移。
 - Q27 的规则保存在 `settings` 表中，计数按会员和规则 ID 保存在共享 Redis 中。不新增表或字段。
@@ -148,6 +155,8 @@ Q07、Q10 的[指定 502 和 503 消息](changes/2026-12-14-oauth-retry-messages
 [判断依据、配置及验证](changes/2026-12-24-group-degrade-check.md)。保留 OAuth 范围、独立答题、快检可选复核、连续失败确认、跨节点互斥及手动恢复保护。答题仅跳过已验证的辅助帧；response.metadata、生命周期和答案仍校验响应 ID，答题必须有完整终帧和有效用量。默认关闭、仅标记。无迁移。
 
 ## Q33 个人余额提醒
+
+自 `0.4.53-quya.1` 起，[个人资料页](../../frontend/src/views/user/ProfileView.vue)进入时调用 `fetchPublicSettings(true)`，与用户资料并行刷新。以最新公开设置的总开关和默认阈值为准，不沿用旧 HTML 注入值；资料刷新成功且总开关开启才显示个人设置卡片。见[旧设置回归](../../frontend/src/views/user/__tests__/ProfileView.spec.ts)。此修复不改变系统开关或用户授权。
 
 [个人资料与通知规则](changes/2026-12-26-balance-notify.md)。系统总开关 `balance_low_notify_enabled` 优先。个人固定金额范围 0.01–999999999999.99，最多两位小数。主邮箱须显式选择且当前已验证；原有额外邮箱继续按验证、启用状态筛选并去重。保存设置或变更额外邮箱后使该用户的 API Key 鉴权缓存失效，发送前复核。
 

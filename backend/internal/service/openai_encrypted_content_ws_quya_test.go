@@ -120,8 +120,8 @@ func TestQuyaEncryptedWSLineageRejectsMixedHistory(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 			c.Set(openAIWSIngressSessionHashContextKey, "test-session")
 			body := []byte(`{"input":[{"type":"reasoning","encrypted_content":"valid-reasoning"}` + tc.extra + `]}`)
-			svc.markOpenAIWSInvalidEncryptedContentLineageFromPayload(c, body, "test_encrypted_lineage", 1, 1)
-			digests := svc.sessionInvalidEncryptedContentDigests(0, "test-session")
+			svc.markOpenAIWSInvalidEncryptedContentLineageFromPayload(c, body, "", "test_encrypted_lineage", 1, 1)
+			digests := svc.invalidEncryptedContentDigestsForAccount(0, "test-session", 0, 1)
 			_, marked := digests[openAIEncryptedContentDigest("valid-reasoning")]
 			require.Equal(t, tc.marked, marked)
 		})

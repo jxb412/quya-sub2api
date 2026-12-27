@@ -18,7 +18,7 @@ func TestGeminiNeonAndHydrogenPricingAliases(t *testing.T) {
 	for _, base := range []string{"gemini-4-neon", "gemini-4-hydrogen"} {
 		basePrice := &LiteLLMModelPricing{InputCostPerToken: 3e-6}
 		svc := &PricingService{pricingData: map[string]*LiteLLMModelPricing{base: basePrice}}
-		for _, suffix := range []string{"", "-low", "-medium", "-high", "-xhigh", "-tiered", "-tiered-high", "-tiered-xhigh", "-sonar"} {
+		for _, suffix := range []string{"", "-minimal", "-low", "-medium", "-high", "-xhigh", "-max", "-tiered", "-tiered-high", "-tiered-xhigh", "-sonar"} {
 			for _, prefix := range []string{"", "models/", "google/", "publishers/google/models/", "projects/p/locations/global/publishers/google/models/"} {
 				model := prefix + base + suffix
 				t.Run(model, func(t *testing.T) {
@@ -53,7 +53,7 @@ func TestGeminiNeonAndHydrogenCatalogAndFallbackBilling(t *testing.T) {
 			base                string
 			input, output, read float64
 		}{{"gemini-4-neon", 3, 15, .15}, {"gemini-4-hydrogen", 1.5, 7.5, .075}} {
-			for _, suffix := range []string{"", "-low", "-medium", "-high", "-xhigh", "-tiered", "-tiered-high", "-tiered-xhigh", "-sonar"} {
+			for _, suffix := range []string{"", "-minimal", "-low", "-medium", "-high", "-xhigh", "-max", "-tiered", "-tiered-high", "-tiered-xhigh", "-sonar"} {
 				for _, prefix := range []string{"", "models/", "google/", "projects/p/locations/global/publishers/google/models/"} {
 					model := prefix + tc.base + suffix
 					t.Run(source+"/"+model, func(t *testing.T) {
@@ -137,7 +137,7 @@ func TestGeminiNeonAndHydrogenPricingRejectsUnknownVariants(t *testing.T) {
 	catalog := gemini4CatalogForTest(t)
 	for _, base := range []string{"gemini-4-neon", "gemini-4-hydrogen"} {
 		for _, model := range []string{
-			base + "-max", base + "-cyber", base + "-preview", base + "-image",
+			base + "-max-preview", base + "-cyber", base + "-preview", base + "-image",
 			base + "-high-preview", base + "-tiered-max", base + "ium", "not-" + base,
 		} {
 			for _, prefix := range []string{"", "models/"} {
@@ -154,7 +154,7 @@ func TestGeminiNeonAndHydrogenPricingRejectsUnknownVariants(t *testing.T) {
 			}
 		}
 	}
-	for _, model := range []string{"gemini-4-carbon-xhigh", "gemini-4-argon-sonar", "gemini-3.8-flash-tiered-xhigh"} {
+	for _, model := range []string{"gemini-4-carbon-tiered-high", "gemini-4-argon-sonar", "gemini-3.8-flash-tiered-xhigh"} {
 		require.Equal(t, model, normalizeGeminiThinkingTierAlias(model), "older families retain their existing aliases")
 	}
 }
@@ -222,11 +222,12 @@ func TestGeminiImplicitCachingIgnoresRemoteWriteAndStoragePrices(t *testing.T) {
 			}
 		}
 		raw := make(map[string]any)
-		for _, suffix := range []string{"", "-low", "-medium", "-high", "-xhigh", "-tiered", "-tiered-high", "-tiered-xhigh", "-sonar"} {
+		for _, suffix := range []string{"", "-minimal", "-low", "-medium", "-high", "-xhigh", "-max", "-tiered", "-tiered-high", "-tiered-xhigh", "-sonar"} {
 			for _, prefix := range []string{"", "models/", "google/", "projects/p/locations/global/publishers/google/models/"} {
 				raw[prefix+base+suffix] = fields
 			}
 		}
+		raw["deployment"] = map[string]string{"alias_of": base}
 		body, err := json.Marshal(raw)
 		require.NoError(t, err)
 		catalog := &PricingService{}

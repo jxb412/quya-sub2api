@@ -163,6 +163,12 @@ func (h *OpenAIGatewayHandler) forwardWithOpenAIOAuth429Retries(
 		if !openAIRequestAllowsFailoverReplay(c) || !opts.canReplay(failoverErr) {
 			return result, err
 		}
+		// Same-account attempts stay inside this loop. Match the outer
+		// failover path: never attribute a discarded attempt's refusal to
+		// the final response (which could now trigger an auto-ban).
+		if service.GetOpsOpenAISafety(c) != nil {
+			service.ClearOpsOpenAISafety(c)
+		}
 		*account = latest
 		setOpsSelectedAccount(c, latest.ID, latest.Platform)
 		retries++
@@ -306,7 +312,7 @@ func (s *compositeOpenAIRetryState) forward(h *GatewayHandler, c *gin.Context, a
 // A mixed pool can end a previously armed OAuth retry chain on a different
 // provider. The cap belongs to the request, but never arms on another provider.
 func (s *compositeOpenAIRetryState) capFailure(gw *service.OpenAIGatewayService, account *service.Account, switches int, f *service.UpstreamFailoverError) *service.UpstreamFailoverError {
-	if s.budget == (service.OpenAIOAuth429FailoverState{}) || !gw.ShouldStopOpenAIOAuth429Failover(account, f.StatusCode, switches+1, &s.budget) {
+	if s.budget == (service.OpenAIOAuth429FailoverState{}) || !gw.ShouldStopOpenAIOAuth429Failover(account, f, switches+1, &s.budget) {
 		return f
 	}
 	bounded := *f

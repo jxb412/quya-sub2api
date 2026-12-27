@@ -60,10 +60,21 @@ func normalizeOpenAIResponsesLegacyIngressValidatedWithPromptPolicy(cfg *config.
 }
 
 func normalizeOpenAIResponsesLegacyIngressWithConfig(cfg *config.Config, body []byte) ([]byte, bool, error) {
-	return normalizeOpenAIResponsesLegacyIngressWithPromptPolicy(cfg, body, false)
+	return normalizeOpenAIResponsesLegacyIngressForUpstream(cfg, body, "")
+}
+
+// normalizeOpenAIResponsesLegacyIngressForUpstream also applies the history
+// rules of the mapped upstream model to legacy messages. Callers that do not
+// know the upstream model pass an empty string and keep history as sent.
+func normalizeOpenAIResponsesLegacyIngressForUpstream(cfg *config.Config, body []byte, upstreamModel string) ([]byte, bool, error) {
+	return normalizeLegacyResponses(cfg, body, upstreamModel, false)
 }
 
 func normalizeOpenAIResponsesLegacyIngressWithPromptPolicy(cfg *config.Config, body []byte, zeroPromptInjection bool) ([]byte, bool, error) {
+	return normalizeLegacyResponses(cfg, body, "", zeroPromptInjection)
+}
+
+func normalizeLegacyResponses(cfg *config.Config, body []byte, upstreamModel string, zeroPromptInjection bool) ([]byte, bool, error) {
 	if len(body) == 0 {
 		return body, false, nil
 	}
@@ -94,7 +105,7 @@ func normalizeOpenAIResponsesLegacyIngressWithPromptPolicy(cfg *config.Config, b
 	if hasMessages {
 		messages, messagesAreArray := messagesValue.([]any)
 		if messagesAreArray && len(messages) > 0 {
-			legacy, err := convertLegacyResponsesMessagesWithPromptPolicy(cfg, body, zeroPromptInjection)
+			legacy, err := convertLegacyResponsesMessagesWithPromptPolicy(cfg, body, upstreamModel, zeroPromptInjection)
 			if err != nil {
 				return body, false, err
 			}
@@ -156,11 +167,18 @@ type convertedLegacyResponsesMessages struct {
 	hasReasoningEffort bool
 }
 
-func convertLegacyResponsesMessagesWithPromptPolicy(cfg *config.Config, body []byte, zeroPromptInjection bool) (convertedLegacyResponsesMessages, error) {
+func convertLegacyResponsesMessages(cfg *config.Config, body []byte, upstreamModel string) (convertedLegacyResponsesMessages, error) {
+	return convertLegacyResponsesMessagesWithPromptPolicy(cfg, body, upstreamModel, false)
+}
+
+func convertLegacyResponsesMessagesWithPromptPolicy(cfg *config.Config, body []byte, upstreamModel string, zeroPromptInjection bool) (convertedLegacyResponsesMessages, error) {
 	var converted convertedLegacyResponsesMessages
 	var chatRequest apicompat.ChatCompletionsRequest
 	if err := json.Unmarshal(body, &chatRequest); err != nil {
 		return converted, fmt.Errorf("normalize legacy Responses messages: %w", err)
+	}
+	if rejectsVisibleHistoryReasoning(upstreamModel) {
+		dropChatHistoryReasoning(chatRequest.Messages)
 	}
 	responsesRequest, err := chatCompletionsToResponsesWithPromptPolicy(cfg, &chatRequest, zeroPromptInjection)
 	if err != nil {

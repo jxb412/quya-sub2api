@@ -39,6 +39,7 @@ func TestGemini4PricingCatalogAndFallbackChargeAllRequestedModels(t *testing.T) 
 		{"gemini-4-carbon-high", 4, 20, .2},
 		{"gemini-4-carbon-low", 4, 20, .2},
 		{"gemini-4-carbon-medium", 4, 20, .2},
+		{"gemini-4-carbon-xhigh", 4, 20, .2},
 		{"gemini-4-hydrogen", 1.5, 7.5, .075},
 		{"gemini-4-hydrogen-high", 1.5, 7.5, .075},
 		{"gemini-4-hydrogen-low", 1.5, 7.5, .075},
@@ -80,7 +81,7 @@ func TestGemini4CarbonPricingRejectsUnknownFamilySuffixes(t *testing.T) {
 	catalog := gemini4CatalogForTest(t)
 	for _, svc := range []*BillingService{NewBillingService(&config.Config{}, catalog), NewBillingService(&config.Config{}, nil)} {
 		for _, name := range []string{
-			"gemini-4-carbon-xhigh", "gemini-4-carbon-cyber", "gemini-4-carbon-high-preview",
+			"gemini-4-carbon-tiered-xhigh", "gemini-4-carbon-cyber", "gemini-4-carbon-high-preview",
 			"not-gemini-4-carbon", "gemini-4-carbonium", "models/gemini-4-carbon-image",
 		} {
 			t.Run(name, func(t *testing.T) {

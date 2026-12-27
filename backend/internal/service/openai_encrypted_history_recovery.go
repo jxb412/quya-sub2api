@@ -34,7 +34,7 @@ type openAIEncryptedHistoryRecoveryPlan struct {
 // Agent parts and partial tool output. Actual plaintext and call relationships
 // survive. Unsupported/ambiguous carriers and all-encrypted tool results abort
 // the entire plan; no synthetic result is invented to make a retry possible.
-func planOpenAIEncryptedHistoryRecovery(body []byte) (openAIEncryptedHistoryRecoveryPlan, error) {
+func planOpenAIEncryptedHistoryRecovery(body []byte, message ...string) (openAIEncryptedHistoryRecoveryPlan, error) {
 	var none openAIEncryptedHistoryRecoveryPlan
 	if len(body) > 32<<20 || !json.Valid(body) {
 		return none, nil
@@ -48,9 +48,21 @@ func planOpenAIEncryptedHistoryRecovery(body []byte) (openAIEncryptedHistoryReco
 	if !input.IsArray() && !input.IsObject() {
 		return none, nil
 	}
-	normalized, restored, err := normalizeOpenAIAgentTextEnvelopes(body)
-	if err != nil {
-		return none, err
+	// A named rejection only permits touching the corresponding ciphertext.
+	// Do not even normalize unrelated Agent envelopes in this case.
+	var target map[string]struct{}
+	if len(message) > 0 && len(extractOpenAIInvalidEncryptedItemIDs(message[0])) > 0 {
+		if digests, targeted := collectOpenAIEncryptedContentDigestsForErrorRaw(body, message[0]); targeted {
+			target = openAIEncryptedDigestSet(digests)
+		}
+	}
+	normalized, restored := body, 0
+	if len(target) == 0 {
+		var err error
+		normalized, restored, err = normalizeOpenAIAgentTextEnvelopes(body)
+		if err != nil {
+			return none, err
+		}
 	}
 	root = gjson.Parse(openAIWSPayloadStringView(normalized))
 	input = root.Get("input")
@@ -63,6 +75,14 @@ func planOpenAIEncryptedHistoryRecovery(body []byte) (openAIEncryptedHistoryReco
 	kept := make([]string, 0, len(items))
 	changed := restored > 0
 	for _, item := range items {
+		if len(target) > 0 {
+			cipher := item.Get("encrypted_content")
+			_, matched := target[openAIEncryptedContentDigest(cipher.Str)]
+			if cipher.Type != gjson.String || !openAIEncryptedLineageItemType(item.Get("type").Str) || !matched {
+				kept = append(kept, item.Raw)
+				continue
+			}
+		}
 		next, keep, itemChanged, safe, itemErr := openAIRecoverEncryptedHistoryItem(item, &plan.Stats)
 		if itemErr != nil {
 			return none, itemErr
@@ -212,6 +232,13 @@ func openAIRecoverEncryptedHistoryItem(item gjson.Result, stats *openAIEncrypted
 		stats.RemovedToolParts += removed
 	}
 	return string(encoded), true, true, true, nil
+}
+
+// Apply the same no-plaintext-loss rule to decoded account-bound history
+// and a later turn matching a previously rejected ciphertext digest.
+func openAIEncryptedHistoryDroppableItem(item map[string]any) bool {
+	raw, err := marshalOpenAIUpstreamJSON(item)
+	return err == nil && openAIEncryptedRecoveryDroppableContainer(gjson.ParseBytes(raw), "encrypted_content")
 }
 
 // Whole-item removal is safe only for a known shell of identity fields and
