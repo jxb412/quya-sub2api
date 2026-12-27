@@ -63,6 +63,7 @@ func newDeferredModerationTestSuite(t *testing.T, upstreamCounter *atomic.Int32)
 		service.SettingKeyContentModerationConfig: string(rawCfg),
 	}}
 	modSvc := service.NewContentModerationService(settingRepo, &contentModerationHandlerTestRepo{}, nil, nil, nil, nil, nil, nil)
+	t.Cleanup(modSvc.Stop)
 	coord := securityaudit.NewCoordinator(securityaudit.NewLegacyModerationAdapter(modSvc), nil)
 	return modSvc, coord
 }

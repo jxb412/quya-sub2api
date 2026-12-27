@@ -2,13 +2,13 @@
 
 2026-12-28 核对。官方基线为 `v0.2.33`（`efc24fdc0bc22376cb0c5652960c4637269155b9`）。对照 Quya 从 `97c04bf7b` 合入该版本后的[源码与合并记录](changes/2026-12-28-upstream-v0.2.33.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-含 [Q11 TEAM 套餐范围](changes/2026-12-28-team-plan-scope.md) 的 0.4.54 共 759 个路径，新增 323 个、修改 436 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+含 [Q11 TEAM 套餐范围](changes/2026-12-28-team-plan-scope.md) 的 0.4.54 共 761 个路径，新增 323 个、修改 438 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 551 |
+| 后端实现、测试与生成文件 | 553 |
 | 前端实现与测试 | 79 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
@@ -75,6 +75,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/batch_image_handler.go](../../backend/internal/handler/batch_image_handler.go) |  |
 | M | [backend/internal/handler/composite_pool_attempt_policy.go](../../backend/internal/handler/composite_pool_attempt_policy.go) |  |
 | M | [backend/internal/handler/content_moderation_account_gate.go](../../backend/internal/handler/content_moderation_account_gate.go) |  |
+| M | [backend/internal/handler/content_moderation_account_gate_test.go](../../backend/internal/handler/content_moderation_account_gate_test.go) |  |
 | M | [backend/internal/handler/content_moderation_helper.go](../../backend/internal/handler/content_moderation_helper.go) |  |
 | A | [backend/internal/handler/content_moderation_quya_exclusion_scope_test.go](../../backend/internal/handler/content_moderation_quya_exclusion_scope_test.go) |  |
 | M | [backend/internal/handler/dto/credentials_redact.go](../../backend/internal/handler/dto/credentials_redact.go) |  |
@@ -108,6 +109,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/openai_gateway_count_tokens.go](../../backend/internal/handler/openai_gateway_count_tokens.go) |  |
 | A | [backend/internal/handler/openai_gateway_encrypted_content_test.go](../../backend/internal/handler/openai_gateway_encrypted_content_test.go) |  |
 | M | [backend/internal/handler/openai_gateway_handler.go](../../backend/internal/handler/openai_gateway_handler.go) |  |
+| M | [backend/internal/handler/openai_gateway_handler_test.go](../../backend/internal/handler/openai_gateway_handler_test.go) |  |
 | A | [backend/internal/handler/openai_gateway_ws_model_request_limit_test.go](../../backend/internal/handler/openai_gateway_ws_model_request_limit_test.go) |  |
 | M | [backend/internal/handler/openai_images.go](../../backend/internal/handler/openai_images.go) |  |
 | M | [backend/internal/handler/openai_live.go](../../backend/internal/handler/openai_live.go) |  |

@@ -14,3 +14,5 @@
 本次无新配置、存储或 SQL 迁移，不回写账号，不影响套餐定价和调度。正式环境从 0.4.52 升级仍需执行 0.4.53 带入的 8K 约束迁移，先核验主库和逻辑备库。
 
 本地[服务层](../../../backend/internal/service/content_moderation_team_plan_test.go)及[切号](../../../backend/internal/handler/content_moderation_quya_exclusion_scope_test.go)回归通过，覆盖正反例、实际选中套餐、视频审核、上游安全事件、旧路由及协调器切号。风控界面和套餐展示 31 项前端测试通过。
+
+[首次完整 CI](https://github.com/jxb412/quya-sub2api/actions/runs/52151641388) 发现风控后台清理与用例修改配置时并发读写[测试仓库](../../../backend/internal/handler/openai_gateway_handler_test.go)中的同一个 map。测试仓库所有读写方法统一使用读写锁，[切号测试](../../../backend/internal/handler/content_moderation_account_gate_test.go)及首帧审核用例结束时停止后台工作协程。正式[设置仓库](../../../backend/internal/repository/setting_repo.go)每次查询返回独立 map，未修改生产读写路径。
