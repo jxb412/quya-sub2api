@@ -12,3 +12,11 @@
 ## 验证
 
 本地 Go 专项 `^TestGroupDegrade`、禁同步路由测试与隔离 PostgreSQL `^TestGroupDegradePostgres`（11 组）通过。覆盖旧策略、确认轮次、策略变化、手动暂停、成功转组后的账号资格与快照字段、目标组校验及调度事件失败回滚。管理端 40 项 Vitest、类型检查和变更文件 ESLint 通过。
+
+## 发布记录
+
+[应用提交 `a21159b9a022`](https://github.com/jxb412/quya-sub2api/commit/a21159b9a022a59c877b4a8eb32ec7e1266aaf75) 的 [CI](https://github.com/jxb412/quya-sub2api/actions/runs/52121094561)、[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/52121094566)与[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/52121124214)均通过。已核对 Linux amd64 镜像、源码提交、版本 `0.4.52-quya.1-ctxpool.a21159b9a022` 与摘要 `sha256:881d6f01b2870f834431774896af7ee33a7cb2e55093976049be79e0f779af7b`。
+
+测试服已升级并核对版本、健康状态、前端开关和迁移账本。用临时数据库验证勾选后保存与回读、取消后清除、未选目标分组或选择自动暂停时拒绝开启；未用真实账号执行降智检测。转组的账号字段变更与回滚由隔离 PostgreSQL 专项验证。复检、GPT 用量、Luna、Zstd 和余额提醒回归通过，临时资源已清理。
+
+三台正式服已按同一摘要预拉，复核健康、配置和回滚条件，仍运行 0.4.50。未切换正式容器，未修改正式分组策略、账号或数据库。
