@@ -1,6 +1,6 @@
 # Quya 自定义功能索引
 
-核对日期为 2026-12-28，Quya `0.4.53-quya.1` 比较基线为[官方 v0.2.33](changes/2026-12-28-upstream-v0.2.33.md)（`efc24fdc0`）。下表按 [台账](REGISTER.md) 的稳定编号列出 33 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
+核对日期为 2026-12-28，Quya `0.4.54-quya.1` 比较基线为[官方 v0.2.33](changes/2026-12-28-upstream-v0.2.33.md)（`efc24fdc0`）。下表按 [台账](REGISTER.md) 的稳定编号列出 33 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
 
 ## 请求入口与传输
 
@@ -21,7 +21,7 @@
 | 编号 | 范围 | 合并时保留的行为 | 核对入口 |
 | --- | --- | --- | --- |
 | Q10 | OAuth 限流与兜底 | 默认同号额外重试 3 次、间隔 500 毫秒。指定 502、503 及 `too many` 错误共用预算。可选同组 API Key 兜底默认关，最多两个不同账号各一次。 | [账号策略](../../backend/internal/service/openai_oauth429_policy.go) · [重试入口](../../backend/internal/handler/openai_oauth429_retry.go) · [错误范围](changes/2026-12-14-oauth-retry-messages.md) |
-| Q11 | 风控适用范围 | 指定用户留空时覆盖全部用户，与分组、模型、账号条件取交集。账号、凭据类型、套餐取并集，排除账号优先，换号和异步审核均复核。 | [账号范围](../../backend/internal/service/content_moderation_accounts.go) · [用户范围](changes/2026-12-13-moderation-users.md) |
+| Q11 | 风控适用范围 | 指定用户留空时覆盖全部用户，与分组、模型、账号条件取交集。账号、凭据类型、套餐取并集，[TEAM 范围](changes/2026-12-28-team-plan-scope.md)仅含 team 与两个自助 Business 套餐，排除账号优先，换号和异步审核均复核。 | [账号范围](../../backend/internal/service/content_moderation_accounts.go) · [用户范围](changes/2026-12-13-moderation-users.md) |
 | Q12 | 审核内容哈希 | 文本、图片沿用官方哈希，继续执行 Q11。旧版按 Key 或会话隔离的哈希已撤销。 | [内容审核](../../backend/internal/service/content_moderation.go) · [审核输入](../../backend/internal/securityaudit/prompt_types.go) |
 | Q13 | 工具调用 | 官方实现处理缺省索引、对象参数和 commentary。本地同步聚合保持调用与结果对应，不执行未完成的调用。 | [协议转换](../../backend/internal/pkg/apicompat/) · [聚合测试](../../backend/internal/service/openai_sync_upstream_chat_test.go) |
 | Q14 | Codex 明文上下文 | 保留 `browser_tabs`，与官方终端上下文兼容。缺少调用 ID 且同名工具有歧义时，避免错误配对。 | [上下文处理](../../backend/internal/handler/openai_page_context.go) · [回归测试](../../backend/internal/handler/openai_standalone_context_test.go) |

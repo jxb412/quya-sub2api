@@ -18,7 +18,7 @@ import (
 func TestQuyaDeferredModerationPreservesAccountScopeAcrossFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, useCoordinator := range []bool{false, true} {
-		for _, scope := range []string{"pro_family", "credential_type", "account_id"} {
+		for _, scope := range []string{"pro_family", "team_family", "credential_type", "account_id"} {
 			t.Run(scope+map[bool]string{false: "/legacy", true: "/coordinator"}[useCoordinator], func(t *testing.T) {
 				modSvc, coord := newDeferredModerationTestSuite(t, nil)
 				selected := &service.Account{ID: 303, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth}
@@ -28,6 +28,10 @@ func TestQuyaDeferredModerationPreservesAccountScopeAcrossFailover(t *testing.T)
 					plans := []string{"pro"}
 					update.AccountPlanTypes = &plans
 					selected.Credentials = map[string]any{"plan_type": "PRO_500"}
+				case "team_family":
+					plans := []string{"team"}
+					update.AccountPlanTypes = &plans
+					selected.Credentials = map[string]any{"plan_type": "SELF-Serve_Business Usage-Based"}
 				case "credential_type":
 					types := []string{service.AccountTypeAPIKey}
 					update.AccountTypes = &types

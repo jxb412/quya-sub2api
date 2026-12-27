@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -2801,8 +2802,24 @@ func (cfg *ContentModerationConfig) matchesAccountPlanType(planType string) bool
 		if strings.EqualFold(strings.TrimSpace(candidate), "pro") && contentModerationIsProPlan(planType) {
 			return true
 		}
+		if strings.EqualFold(strings.TrimSpace(candidate), "team") && contentModerationIsTeamAlias(planType) {
+			return true
+		}
 	}
 	return false
+}
+
+// Only the two self-serve SKUs share the TEAM moderation scope. The caller
+// already lowercases the plan and checks literal team; never fold team_ or
+// infer membership from a shared Business display label.
+func contentModerationIsTeamAlias(planType string) bool {
+	key := strings.Map(func(r rune) rune {
+		if r == '_' || r == '-' || unicode.IsSpace(r) || r == '\uFEFF' {
+			return -1
+		}
+		return r
+	}, planType)
+	return key == "selfservebusinessusagebased" || key == "selfservebusinessprolite"
 }
 
 // 2026-11-20：风控 PRO 范围覆盖已知 Pro 套餐及导入别名，修复 pro20/pro200/pro500

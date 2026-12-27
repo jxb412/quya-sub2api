@@ -417,8 +417,7 @@ export default {
       userScopeSelected: 'Selected users: {count}',
       userScopeClear: 'Clear selected users',
       accountPlanScope: 'Account plan scope',
-      // 2026-11-20: explain PRO family matching so the covered plan variants are clear.
-      accountPlanScopeHint: 'Only audit requests routed to accounts with the selected upstream plan type. Leave empty to audit every plan. PRO includes pro, pro20, pro100, pro200, pro500, prolite, promax, and chatgptpro.',
+      accountPlanScopeHint: 'Match upstream accounts by plan ID. Leave empty to skip plan filtering. PRO includes pro, pro20, pro100, pro200, pro500, prolite, promax, and chatgptpro. TEAM matches only team, self_serve_business_usage_based (Business), and self_serve_business_prolite (Business Premium). It excludes business and other Enterprise plans.',
       accountPlanScopeAll: 'All account plan types',
       accountPlanScopeSelected: 'Auditing {count} plan types',
       accountPlanTypePro: 'PRO',

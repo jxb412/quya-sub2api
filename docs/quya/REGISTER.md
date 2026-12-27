@@ -1,6 +1,6 @@
 # 当前自有修改台账
 
-核对日期为 2026-12-28。Quya `0.4.53-quya.1` 由 `97c04bf7b` 合入官方 v0.2.33（`efc24fdc0`）。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
+核对日期为 2026-12-28。Quya `0.4.54-quya.1` 沿用 `97c04bf7b` 合入的官方 v0.2.33（`efc24fdc0`）。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
 
 ## 入口、传输与请求内容
 
@@ -21,7 +21,7 @@
 | 编号／状态 | 当前必须保留的行为 | 代码与回归入口 | 合并时的判定 |
 | --- | --- | --- | --- |
 | Q10 账号级 OAuth429／保留 | 文字入口上游错误消息包含 `too many` 也走同一账号规则。缺省同号重试开启、额外3次、间隔500ms；可设1–10次或关闭，间隔可设0–60000毫秒。API Key 专用兜底缺省关闭，开启后最多两个不同同组合格 API Key 各派发一次；[WS 回退](changes/2026-12-13-ws-handshake-limits.md)首次 HTTP 不扣次数，同账号后续重试继续 HTTP，普通429不新增冷却，quota 保留真实限制 | `backend/internal/service/openai_oauth429_policy.go`；`backend/internal/service/openai_account_runtime_block_fastpath.go`；`backend/internal/handler/openai_oauth429_retry.go`；`backend/internal/service/openai_oauth429_policy_test.go`；`backend/internal/service/openai_account_runtime_block_fastpath_test.go`；`backend/internal/handler/openai_oauth429_retry_test.go`；`backend/internal/repository/scheduler_cache_quya_policy_unit_test.go` | 不恢复两分钟无限循环，也不恢复11/30立即换号或普通冷却。原账号最新资格、预算、同组、风控、传输和防重放一起保留。详见[账号策略](../QUYA-ACCOUNT-OAUTH429-POLICY-20261202.md) |
-| Q11 风控用户和账号范围／保留 | [指定用户](changes/2026-12-13-moderation-users.md)留空覆盖所有用户，非空与分组、模型和账号条件取交集。账号 ID、凭据类型、套餐三者取并集，PRO 包含 pro20/pro200/pro500 等规范化类型。排除账号优先，延后审核绑定实际选中账号 | `backend/internal/service/content_moderation.go`、`backend/internal/service/content_moderation_accounts.go`、`backend/internal/service/content_moderation_pro_plan_test.go`、`backend/internal/service/content_moderation_quya_exclusion_scope_test.go`、`backend/internal/handler/content_moderation_quya_exclusion_scope_test.go`、`frontend/src/views/admin/RiskControlView.vue` | 各引擎共用用户范围，异步审核出队时重查。PRO 只匹配已知类型，范围外放行不能缓存成已审核，换号后按新账号重查 |
+| Q11 风控用户和账号范围／保留 | [指定用户](changes/2026-12-13-moderation-users.md)留空覆盖所有用户，非空与分组、模型和账号条件取交集。账号 ID、凭据类型、套餐三者取并集，PRO 包含 pro20/pro200/pro500 等规范化类型。[TEAM 范围](changes/2026-12-28-team-plan-scope.md)仅含 team 与两个自助 Business 套餐，排除账号优先，延后审核绑定实际选中账号 | `backend/internal/service/content_moderation.go`、`backend/internal/service/content_moderation_accounts.go`、`backend/internal/service/content_moderation_pro_plan_test.go`、`backend/internal/service/content_moderation_quya_exclusion_scope_test.go`、`backend/internal/handler/content_moderation_quya_exclusion_scope_test.go`、`frontend/src/views/admin/RiskControlView.vue` | 各引擎共用用户范围，异步审核出队时重查。PRO 只匹配已知类型，范围外放行不能缓存成已审核，换号后按新账号重查 |
 | Q12 审核哈希／官方优先 | 已采用官方文本/图片内容哈希；Quya 只保留账号审核范围等组合逻辑 | `backend/internal/service/content_moderation.go`；`backend/internal/securityaudit/prompt_types.go` | 早期 API Key／会话隔离哈希已被替代，不应从旧提交恢复；与账号密钥健康哈希区分 |
 | Q13 tool_calls／官方优先、组合保留 | 官方缺省/null index 分槽、对象 arguments、assistant commentary 等协议处理优先；本地同步聚合对齐并继续尊重零新增、用量和不完整输出规则 | `backend/internal/pkg/apicompat/`；`backend/internal/service/openai_sync_upstream_chat.go`；`backend/internal/service/openai_sync_upstream_chat_test.go` | 不把旧重复实现覆盖官方修复；保留真实 call_id/工具结果及未完成调用不可执行的边界 |
 | Q14 Codex 明文上下文／组合保留 | browser_tabs 兼容、无 call_id 同名歧义保护，结合官方 terminal_info 与通用名称处理 | `backend/internal/handler/openai_page_context.go`；`backend/internal/handler/openai_standalone_context_test.go` | 不放宽普通工具校验；这类明文兼容不能当作解密能力 |

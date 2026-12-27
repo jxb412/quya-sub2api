@@ -417,8 +417,7 @@ export default {
       userScopeSelected: '已选 {count} 个用户',
       userScopeClear: '清空指定用户',
       accountPlanScope: '账号套餐范围',
-      // 2026-11-20：说明 PRO 按套餐家族匹配，避免用户将 pro20 等档位误认为不在审核范围内。
-      accountPlanScopeHint: '仅对调度到所选上游套餐类型账号的请求执行风控；留空表示所有套餐类型。PRO 包含 pro、pro20、pro100、pro200、pro500、prolite、promax 和 chatgptpro。',
+      accountPlanScopeHint: '按上游账号的套餐标识匹配，留空表示不按套餐筛选。PRO 包含 pro、pro20、pro100、pro200、pro500、prolite、promax 和 chatgptpro。TEAM 仅匹配 team、self_serve_business_usage_based（Business）和 self_serve_business_prolite（Business Premium），不匹配 business 或其他 Enterprise 套餐。',
       accountPlanScopeAll: '全部账号套餐类型',
       accountPlanScopeSelected: '当前审计 {count} 个套餐类型',
       accountPlanTypePro: 'PRO',
