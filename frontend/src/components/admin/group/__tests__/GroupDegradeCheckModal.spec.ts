@@ -12,6 +12,7 @@ const groups = vi.hoisted(() => ({
   runGroupDegradeCheck: vi.fn()
 }))
 vi.mock('@/api/admin', () => ({ adminAPI: { groups } }))
+vi.mock('@/api/admin/accounts', () => ({ getAntigravityDefaultModelMapping: vi.fn() }))
 vi.mock('@/utils/format', () => ({ formatDateTime: (time: string) => time }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string, args?: unknown) => args ? key + JSON.stringify(args) : key })
@@ -35,6 +36,10 @@ const picker = '[data-testid="degrade-targets"]'
 const question = '#degrade-answer-question'
 const method = (name: string) => `input[name="degrade-mode"][value="${name}"]`
 const verifyAnswer = '[data-testid="degrade-verify-answer"]'
+const profiles = '[data-testid="degrade-check-profiles"]'
+const model = (name: string) => `[data-testid="degrade-model-${name}"]`
+const effort = (name: string) => `[data-testid="degrade-effort-${name}"]`
+const reset = (name: string) => `[data-testid="degrade-reset-${name}"]`
 const destination = (id: number) => ({ ...group(id), status: 'active' })
 
 function open() {
@@ -510,6 +515,147 @@ describe('group downgrade checks', () => {
     await wrapper.get(save).trigger('click')
     await flushPromises()
     expect(groups.setGroupDegradeCheck.mock.calls[1][1]).toStrictEqual(next)
+  })
+
+  it('saves distinct profiles in check order, leaves quick fixed and only sends overrides', async () => {
+    const source = { ...policy, reassign_group_ids: [2], enable_sync_on_reassign: true }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: source })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.find(profiles).exists()).toBe(false)
+    for (const name of ['dingdong', 'knowledge_date', 'answer']) await wrapper.get(method(name)).setValue(true)
+    expect(wrapper.get(method('quick')).element.closest('label')?.textContent).toContain('gpt-6.2-astra · minimal')
+    expect(wrapper.find(model('quick')).exists()).toBe(false)
+    expect(wrapper.find(effort('quick')).exists()).toBe(false)
+    expect(wrapper.get(profiles).findAll('select')).toHaveLength(3)
+    expect(wrapper.get(effort('answer')).findAll('option').map(option => option.text()))
+      .toEqual(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+    expect(wrapper.get<HTMLInputElement>(model('answer')).element.value).toBe('gpt-6.3-astra')
+    expect(wrapper.get<HTMLSelectElement>(effort('knowledge_date')).element.value).toBe('xhigh')
+    expect(wrapper.get<HTMLSelectElement>(effort('dingdong')).element.value).toBe('low')
+    const list = wrapper.get(model('answer')).attributes('list')
+    expect(wrapper.get('#' + list).find('option[value="gpt-6.1-sol"]').exists()).toBe(true)
+    await wrapper.get(question).setValue('bag')
+    await wrapper.get(model('answer')).setValue('  provider/Model_A:2.1-x  ')
+    await wrapper.get(effort('knowledge_date')).setValue('max')
+    await wrapper.get(model('dingdong')).setValue('gpt-6.1-sol')
+    await wrapper.get(effort('dingdong')).setValue('none')
+    await wrapper.get(reset('dingdong')).trigger('click')
+    expect(wrapper.get<HTMLInputElement>(model('dingdong')).element.value).toBe('gpt-6.3-astra')
+    expect(wrapper.get<HTMLSelectElement>(effort('dingdong')).element.value).toBe('low')
+    const expected = {
+      ...source, mode: 'profiled', checks: ['quick', 'answer', 'knowledge_date', 'dingdong'], answer_question: 'bag',
+      check_profiles: {
+        answer: { model: 'provider/Model_A:2.1-x', effort: 'low' },
+        knowledge_date: { model: 'gpt-6.3-astra', effort: 'max' }
+      }
+    }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[0][1]).toStrictEqual(expected)
+    expect(wrapper.get<HTMLSelectElement>(question).element.value).toBe('bag')
+    expect(wrapper.get(method('answer')).element.closest('label')?.textContent).toContain('provider/Model_A:2.1-x · low')
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    await wrapper.get(reset('answer')).trigger('click')
+    await wrapper.get(reset('knowledge_date')).trigger('click')
+    const legacy = { ...source, mode: 'custom', revision: 6, checks: expected.checks, answer_question: 'bag' }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...legacy, revision: 7 } })
+    await wrapper.get(save).trigger('click')
+    expect(groups.setGroupDegradeCheck.mock.calls[1][1]).toStrictEqual(legacy)
+  })
+
+  it('uses only the answer profile for conditional verification and removes it when verification is disabled', async () => {
+    const source = { ...policy, auto_pause: true, recheck_minutes: 30 }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: source })
+    const wrapper = open()
+    await flushPromises()
+    await wrapper.get(verifyAnswer).setValue(true)
+    expect(wrapper.get(profiles).text()).toContain('degradeCheck.profileVerify')
+    expect(wrapper.find(question).exists()).toBe(false)
+    await wrapper.get(effort('answer')).setValue('high')
+    await wrapper.get(method('answer')).setValue(true)
+    expect(wrapper.get(profiles).text()).not.toContain('degradeCheck.profileVerify')
+    await wrapper.get(question).setValue('arithmetic')
+    await wrapper.get(method('answer')).setValue(false)
+    expect(wrapper.text()).toContain('degradeCheck.verifyAnswer{"model":"gpt-6.3-astra · high"}')
+    const expected = {
+      ...source, mode: 'profiled', checks: ['quick'], verify_answer: true,
+      check_profiles: { answer: { model: 'gpt-6.3-astra', effort: 'high' } }
+    }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[0][1]).toStrictEqual(expected)
+    expect(wrapper.get<HTMLInputElement>(verifyAnswer).element.checked).toBe(true)
+    expect(wrapper.get<HTMLSelectElement>(effort('answer')).element.value).toBe('high')
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(verifyAnswer).setValue(false)
+    expect(wrapper.find(profiles).exists()).toBe(false)
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...source, revision: 7 } })
+    await wrapper.get(save).trigger('click')
+    expect(groups.setGroupDegradeCheck.mock.calls[1][1]).toStrictEqual({ ...source, revision: 6 })
+  })
+
+  it('validates only active model names, preserves temporary edits, and drops deselected profiles', async () => {
+    const source = { ...policy, mode: 'answer' }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: source })
+    const wrapper = open()
+    await flushPromises()
+    const input = wrapper.get(model('answer'))
+    await input.setValue('  gpt-6.3-astra  ')
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    for (const name of ['', '  ', 'a b', '模型', '/bad', 'x?y', 'x'.repeat(129)]) {
+      await input.setValue(name)
+      expect(wrapper.get('[role="alert"]').text()).toContain('degradeCheck.profileInvalidModel')
+      expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+      expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    }
+    await wrapper.get(reset('answer')).trigger('click')
+    await wrapper.get(method('dingdong')).setValue(true)
+    await wrapper.get(model('dingdong')).setValue('bad model')
+    await wrapper.get(method('dingdong')).setValue(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(method('dingdong')).setValue(true)
+    expect(wrapper.get<HTMLInputElement>(model('dingdong')).element.value).toBe('bad model')
+    await wrapper.get(method('dingdong')).setValue(false)
+    const name = '1' + 'a'.repeat(127)
+    await input.setValue(name)
+    const expected = {
+      ...source, mode: 'profiled', checks: ['answer'],
+      check_profiles: { answer: { model: name, effort: 'low' } }
+    }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[0][1]).toStrictEqual(expected)
+    await wrapper.get(reset('answer')).trigger('click')
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...source, revision: 7 } })
+    await wrapper.get(save).trigger('click')
+    expect(groups.setGroupDegradeCheck.mock.calls[1][1]).toStrictEqual({ ...source, revision: 6 })
+  })
+
+  it('locks active profile controls during checks and discards them on switching groups', async () => {
+    const source = {
+      ...policy, mode: 'profiled', checks: ['dingdong'],
+      check_profiles: { dingdong: { model: 'gpt-6.1-sol', effort: 'none' } }
+    }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...active, policy: source })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(model('dingdong')).element.value).toBe('gpt-6.1-sol')
+    for (const control of [model, effort, reset]) {
+      expect(wrapper.get(control('dingdong')).element.closest('fieldset:disabled')).not.toBeNull()
+    }
+    await wrapper.setProps({ group: group(2) })
+    await flushPromises()
+    expect(wrapper.find(profiles).exists()).toBe(false)
+    await wrapper.get(method('dingdong')).setValue(true)
+    expect(wrapper.get<HTMLInputElement>(model('dingdong')).element.value).toBe('gpt-6.3-astra')
+    expect(wrapper.get<HTMLSelectElement>(effort('dingdong')).element.value).toBe('low')
   })
 
   it('describes the exact year and single-character checks in both locales', () => {

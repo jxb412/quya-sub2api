@@ -101,11 +101,11 @@ func TestGroupDegradeCustomRecheck(t *testing.T) {
 	}
 	f := &degradeFakeDB{}
 	s := newDegradeTestService(t, f)
-	s.verify = func(context.Context, *Account, string) groupDegradeOutcome {
+	s.verify = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
 		return groupDegradeOutcome{verdict: groupDegradeNormal}
 	}
 	for _, verdict := range []string{groupDegradeInconclusive, groupDegradeDegraded, groupDegradeNormal} {
-		s.textProbe = func(context.Context, *Account, string) groupDegradeOutcome {
+		s.textProbe = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
 			return groupDegradeOutcome{verdict: verdict}
 		}
 		out, asked := s.checkAccount(t.Context(), &Account{}, old.Policy, old.Policy.selectedChecks())
@@ -119,10 +119,12 @@ func TestGroupDegradeRecheckTimer(t *testing.T) {
 	a := Account{ID: 1, Status: StatusActive, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Schedulable: true}
 	f := &degradeFakeDB{rows: []Account{a}}
 	s := newDegradeTestService(t, f)
-	p := GroupDegradePolicy{Mode: "answer", Enabled: true, AutoPause: true, ConfirmRounds: 1, RecheckMinutes: 2}
+	profile := GroupDegradeProfile{Model: "gpt-6-luna", Effort: "medium"}
+	p := GroupDegradePolicy{Mode: "profiled", Checks: []string{"answer"}, Enabled: true, AutoPause: true, ConfirmRounds: 1, RecheckMinutes: 2,
+		CheckProfiles: map[string]GroupDegradeProfile{"answer": profile}}
 	_, err := s.Update(ctx, 8, p)
 	require.NoError(t, err)
-	s.verify = func(context.Context, *Account, string) groupDegradeOutcome {
+	s.verify = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
 		return groupDegradeOutcome{verdict: groupDegradeDegraded}
 	}
 	_, err = s.Run(ctx, 8, 1, false)
@@ -157,7 +159,10 @@ func TestGroupDegradeRecheckTimer(t *testing.T) {
 	f.rows = []Account{account(1, 8, past, epoch), account(2, 8, past, epoch), account(3, 8, past, epoch),
 		account(4, 9, past, epoch), account(5, 8, newPause, epoch), cooling, account(7, 8, past, "old"), manual, a}
 	var calls atomic.Int32
-	s.verify = func(_ context.Context, acc *Account, _ string) groupDegradeOutcome {
+	s.verify = func(_ context.Context, acc *Account, _ string, actual GroupDegradeProfile) groupDegradeOutcome {
+		if actual != profile {
+			t.Errorf("recheck used %+v instead of %+v", actual, profile)
+		}
 		calls.Add(1)
 		switch acc.ID {
 		case 1:

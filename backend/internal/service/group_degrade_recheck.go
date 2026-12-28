@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"time"
 
@@ -34,6 +35,7 @@ func (d *degradeDocument) configureRecheck(old degradeDocument, now time.Time) {
 		p.IntervalMinutes == prev.IntervalMinutes && p.ConfirmRounds == prev.ConfirmRounds &&
 		p.Mode == prev.Mode && p.VerifyAnswer == prev.VerifyAnswer &&
 		p.AnswerQuestion == prev.AnswerQuestion && slices.Equal(p.Checks, prev.Checks) &&
+		maps.Equal(p.CheckProfiles, prev.CheckProfiles) &&
 		(old.RunID == "" || old.Trigger == groupDegradeRecheck) {
 		d.NextRunAt, d.Streaks = old.NextRunAt, old.Streaks
 	}

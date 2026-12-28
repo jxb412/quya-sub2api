@@ -22,11 +22,18 @@ export interface LiveCapability {
 }
 
 export type GroupDegradeCheckMethod = 'quick' | 'answer' | 'knowledge_date' | 'dingdong'
+export type GroupDegradeProfileMethod = Exclude<GroupDegradeCheckMethod, 'quick'>
+
+export interface GroupDegradeCheckProfile {
+  model: string
+  effort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+}
 
 export interface GroupDegradeCheckPolicy {
   enabled: boolean
-  mode: 'quick' | 'answer' | 'both' | 'custom'
+  mode: 'quick' | 'answer' | 'both' | 'custom' | 'profiled'
   checks?: GroupDegradeCheckMethod[]
+  check_profiles?: Partial<Record<GroupDegradeProfileMethod, GroupDegradeCheckProfile>>
   answer_question?: 'arithmetic' | 'bag'
   confirm_rounds: number
   interval_minutes: number

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -125,7 +126,7 @@ func TestGroupDegradeModesAndConfirmation(t *testing.T) {
 		probes.Add(1)
 		return groupDegradeOutcome{verdict: groupDegradeDegraded, usedWS: true}
 	}
-	s.verify = func(context.Context, *Account, string) groupDegradeOutcome {
+	s.verify = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
 		return groupDegradeOutcome{verdict: answer}
 	}
 	run := func(include bool) *GroupDegradeSummary {
@@ -192,7 +193,7 @@ func TestGroupDegradeBoth(t *testing.T) {
 				probes.Add(1)
 				return groupDegradeOutcome{verdict: tc.quick, usedWS: true, reason: "silent_model_rewrite", message: "模型异常"}
 			}
-			s.verify = func(context.Context, *Account, string) groupDegradeOutcome {
+			s.verify = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
 				answers.Add(1)
 				return groupDegradeOutcome{verdict: tc.answer, reason: "answer_wrong_twice"}
 			}
@@ -255,6 +256,56 @@ func TestGroupDegradeCustomSelection(t *testing.T) {
 	require.Empty(t, f.raw)
 }
 
+func TestGroupDegradeProfilePolicy(t *testing.T) {
+	ctx := t.Context()
+	s := newDegradeTestService(t, &degradeFakeDB{})
+	profile := GroupDegradeProfile{Model: "org/model:128k", Effort: "medium"}
+	p := GroupDegradePolicy{Mode: "profiled", Checks: []string{"quick"}, VerifyAnswer: true, ConfirmRounds: 2,
+		CheckProfiles: map[string]GroupDegradeProfile{"answer": profile}}
+	state, err := s.Update(ctx, 8, p)
+	require.NoError(t, err)
+	stored, err := s.Get(ctx, 8)
+	require.NoError(t, err)
+	require.Equal(t, state.Policy, stored.Policy)
+	require.Equal(t, profile, stored.Policy.CheckProfile("answer"))
+	s.probe = func(context.Context, *Account) groupDegradeOutcome {
+		return groupDegradeOutcome{verdict: groupDegradeDegraded}
+	}
+	s.verify = func(_ context.Context, _ *Account, key string, actual GroupDegradeProfile) groupDegradeOutcome {
+		require.Empty(t, key)
+		require.Equal(t, profile, actual)
+		return groupDegradeOutcome{verdict: groupDegradeNormal}
+	}
+	out, asked := s.checkAccount(ctx, &Account{}, stored.Policy, stored.Policy.selectedChecks())
+	require.True(t, asked)
+	require.Equal(t, groupDegradeNormal, out.verdict)
+	for _, bad := range []GroupDegradeProfile{
+		{Model: "", Effort: "low"}, {Model: "model", Effort: ""}, {Model: "model", Effort: "turbo"},
+		{Model: "a\nb", Effort: "low"}, {Model: strings.Repeat("a", 129), Effort: "high"},
+	} {
+		p.CheckProfiles["answer"] = bad
+		require.False(t, p.valid())
+	}
+	for _, key := range []string{"unknown", "quick", "knowledge_date", "dingdong"} {
+		p.CheckProfiles = map[string]GroupDegradeProfile{key: profile}
+		require.False(t, p.valid())
+	}
+	p.CheckProfiles = nil
+	require.False(t, p.valid())
+	p = stored.Policy
+	p.VerifyAnswer = false
+	require.False(t, p.valid())
+	p.Mode, p.Checks = "answer", nil
+	require.False(t, p.valid())
+	p.CheckProfiles = nil
+	_, err = s.Update(ctx, 8, p)
+	require.NoError(t, err)
+	reset, err := s.Get(ctx, 8)
+	require.NoError(t, err)
+	require.Empty(t, reset.Policy.CheckProfiles)
+	require.Equal(t, GroupDegradeProfile{Model: "gpt-6.3-astra", Effort: "low"}, reset.Policy.CheckProfile("answer"))
+}
+
 func TestGroupDegradeCustomRound(t *testing.T) {
 	ctx := t.Context()
 	f := &degradeFakeDB{rows: []Account{{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true}}}
@@ -268,11 +319,11 @@ func TestGroupDegradeCustomRound(t *testing.T) {
 		calls = append(calls, "quick")
 		return groupDegradeOutcome{verdict: groupDegradeInconclusive, usedWS: true}
 	}
-	s.verify = func(_ context.Context, _ *Account, key string) groupDegradeOutcome {
+	s.verify = func(_ context.Context, _ *Account, key string, _ GroupDegradeProfile) groupDegradeOutcome {
 		calls = append(calls, key)
 		return groupDegradeOutcome{verdict: groupDegradeNormal}
 	}
-	s.textProbe = func(_ context.Context, _ *Account, key string) groupDegradeOutcome {
+	s.textProbe = func(_ context.Context, _ *Account, key string, _ GroupDegradeProfile) groupDegradeOutcome {
 		calls = append(calls, key)
 		return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: key, message: "异常"}
 	}

@@ -37,7 +37,8 @@ func (h *GroupHandler) degradeID(c *gin.Context) (int64, bool) {
 }
 
 func decodeDegradeInput(c *gin.Context, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 2048))
+	// A policy may include 50 target IDs and up to three model overrides.
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
 	dec.DisallowUnknownFields()
 	return dec.Decode(v) == nil && dec.Decode(&struct{}{}) == io.EOF
 }
@@ -59,18 +60,19 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		return
 	}
 	var input struct {
-		EnableSyncOnReassign bool     `json:"enable_sync_on_reassign"`
-		RecheckMinutes       int      `json:"recheck_minutes"`
-		Mode                 string   `json:"mode"`
-		Checks               []string `json:"checks"`
-		AnswerQuestion       string   `json:"answer_question"`
-		ConfirmRounds        int      `json:"confirm_rounds"`
-		Enabled              *bool    `json:"enabled"`
-		Interval             *int     `json:"interval_minutes"`
-		VerifyAnswer         *bool    `json:"verify_answer"`
-		AutoPause            *bool    `json:"auto_pause"`
-		ReassignGroupIDs     []int64  `json:"reassign_group_ids"`
-		Revision             *int64   `json:"revision"`
+		EnableSyncOnReassign bool                                   `json:"enable_sync_on_reassign"`
+		RecheckMinutes       int                                    `json:"recheck_minutes"`
+		Mode                 string                                 `json:"mode"`
+		Checks               []string                               `json:"checks"`
+		CheckProfiles        map[string]service.GroupDegradeProfile `json:"check_profiles"`
+		AnswerQuestion       string                                 `json:"answer_question"`
+		ConfirmRounds        int                                    `json:"confirm_rounds"`
+		Enabled              *bool                                  `json:"enabled"`
+		Interval             *int                                   `json:"interval_minutes"`
+		VerifyAnswer         *bool                                  `json:"verify_answer"`
+		AutoPause            *bool                                  `json:"auto_pause"`
+		ReassignGroupIDs     []int64                                `json:"reassign_group_ids"`
+		Revision             *int64                                 `json:"revision"`
 	}
 	if !decodeDegradeInput(c, &input) || input.Enabled == nil || input.Interval == nil || input.VerifyAnswer == nil || input.AutoPause == nil || input.Revision == nil {
 		response.BadRequest(c, "请提交完整的分组检测策略")
@@ -81,6 +83,7 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		RecheckMinutes:       input.RecheckMinutes,
 		ReassignGroupIDs:     input.ReassignGroupIDs,
 		Checks:               input.Checks,
+		CheckProfiles:        input.CheckProfiles,
 		AnswerQuestion:       input.AnswerQuestion,
 		Mode:                 input.Mode, ConfirmRounds: input.ConfirmRounds, Enabled: *input.Enabled, VerifyAnswer: *input.VerifyAnswer, IntervalMinutes: *input.Interval, AutoPause: *input.AutoPause, Revision: *input.Revision,
 	})

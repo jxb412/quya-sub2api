@@ -24,14 +24,14 @@
           <fieldset class="space-y-2">
             <legend class="font-medium">{{ t('admin.groups.degradeCheck.mode') }}</legend>
             <div class="grid gap-2 sm:grid-cols-2">
-              <label v-for="(model, mode) in checkModels" :key="mode"
-                class="flex items-start gap-2 rounded-lg border p-2.5"
+              <label v-for="mode in checkOrder" :key="mode"
+                class="flex min-w-0 items-start gap-2 rounded-lg border p-2.5"
                 :class="draft.checks.includes(mode) ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/30' : 'border-gray-200 dark:border-dark-600'">
                 <input v-model="draft.checks" type="checkbox" name="degrade-mode" :value="mode"
                   class="mt-0.5 h-4 w-4 shrink-0 rounded text-primary-600" />
-                <span class="flex flex-col gap-0.5">
+                <span class="flex min-w-0 flex-col gap-0.5">
                   <span>{{ t(`admin.groups.degradeCheck.${mode}`) }}</span>
-                  <span class="text-xs text-gray-500 dark:text-gray-400">{{ model }}</span>
+                  <span class="break-all text-xs text-gray-500 dark:text-gray-400">{{ profileText(mode) }}</span>
                 </span>
               </label>
             </div>
@@ -47,8 +47,51 @@
             <label v-if="quickOnly" class="flex items-center gap-2">
               <input v-model="draft.verify_answer" type="checkbox" data-testid="degrade-verify-answer"
                 class="h-4 w-4 shrink-0 rounded text-primary-600" />
-              {{ t('admin.groups.degradeCheck.verifyAnswer', { model: checkModels.answer }) }}
+              <span class="[overflow-wrap:anywhere]">
+                {{ t('admin.groups.degradeCheck.verifyAnswer', { model: profileText('answer') }) }}
+              </span>
             </label>
+            <div v-if="activeProfiles.length" data-testid="degrade-check-profiles"
+              class="space-y-3 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+              <datalist id="degrade-model-options" hidden>
+                <option v-for="model in suggestedModels" :key="model" :value="model" />
+              </datalist>
+              <fieldset v-for="method in activeProfiles" :key="method" class="min-w-0 space-y-1.5"
+                :aria-labelledby="`degrade-profile-${method}`">
+                <div class="flex items-center justify-between gap-2">
+                  <span :id="`degrade-profile-${method}`" class="font-medium">
+                    {{ quickOnly ? t('admin.groups.degradeCheck.profileVerify') : t(`admin.groups.degradeCheck.${method}`) }}
+                  </span>
+                  <button type="button" :data-testid="`degrade-reset-${method}`"
+                    class="text-xs text-primary-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-primary-300"
+                    :disabled="isDefaultProfile(method)" @click="draft.check_profiles[method] = { ...defaultProfiles[method] }">
+                    {{ t('admin.groups.degradeCheck.profileReset') }}
+                  </button>
+                </div>
+                <div class="grid gap-2 min-[360px]:grid-cols-[minmax(0,1fr)_7rem]">
+                  <label class="min-w-0 text-xs">
+                    {{ t('admin.groups.degradeCheck.profileModel') }}
+                    <input v-model.trim="draft.check_profiles[method].model" type="search" list="degrade-model-options"
+                      :data-testid="`degrade-model-${method}`" autocomplete="off" spellcheck="false" required
+                      :aria-invalid="!validModel(method)" :aria-describedby="validModel(method) ? 'degrade-profile-hint' : `degrade-model-error-${method}`"
+                      class="input mt-1 px-2.5 py-1.5" />
+                  </label>
+                  <label class="text-xs">
+                    {{ t('admin.groups.degradeCheck.profileEffort') }}
+                    <select v-model="draft.check_profiles[method].effort" :data-testid="`degrade-effort-${method}`"
+                      class="input mt-1 px-2.5 py-1.5">
+                      <option v-for="effort in efforts" :key="effort" :value="effort">{{ effort }}</option>
+                    </select>
+                  </label>
+                </div>
+                <p v-if="!validModel(method)" :id="`degrade-model-error-${method}`" role="alert" class="text-xs text-red-600 dark:text-red-400">
+                  {{ t('admin.groups.degradeCheck.profileInvalidModel') }}
+                </p>
+              </fieldset>
+              <p id="degrade-profile-hint" class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+                {{ t('admin.groups.degradeCheck.profileHint') }}
+              </p>
+            </div>
             <div v-if="hasAnswer" class="flex flex-wrap items-center justify-between gap-2">
               <label for="degrade-answer-question" class="font-medium">{{ t('admin.groups.degradeCheck.answerQuestion') }}</label>
               <select id="degrade-answer-question" v-model="draft.answer_question" class="input max-w-xs" aria-describedby="degrade-answer-rules">
@@ -297,9 +340,13 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import type { GroupDegradeCheckMethod, GroupDegradeCheckPolicy, GroupDegradeCheckState } from '@/api/admin/groups'
+import type {
+  GroupDegradeCheckMethod, GroupDegradeCheckPolicy, GroupDegradeCheckProfile,
+  GroupDegradeCheckState, GroupDegradeProfileMethod
+} from '@/api/admin/groups'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { getModelsByPlatform } from '@/composables/useModelWhitelist'
 import type { AdminGroup } from '@/types'
 import { formatDateTime } from '@/utils/format'
 
@@ -307,13 +354,15 @@ const { t } = useI18n()
 const props = defineProps<{ group: AdminGroup }>()
 const emit = defineEmits<{ close: []; completed: [] }>()
 const counters = ['total', 'normal', 'pending', 'degraded', 'paused', 'inconclusive'] as const
-const checkModels = {
-  quick: 'gpt-6.2-astra',
-  answer: 'gpt-6.3-astra · low',
-  knowledge_date: 'gpt-6.3-astra · xhigh',
-  dingdong: 'gpt-6.3-astra · low'
-} satisfies Record<GroupDegradeCheckMethod, string>
-const checkOrder = Object.keys(checkModels) as GroupDegradeCheckMethod[]
+const defaultProfiles: Record<GroupDegradeProfileMethod, GroupDegradeCheckProfile> = {
+  answer: { model: 'gpt-6.3-astra', effort: 'low' },
+  knowledge_date: { model: 'gpt-6.3-astra', effort: 'xhigh' },
+  dingdong: { model: 'gpt-6.3-astra', effort: 'low' }
+}
+const profileMethods = Object.keys(defaultProfiles) as GroupDegradeProfileMethod[]
+const checkOrder: GroupDegradeCheckMethod[] = ['quick', ...profileMethods]
+const efforts: GroupDegradeCheckProfile['effort'][] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+const suggestedModels = getModelsByPlatform('openai').filter(model => /^gpt-[56]/.test(model))
 const actions = ['mark', 'pause', 'reassign'] as const
 type Operation = 'load' | 'save' | 'run' | 'poll'
 const pending = ref<Operation>()
@@ -321,22 +370,31 @@ const saved = ref(false)
 const error = ref('')
 const includePaused = ref(false)
 const state = ref<GroupDegradeCheckState>()
-type Draft = Omit<GroupDegradeCheckPolicy, 'mode' | 'checks' | 'answer_question' | 'revision' | 'auto_pause' | 'reassign_group_ids' | 'recheck_minutes'> & {
+type Draft = Omit<GroupDegradeCheckPolicy, 'mode' | 'checks' | 'check_profiles' | 'answer_question' | 'revision' | 'auto_pause' | 'reassign_group_ids' | 'recheck_minutes'> & {
   checks: GroupDegradeCheckMethod[]
+  check_profiles: typeof defaultProfiles
   answer_question: NonNullable<GroupDegradeCheckPolicy['answer_question']> | 'random'
   action: typeof actions[number]
 }
 function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
   const mode = policy?.mode ?? 'quick'
+  const checks: GroupDegradeCheckMethod[] = mode === 'custom' || mode === 'profiled'
+    ? [...(policy?.checks ?? [])] : mode === 'both' ? ['quick', 'answer'] : [mode]
+  const profiles = mode === 'profiled' ? policy?.check_profiles : undefined
   return {
     enabled: policy?.enabled ?? false,
-    checks: mode === 'custom' ? [...(policy?.checks ?? [])] : mode === 'both' ? ['quick', 'answer'] : [mode],
-    answer_question: mode === 'custom' ? policy?.answer_question ?? 'random' : 'random',
+    checks,
+    check_profiles: {
+      answer: { ...defaultProfiles.answer, ...profiles?.answer },
+      knowledge_date: { ...defaultProfiles.knowledge_date, ...profiles?.knowledge_date },
+      dingdong: { ...defaultProfiles.dingdong, ...profiles?.dingdong }
+    },
+    answer_question: checks.includes('answer') ? policy?.answer_question ?? 'random' : 'random',
     interval_minutes: policy?.interval_minutes ?? 0,
     confirm_rounds: policy?.confirm_rounds ?? 2,
     action: policy?.reassign_group_ids?.length ? 'reassign' : policy?.auto_pause ? 'pause' : 'mark',
     enable_sync_on_reassign: !!policy?.reassign_group_ids?.length && policy.enable_sync_on_reassign === true,
-    verify_answer: mode === 'quick' && !!policy?.verify_answer
+    verify_answer: checks.length === 1 && checks[0] === 'quick' && !!policy?.verify_answer
   }
 }
 const draft = ref(editablePolicy())
@@ -400,20 +458,44 @@ watch(() => state.value && draft.value.action === 'reassign' ? props.group.id : 
 const validMode = computed(() => draft.value.checks.length > 0)
 const quickOnly = computed(() => draft.value.checks.length === 1 && draft.value.checks[0] === 'quick')
 const hasAnswer = computed(() => draft.value.checks.includes('answer'))
+const activeProfiles = computed(() => profileMethods.filter(method =>
+  draft.value.checks.includes(method) || (method === 'answer' && quickOnly.value && draft.value.verify_answer)))
+
+function profileText(method: GroupDegradeCheckMethod) {
+  if (method === 'quick') return 'gpt-6.2-astra · minimal'
+  const { model, effort } = draft.value.check_profiles[method]
+  return `${model || '—'} · ${effort}`
+}
+function validModel(method: GroupDegradeProfileMethod) {
+  return /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(draft.value.check_profiles[method].model)
+}
+const validProfiles = computed(() => activeProfiles.value.every(method =>
+  validModel(method) && efforts.includes(draft.value.check_profiles[method].effort)))
+function matchesProfile(method: GroupDegradeProfileMethod, profile: GroupDegradeCheckProfile) {
+  const { model, effort } = draft.value.check_profiles[method]
+  return model === profile.model && effort === profile.effort
+}
+function isDefaultProfile(method: GroupDegradeProfileMethod) {
+  return matchesProfile(method, defaultProfiles[method])
+}
 
 // Keep the old wire format whenever it can express the selection.
-function methodSettings(): Pick<GroupDegradeCheckPolicy, 'mode' | 'checks' | 'answer_question' | 'verify_answer'> {
+function methodSettings(): Pick<GroupDegradeCheckPolicy, 'mode' | 'checks' | 'check_profiles' | 'answer_question' | 'verify_answer'> {
   const checks = checkOrder.filter(method => draft.value.checks.includes(method))
   const question = hasAnswer.value ? draft.value.answer_question : 'random'
-  if (question !== 'random' || checks.includes('knowledge_date') || checks.includes('dingdong')) {
+  const verify_answer = quickOnly.value && draft.value.verify_answer
+  const overrides = activeProfiles.value.filter(method => !isDefaultProfile(method))
+  if (overrides.length || question !== 'random' || checks.includes('knowledge_date') || checks.includes('dingdong')) {
+    const check_profiles = Object.fromEntries(overrides.map(method => [method, { ...draft.value.check_profiles[method] }]))
     return {
-      mode: 'custom', checks, verify_answer: false,
+      mode: overrides.length ? 'profiled' : 'custom', checks, verify_answer,
+      ...(overrides.length ? { check_profiles } : {}),
       ...(question === 'random' ? {} : { answer_question: question })
     }
   }
   return {
     mode: quickOnly.value ? 'quick' : checks.length === 1 ? 'answer' : 'both',
-    verify_answer: quickOnly.value && draft.value.verify_answer
+    verify_answer
   }
 }
 const last = computed(() => state.value?.status.last_run)
@@ -439,6 +521,7 @@ const dirty = computed(() => {
   }
   return (Object.keys(policy) as (keyof Draft)[]).some(key => {
     if (key === 'checks') return policy.checks.length !== draft.value.checks.length || policy.checks.some(check => !draft.value.checks.includes(check))
+    if (key === 'check_profiles') return activeProfiles.value.some(method => !matchesProfile(method, policy.check_profiles[method]))
     if (key === 'answer_question' && !hasAnswer.value) return false
     if (key === 'verify_answer' && !quickOnly.value) return false
     return policy[key] !== draft.value[key]
@@ -447,8 +530,9 @@ const dirty = computed(() => {
 const writing = computed(() => pending.value === 'save' || pending.value === 'run')
 const running = computed(() => state.value?.status.running || pending.value === 'run')
 const locked = computed(() => !!pending.value || !!error.value || running.value)
-const canSave = computed(() => !locked.value && dirty.value && validMode.value && validInterval.value && validRounds.value && validTargets.value && validRecheck.value)
-const canRun = computed(() => !locked.value && state.value?.policy.enabled && !dirty.value && validMode.value && validTargets.value && validRecheck.value)
+const ready = computed(() => !locked.value && validMode.value && validProfiles.value && validTargets.value && validRecheck.value)
+const canSave = computed(() => ready.value && dirty.value && validInterval.value && validRounds.value)
+const canRun = computed(() => ready.value && state.value?.policy.enabled && !dirty.value)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 

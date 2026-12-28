@@ -92,6 +92,7 @@ func TestGroupDegradeAnswerStream(t *testing.T) {
 
 type groupAnswerMock struct {
 	HTTPUpstream
+	profiles   []GroupDegradeProfile
 	t          *testing.T
 	turns      []string
 	calls      int
@@ -120,12 +121,15 @@ func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (
 	body, err := io.ReadAll(req.Body)
 	require.NoError(t, err)
 	doc := gjson.ParseBytes(body)
-	require.Equal(t, "gpt-6.3-astra", doc.Get("model").Str)
-	wantEffort := "low"
+	want := GroupDegradeProfile{Model: "gpt-6.3-astra", Effort: "low"}
 	if m.textPrompt == "你的知识库日期快速回答 不要查询资料" {
-		wantEffort = "xhigh"
+		want.Effort = "xhigh"
 	}
-	require.Equal(t, wantEffort, doc.Get("reasoning.effort").Str)
+	if len(m.profiles) > 0 {
+		want = m.profiles[m.calls-1]
+	}
+	require.Equal(t, want.Model, doc.Get("model").Str)
+	require.Equal(t, want.Effort, doc.Get("reasoning.effort").Str)
 	require.Equal(t, gjson.False, doc.Get("store").Type)
 	require.Equal(t, gjson.True, doc.Get("stream").Type)
 	require.False(t, doc.Get("tools").Exists())
@@ -139,6 +143,8 @@ func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (
 			require.NotContains(t, string(body), secret)
 		}
 		switch action {
+		case "unsupported":
+			return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(groupProbeUnsupported))}, nil
 		case "429":
 			return &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(groupAnswerStream("2024")))}, nil
 		case "timeout":
@@ -200,7 +206,7 @@ func TestGroupDegradeAnswerVerification(t *testing.T) {
 		t.Run(tc.actions, func(t *testing.T) {
 			mock := &groupAnswerMock{t: t, turns: strings.Fields(tc.actions)}
 			s := &OpenAIGatewayService{httpUpstream: mock}
-			out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "")
+			out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer))
 			require.Equal(t, len(mock.turns), mock.calls)
 			require.Equal(t, tc.verdict, out.verdict)
 			require.Equal(t, GroupDegradeAnswerMethod, out.method)
@@ -218,7 +224,7 @@ func TestGroupDegradeSingleQuestion(t *testing.T) {
 			t.Run(question+"_"+tc.action, func(t *testing.T) {
 				mock := &groupAnswerMock{t: t, question: question, turns: []string{tc.action}}
 				s := &OpenAIGatewayService{httpUpstream: mock}
-				out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), question)
+				out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), question, GroupDegradePolicy{}.CheckProfile(groupCheckAnswer))
 				require.Equal(t, 1, mock.calls)
 				require.Equal(t, tc.verdict, out.verdict)
 				if out.verdict == "degraded" {
@@ -229,9 +235,35 @@ func TestGroupDegradeSingleQuestion(t *testing.T) {
 	}
 	mock := &groupAnswerMock{t: t}
 	s := &OpenAIGatewayService{httpUpstream: mock}
-	require.Equal(t, "inconclusive", s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "invalid").verdict)
-	require.Equal(t, "inconclusive", s.probeGroupText(t.Context(), groupAnswerAccount(), "invalid").verdict)
+	require.Equal(t, "inconclusive", s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "invalid", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer)).verdict)
+	require.Equal(t, "inconclusive", s.probeGroupText(t.Context(), groupAnswerAccount(), "invalid", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer)).verdict)
 	require.Zero(t, mock.calls)
+}
+
+func TestGroupDegradeProfileRequests(t *testing.T) {
+	answer := GroupDegradeProfile{Model: "gpt-6.1-sol", Effort: "high"}
+	date := GroupDegradeProfile{Model: "provider/custom-model:v1", Effort: "medium"}
+	ding := GroupDegradeProfile{Model: "gpt-6-luna", Effort: "none"}
+	p := GroupDegradePolicy{Mode: "profiled", Checks: []string{"answer", "knowledge_date", "dingdong"},
+		CheckProfiles: map[string]GroupDegradeProfile{"answer": answer, "knowledge_date": date, "dingdong": ding}}
+	mock := &groupAnswerMock{t: t, profiles: []GroupDegradeProfile{answer, answer, date, ding},
+		turns: []string{"wrong", "correct", groupAnswerStream("2025"), groupAnswerStream("狗")}}
+	g := &OpenAIGatewayService{httpUpstream: mock}
+	s := &GroupDegradeService{verify: g.verifyGroupDegrade, textProbe: func(ctx context.Context, a *Account, key string, profile GroupDegradeProfile) groupDegradeOutcome {
+		mock.textPrompt = map[string]string{"knowledge_date": "你的知识库日期快速回答 不要查询资料", "dingdong": "叮咚鸡"}[key]
+		return g.probeGroupText(ctx, a, key, profile)
+	}}
+	out, _ := s.checkAccount(t.Context(), groupAnswerAccount(), p, p.selectedChecks())
+	require.Equal(t, 4, mock.calls)
+	require.Equal(t, "knowledge_date_old", out.reason)
+	require.Equal(t, groupDegradeDegraded, out.verdict)
+	require.NotContains(t, out.message, "叮咚鸡")
+	mock = &groupAnswerMock{t: t, textPrompt: "叮咚鸡", profiles: []GroupDegradeProfile{ding}, turns: []string{"unsupported"}}
+	g.httpUpstream = mock
+	out = g.probeGroupText(t.Context(), groupAnswerAccount(), "dingdong", ding)
+	require.Equal(t, groupDegradeInconclusive, out.verdict)
+	require.Equal(t, "oauth_none_dingdong", out.method)
+	require.Equal(t, 1, mock.calls)
 }
 
 func TestGroupDegradeText(t *testing.T) {
@@ -267,7 +299,7 @@ func TestGroupDegradeText(t *testing.T) {
 			if tc.prompt == date {
 				check = "knowledge_date"
 			}
-			out := s.probeGroupText(t.Context(), groupAnswerAccount(), check)
+			out := s.probeGroupText(t.Context(), groupAnswerAccount(), check, GroupDegradePolicy{}.CheckProfile(check))
 			require.Equal(t, 1, mock.calls)
 			require.Equal(t, tc.verdict, out.verdict)
 			if tc.prompt == date {

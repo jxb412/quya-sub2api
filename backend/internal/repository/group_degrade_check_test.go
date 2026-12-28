@@ -117,6 +117,24 @@ func TestGroupDegradePostgresCustomMarker(t *testing.T) {
 	}
 }
 
+func TestGroupDegradePostgresProfileMarker(t *testing.T) {
+	db, r, guard := groupDegradePostgres(t)
+	const policy = `{"mode":"profiled","enabled":true,"revision":2,"checks":["quick","knowledge_date","dingdong"],
+		"check_profiles":{"dingdong":{"model":"gpt-6-luna","effort":"high"}}}`
+	_, err := db.Exec(`UPDATE settings SET value=jsonb_set(value::jsonb,'{policy}',$1::jsonb)::text WHERE key=$2`,
+		policy, service.GroupDegradePrefix+"20")
+	require.NoError(t, err)
+	_, err = r.ApplyGroupDegradeResult(t.Context(), groupDegradeSnapshot(t, db, 1), 20, guard, service.GroupDegradeResult{Method: "oauth_combined"})
+	require.NoError(t, err)
+	marker := groupDegradeSnapshot(t, db, 1).Extra["fast_degrade_check"].(map[string]any)
+	require.Equal(t, "gpt-6.2-astra", marker["probe_model"])
+	require.Equal(t, map[string]any{
+		"quick":          map[string]any{"model": "gpt-6.2-astra", "effort": "minimal"},
+		"knowledge_date": map[string]any{"model": "gpt-6.3-astra", "effort": "xhigh"},
+		"dingdong":       map[string]any{"model": "gpt-6-luna", "effort": "high"},
+	}, marker["check_profiles"])
+}
+
 func TestGroupDegradePostgresPauseAndHistory(t *testing.T) {
 	db, r, guard := groupDegradePostgres(t)
 	ctx := t.Context()

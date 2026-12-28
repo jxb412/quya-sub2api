@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -298,6 +299,28 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		"probe_model": service.GroupDegradeProbeModel, "auto_paused": pause,
 	}
 	switch {
+	case state.Policy.Mode == "profiled":
+		// Use the locked policy that authorized this verdict. A quick check
+		// that passed never ran the optional follow-up questions.
+		checks := state.Policy.Checks
+		if len(checks) == 0 {
+			return false, service.ErrGroupDegradeStale
+		}
+		if state.Policy.VerifyAnswer && strings.HasSuffix(result.Method, "_questions") {
+			checks = []string{"quick", "answer"}
+		}
+		profiles := make(map[string]service.GroupDegradeProfile, len(checks))
+		for _, key := range checks {
+			profiles[key] = state.Policy.CheckProfile(key)
+		}
+		marker["checks"], marker["check_profiles"] = checks, profiles
+		marker["probe_model"] = profiles[checks[0]].Model
+		if state.Policy.AnswerQuestion != "" {
+			marker["answer_question"] = state.Policy.AnswerQuestion
+		}
+		if checks[0] == "quick" && len(checks) > 1 {
+			marker["answer_model"] = profiles[checks[1]].Model
+		}
 	case state.Policy.Mode == "custom":
 		marker["checks"] = state.Policy.Checks
 		if state.Policy.AnswerQuestion != "" {

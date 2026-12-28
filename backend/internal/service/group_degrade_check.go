@@ -58,18 +58,19 @@ type GroupDegradeInterceptionStats struct {
 }
 
 type GroupDegradePolicy struct {
-	EnableSyncOnReassign bool     `json:"enable_sync_on_reassign,omitempty"`
-	RecheckMinutes       int      `json:"recheck_minutes,omitempty"`
-	ReassignGroupIDs     []int64  `json:"reassign_group_ids,omitempty"`
-	Mode                 string   `json:"mode"`
-	Checks               []string `json:"checks,omitempty"`
-	AnswerQuestion       string   `json:"answer_question,omitempty"`
-	ConfirmRounds        int      `json:"confirm_rounds"`
-	Enabled              bool     `json:"enabled"`
-	IntervalMinutes      int      `json:"interval_minutes"`
-	AutoPause            bool     `json:"auto_pause"`
-	VerifyAnswer         bool     `json:"verify_answer"`
-	Revision             int64    `json:"revision"`
+	EnableSyncOnReassign bool                           `json:"enable_sync_on_reassign,omitempty"`
+	RecheckMinutes       int                            `json:"recheck_minutes,omitempty"`
+	ReassignGroupIDs     []int64                        `json:"reassign_group_ids,omitempty"`
+	Mode                 string                         `json:"mode"`
+	Checks               []string                       `json:"checks,omitempty"`
+	CheckProfiles        map[string]GroupDegradeProfile `json:"check_profiles,omitempty"`
+	AnswerQuestion       string                         `json:"answer_question,omitempty"`
+	ConfirmRounds        int                            `json:"confirm_rounds"`
+	Enabled              bool                           `json:"enabled"`
+	IntervalMinutes      int                            `json:"interval_minutes"`
+	AutoPause            bool                           `json:"auto_pause"`
+	VerifyAnswer         bool                           `json:"verify_answer"`
+	Revision             int64                          `json:"revision"`
 }
 
 type GroupDegradeItem struct {
@@ -178,8 +179,8 @@ type GroupDegradeService struct {
 	accounts  degradeAccountStore
 	settings  degradeSettings
 	groups    GroupRepository
-	verify    func(context.Context, *Account, string) groupDegradeOutcome
-	textProbe func(context.Context, *Account, string) groupDegradeOutcome
+	verify    func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome
+	textProbe func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome
 	probe     func(context.Context, *Account) groupDegradeOutcome
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -290,7 +291,10 @@ func (s *GroupDegradeService) load(ctx context.Context, id int64) (degradeDocume
 // Keep the old wire representation for existing policies. An older server
 // must reject a new selection rather than silently run only part of it.
 func (p GroupDegradePolicy) selectedChecks() []string {
-	if p.Mode != "custom" {
+	if !p.validProfiles() {
+		return nil
+	}
+	if p.Mode != "custom" && p.Mode != "profiled" {
 		if len(p.Checks) != 0 || p.AnswerQuestion != "" || (p.VerifyAnswer && p.Mode != groupCheckQuick) {
 			return nil
 		}
@@ -303,7 +307,10 @@ func (p GroupDegradePolicy) selectedChecks() []string {
 			return nil
 		}
 	}
-	if p.VerifyAnswer || len(p.Checks) == 0 || len(p.Checks) > 4 {
+	if len(p.Checks) == 0 || len(p.Checks) > 4 {
+		return nil
+	}
+	if p.VerifyAnswer && (p.Mode != "profiled" || len(p.Checks) != 1 || p.Checks[0] != groupCheckQuick) {
 		return nil
 	}
 	if p.AnswerQuestion != "" {
@@ -311,7 +318,7 @@ func (p GroupDegradePolicy) selectedChecks() []string {
 			!slices.Contains(p.Checks, groupCheckAnswer) {
 			return nil
 		}
-	} else if !slices.Contains(p.Checks, groupCheckKnowledgeDate) && !slices.Contains(p.Checks, groupCheckDingdong) {
+	} else if p.Mode == "custom" && !slices.Contains(p.Checks, groupCheckKnowledgeDate) && !slices.Contains(p.Checks, groupCheckDingdong) {
 		return nil
 	}
 	ordered := make([]string, 0, len(p.Checks))
@@ -442,13 +449,16 @@ func (s *GroupDegradeService) Get(ctx context.Context, id int64) (*GroupDegradeS
 }
 
 func (s *GroupDegradeService) Update(ctx context.Context, id int64, p GroupDegradePolicy) (*GroupDegradeState, error) {
+	if !p.validProfiles() {
+		return nil, infraerrors.BadRequest("GROUP_DEGRADE_PROFILE", "请检查已选答题项的模型名称和推理档位，快检使用固定配置")
+	}
 	if !p.validRecheck() {
 		return nil, infraerrors.BadRequest("GROUP_DEGRADE_RECHECK", "暂停复检仅支持自动暂停，间隔为 1–1440 分钟，0 表示关闭")
 	}
 	if !p.valid() || p.Revision >= maxDegradeRevision {
 		return nil, errDegradeInvalid
 	}
-	if p.Mode == "custom" {
+	if p.Mode == "custom" || p.Mode == "profiled" {
 		p.Checks = p.selectedChecks()
 	}
 	d, prev, err := s.load(ctx, id)
@@ -619,16 +629,16 @@ func (s *GroupDegradeService) checkAccount(ctx context.Context, a *Account, p Gr
 			out = s.probe(ctx, a)
 			if p.VerifyAnswer && out.verdict == groupDegradeDegraded && ctx.Err() == nil {
 				// Legacy confirmation replaces the quick verdict.
-				answer := s.verify(ctx, a, "")
+				answer := s.verify(ctx, a, "", p.CheckProfile(groupCheckAnswer))
 				answer.usedWS = out.usedWS
 				return answer, true
 			}
 		case groupCheckAnswer:
 			asked = true
-			out = s.verify(ctx, a, p.AnswerQuestion)
+			out = s.verify(ctx, a, p.AnswerQuestion, p.CheckProfile(key))
 		case groupCheckKnowledgeDate, groupCheckDingdong:
 			asked = true
-			out = s.textProbe(ctx, a, key)
+			out = s.textProbe(ctx, a, key, p.CheckProfile(key))
 		default:
 			return groupProbeUnknown("unknown_check"), asked
 		}
