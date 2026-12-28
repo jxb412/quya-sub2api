@@ -18,3 +18,7 @@
 路径：[表单](../../../frontend/src/components/admin/group/GroupDegradeCheckModal.vue)、[设置接口](../../../backend/internal/handler/admin/group_degrade_check.go)、[策略](../../../backend/internal/service/group_degrade_check.go)、[答题](../../../backend/internal/service/group_degrade_answer.go)、[复检](../../../backend/internal/service/group_degrade_recheck.go)、[标记](../../../backend/internal/repository/group_degrade_check.go)。
 
 本地验证：Go TestGroupDegrade、隔离 PostgreSQL 13 项、前端 40 项、类型与 ESLint、模拟管理员桌面与移动端保存回显通过。判定使用合成响应验证，不能据此推断实际模型身份或总体准确率。
+
+应用提交 `8fe742ca88fb` 已推送。[CI](https://github.com/jxb412/quya-sub2api/actions/runs/52263794361)、[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/52263794186)、[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/52263867797) 均通过。版本 `0.4.56-quya.1-ctxpool.8fe742ca88fb`，镜像摘要 `sha256:997c066e5dc8ae7efc692260577ff790fb27f06af056d02089bd5223cc0a53dd`。
+
+测试服实际镜像已验证页面资源及隔离 API：28 种新增组合保存回读成功，18 种无效配置被拒绝。转组、暂停复检、手动排除非 OAuth 账号、切回旧模式、TEAM、GPT Usage、Luna、Zstd 与余额提醒验收通过，临时资源已清理。三台正式服已逐台升级，健康检查通过，两个公网入口均返回新版。主备库迁移账本、WS 配置、既有两份分组策略均未变化。
