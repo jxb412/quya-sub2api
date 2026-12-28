@@ -3,7 +3,7 @@
     <div class="space-y-4 text-sm text-gray-700 dark:text-gray-200">
       <div class="flex items-center justify-between gap-3">
         <strong class="break-all text-base text-gray-900 dark:text-white">{{ group.name }}</strong>
-        <span class="badge badge-primary shrink-0">OAuth · gpt-6.2-astra</span>
+        <span class="badge badge-primary shrink-0">OpenAI OAuth</span>
       </div>
       <p class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
         {{ t('admin.groups.degradeCheck.description') }}
@@ -24,24 +24,28 @@
           <fieldset class="space-y-2">
             <legend class="font-medium">{{ t('admin.groups.degradeCheck.mode') }}</legend>
             <div class="flex flex-wrap gap-x-5 gap-y-2">
-              <label v-for="mode in modes" :key="mode" class="flex items-center gap-2">
-                <input type="radio" name="degrade-mode" :value="mode" :checked="draft.mode === mode"
-                  @change="selectMode(mode)" />
+              <label v-for="(model, mode) in checkModels" :key="mode" class="flex items-center gap-2">
+                <input v-model="draft[mode]" type="checkbox" name="degrade-mode" :value="mode"
+                  class="h-4 w-4 rounded text-primary-600" @change="draft.verify_answer = false" />
                 {{ t(`admin.groups.degradeCheck.${mode}`) }}
+                <span class="badge badge-primary shrink-0">{{ model }}</span>
               </label>
             </div>
-            <template v-if="draft.mode === 'quick'">
-              <p class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-                {{ t('admin.groups.degradeCheck.quickHint') }}
-              </p>
-              <label class="flex items-center gap-2">
-                <input v-model="draft.verify_answer" type="checkbox" data-testid="degrade-verify-answer"
-                  class="h-4 w-4 rounded text-primary-600" />
-                {{ t('admin.groups.degradeCheck.verifyAnswer') }}
-              </label>
-            </template>
-            <p v-else class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.groups.degradeCheck.answerHint') }}</p>
-            <p v-if="draft.mode === 'answer' || draft.verify_answer" class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+            <p v-if="!draft.quick && !draft.answer" role="alert" class="text-xs text-red-600 dark:text-red-400">
+              {{ t('admin.groups.degradeCheck.selectMethod') }}
+            </p>
+            <p v-else-if="draft.quick && draft.answer" class="text-xs leading-relaxed text-primary-700 dark:text-primary-300">
+              {{ t('admin.groups.degradeCheck.bothHint') }}
+            </p>
+            <p v-else class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+              {{ t(draft.quick ? 'admin.groups.degradeCheck.quickHint' : 'admin.groups.degradeCheck.answerHint') }}
+            </p>
+            <label v-if="draft.quick && !draft.answer" class="flex items-center gap-2">
+              <input v-model="draft.verify_answer" type="checkbox" data-testid="degrade-verify-answer"
+                class="h-4 w-4 shrink-0 rounded text-primary-600" />
+              {{ t('admin.groups.degradeCheck.verifyAnswer', { model: checkModels.answer }) }}
+            </label>
+            <p v-if="draft.answer || draft.verify_answer" class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
               {{ t('admin.groups.degradeCheck.questionRules') }}
             </p>
           </fieldset>
@@ -286,7 +290,7 @@ const { t } = useI18n()
 const props = defineProps<{ group: AdminGroup }>()
 const emit = defineEmits<{ close: []; completed: [] }>()
 const counters = ['total', 'normal', 'pending', 'degraded', 'paused', 'inconclusive'] as const
-const modes = ['quick', 'answer'] as const
+const checkModels = { quick: 'gpt-6.2-astra', answer: 'gpt-6.3-astra' } as const
 const actions = ['mark', 'pause', 'reassign'] as const
 type Operation = 'load' | 'save' | 'run' | 'poll'
 const pending = ref<Operation>()
@@ -294,18 +298,22 @@ const saved = ref(false)
 const error = ref('')
 const includePaused = ref(false)
 const state = ref<GroupDegradeCheckState>()
-type Draft = Omit<GroupDegradeCheckPolicy, 'revision' | 'auto_pause' | 'reassign_group_ids' | 'recheck_minutes'> & {
+type Draft = Omit<GroupDegradeCheckPolicy, 'mode' | 'revision' | 'auto_pause' | 'reassign_group_ids' | 'recheck_minutes'> & {
+  quick: boolean
+  answer: boolean
   action: typeof actions[number]
 }
 function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
+  const mode = policy?.mode ?? 'quick'
   return {
     enabled: policy?.enabled ?? false,
-    mode: policy?.mode ?? 'quick',
+    quick: mode === 'quick' || mode === 'both',
+    answer: mode === 'answer' || mode === 'both',
     interval_minutes: policy?.interval_minutes ?? 0,
     confirm_rounds: policy?.confirm_rounds ?? 2,
     action: policy?.reassign_group_ids?.length ? 'reassign' : policy?.auto_pause ? 'pause' : 'mark',
     enable_sync_on_reassign: !!policy?.reassign_group_ids?.length && policy.enable_sync_on_reassign === true,
-    verify_answer: policy?.mode !== 'answer' && !!policy?.verify_answer
+    verify_answer: mode === 'quick' && !!policy?.verify_answer
   }
 }
 const draft = ref(editablePolicy())
@@ -366,10 +374,7 @@ watch(() => state.value && draft.value.action === 'reassign' ? props.group.id : 
   })
 })
 
-function selectMode(mode: Draft['mode']) {
-  draft.value.mode = mode
-  if (mode === 'answer') draft.value.verify_answer = false
-}
+const validMode = computed(() => draft.value.quick || draft.value.answer)
 const last = computed(() => state.value?.status.last_run)
 const lastRecheck = computed(() => state.value?.status.last_recheck)
 const validInterval = computed(() => {
@@ -396,8 +401,8 @@ const dirty = computed(() => {
 const writing = computed(() => pending.value === 'save' || pending.value === 'run')
 const running = computed(() => state.value?.status.running || pending.value === 'run')
 const locked = computed(() => !!pending.value || !!error.value || running.value)
-const canSave = computed(() => !locked.value && dirty.value && validInterval.value && validRounds.value && validTargets.value && validRecheck.value)
-const canRun = computed(() => !locked.value && state.value?.policy.enabled && !dirty.value && validTargets.value && validRecheck.value)
+const canSave = computed(() => !locked.value && dirty.value && validMode.value && validInterval.value && validRounds.value && validTargets.value && validRecheck.value)
+const canRun = computed(() => !locked.value && state.value?.policy.enabled && !dirty.value && validMode.value && validTargets.value && validRecheck.value)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -418,9 +423,10 @@ async function request(operation: Operation) {
     const api = adminAPI.groups
     let value: GroupDegradeCheckState
     if (operation === 'save' && revision !== undefined) {
-      const { action, ...settings } = draft.value
+      const { action, quick, answer, ...settings } = draft.value
       const policy: GroupDegradeCheckPolicy = {
         ...settings, revision, auto_pause: action === 'pause',
+        mode: quick && answer ? 'both' : answer ? 'answer' : 'quick',
         recheck_minutes: hasRecheck.value ? recheckMinutes.value : 0
       }
       if (action === 'reassign') policy.reassign_group_ids = [...targetIDs.value]

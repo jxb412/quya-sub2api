@@ -28,6 +28,7 @@ func TestGroupDegradeProbeClassifier(t *testing.T) {
 		body, verdict, reason string
 	}{
 		{"supported", 400, groupProbeUnsupported, "normal", "oauth_minimal_normal"},
+		{"implicit effort", 400, strings.Replace(groupProbeUnsupported, "reasoning.effort", "", 1), "normal", "oauth_minimal_normal"},
 		{"none", 400, none, "degraded", "oauth_minimal_none_supported"},
 		{"only other parameter", 400, strings.Replace(none, "reasoning.effort", "foo", 1), "inconclusive", ""},
 		{"unknown choices", 400, strings.Replace(none, "'max'", "'never-seen'", 1), "inconclusive", ""},
@@ -45,6 +46,7 @@ func TestGroupDegradeProbeClassifier(t *testing.T) {
 		{"created", 200, created("gpt-6.2-astra"), "degraded", "oauth_minimal_accepted"},
 		{"alias", 200, created("gpt-6.2-astra-2026-11-01"), "degraded", "oauth_minimal_accepted"},
 		{"rewrite", 200, created("gpt-6-luna"), "degraded", "silent_model_rewrite"},
+		{"answer model rewrite", 200, created("gpt-6.3-astra"), "degraded", "silent_model_rewrite"},
 		{"error frame", 200, sse("{\"type\":\"error\"," + groupProbeUnsupported[1:]), "normal", "oauth_minimal_normal"},
 		{"failed", 200, sse("{\"type\":\"response.failed\",\"response\":" + none + "}"), "degraded", "oauth_minimal_none_supported"},
 		{"rate disguised", 200, sse("{\"type\":\"error\",\"status\":429," + none[1:]), "inconclusive", ""},

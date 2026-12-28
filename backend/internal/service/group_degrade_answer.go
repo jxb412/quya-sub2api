@@ -15,63 +15,86 @@ import (
 )
 
 const (
-	groupAnswerMethod   = "oauth_low_arithmetic"
-	groupAnswerMaxBytes = 256 << 10
+	GroupDegradeAnswerModel  = "gpt-6.3-astra"
+	GroupDegradeAnswerMethod = "oauth_low_questions"
+	groupAnswerMaxBytes      = 256 << 10
+	groupArithmeticTimeout   = 12 * time.Second
+	groupBagTimeout          = 45 * time.Second
 )
 
-// Two disjoint box-count ranges guarantee a fresh question after a miss.
-// Every generated problem has positive inventory, a nonempty proper subset
-// of recipients and an exact integer solution; leftovers are never shared.
-func newGroupQuestion(round int) monitorChallenge {
-	boxes := randIntInRange(11, 25) + 15*round
-	perBox, loose := randIntInRange(13, 29), randIntInRange(1, 11)
-	removed, people := randIntInRange(4, 40), randIntInRange(6, 13)
-	return groupQuestion(boxes, perBox, loose, removed, people, randIntInRange(2, people-1))
+type groupCheckQuestion struct {
+	Prompt, Expected string
+	timeout          time.Duration
 }
 
-func groupQuestion(boxes, perBox, loose, removed, people, subset int) monitorChallenge {
+// Use each template at most once per account per round. Randomize which
+// goes first so both can be asked even when the first answer is correct.
+func newGroupQuestions() [2]groupCheckQuestion {
+	var questions [2]groupCheckQuestion
+	boxIndex := randIntInRange(0, 1)
+	boxes := randIntInRange(11, 25) + 15*boxIndex
+	perBox, loose := randIntInRange(13, 29), randIntInRange(1, 11)
+	removed, people := randIntInRange(4, 40), randIntInRange(6, 13)
+	questions[boxIndex] = groupQuestion(boxes, perBox, loose, removed, people, randIntInRange(2, people-1))
+	questions[1-boxIndex] = groupBagQuestion()
+	return questions
+}
+
+func groupBagQuestion() groupCheckQuestion {
+	// 12 stars guarantee both flavors and 9 circles guarantee at least one.
+	// With only 20, drawing watermelon, then apple, then peach within each
+	// shape can always leave one side all watermelon or both without peach.
+	return groupCheckQuestion{
+		timeout: groupBagTimeout,
+		Prompt: "一个黑袋子里有三种口味（苹果、桃子、西瓜）、两种形状（圆形、五角星形）的糖果。圆形：苹果7颗、桃子9颗、西瓜8颗；五角星形：苹果7颗、桃子6颗、西瓜4颗。" +
+			"每次可凭手感任选一种形状取出一颗，取出前不能辨别口味，取出后不放回。最少取出多少颗糖果，才能保证手中同时拥有两颗形状不同、一颗苹果味、另一颗桃子味的糖果？圆形苹果配星形桃子或圆形桃子配星形苹果均可。",
+		Expected: "21",
+	}
+}
+
+func groupQuestion(boxes, perBox, loose, removed, people, subset int) groupCheckQuestion {
 	each := (boxes*perBox + loose - removed) / people
-	return monitorChallenge{
+	return groupCheckQuestion{
+		timeout:  groupArithmeticTimeout,
 		Prompt:   fmt.Sprintf("有%d箱糖，每箱%d颗，另有%d颗散糖。先取走%d颗，再把剩余的糖尽可能多地平均分给%d个人。每人分得相同的整数颗糖，不足再分一轮的余数留存。请问其中%d个人一共分得多少颗糖？", boxes, perBox, loose, removed, people, subset),
 		Expected: strconv.Itoa(each * subset),
 	}
 }
 
 func (s *OpenAIGatewayService) verifyGroupDegrade(ctx context.Context, account *Account) groupDegradeOutcome {
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, groupArithmeticTimeout+groupBagTimeout+3*time.Second)
 	defer cancel()
-	unknown := groupDegradeOutcome{verdict: groupDegradeInconclusive, method: groupAnswerMethod, reason: "answer_uncertain", message: "答题复核未获得明确结果，未暂停账号"}
+	unknown := groupDegradeOutcome{verdict: groupDegradeInconclusive, method: GroupDegradeAnswerMethod, reason: "answer_uncertain", message: "答题未获得明确结果"}
 	account, token, reason := s.prepareGroupProbe(ctx, account)
 	if reason != "" {
 		unknown.reason = reason
 		return unknown
 	}
-	for round := 0; round < 2; round++ {
-		q := newGroupQuestion(round)
-		answer, ok := s.groupDegradeAnswer(ctx, account, token, q.Prompt)
+	for _, q := range newGroupQuestions() {
+		answer, ok := s.groupDegradeAnswer(ctx, account, token, q)
 		if !ok || ctx.Err() != nil {
 			return unknown
 		}
 		if answer == q.Expected {
-			return groupDegradeOutcome{verdict: groupDegradeNormal, reason: "answer_correct", message: "答题复核通过", method: groupAnswerMethod}
+			return groupDegradeOutcome{verdict: groupDegradeNormal, reason: "answer_correct", message: "答题通过", method: GroupDegradeAnswerMethod}
 		}
 	}
-	return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "answer_wrong_twice", message: "答题复核连续两道题回答错误", method: groupAnswerMethod}
+	return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "answer_wrong_twice", message: "连续两道题回答错误", method: GroupDegradeAnswerMethod}
 }
 
 // Direct diagnostic path only. Neither a model judge nor a customer billing,
 // failover or scheduling chain is involved. The provider may meter each turn.
-func (s *OpenAIGatewayService) groupDegradeAnswer(ctx context.Context, account *Account, token, prompt string) (string, bool) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+func (s *OpenAIGatewayService) groupDegradeAnswer(ctx context.Context, account *Account, token string, question groupCheckQuestion) (string, bool) {
+	ctx, cancel := context.WithTimeout(ctx, question.timeout)
 	defer cancel()
 	if ctx.Err() != nil {
 		return "", false
 	}
 	body, err := json.Marshal(map[string]any{
-		"model": groupDegradeProbeModel, "stream": true, "store": false,
+		"model": GroupDegradeAnswerModel, "stream": true, "store": false,
 		"reasoning":    map[string]string{"effort": "low"},
 		"instructions": "请计算题目的答案，只返回一个十进制整数，不要写单位、标点、解释或计算过程。",
-		"input":        []any{map[string]any{"type": "message", "role": "user", "content": []any{map[string]string{"type": "input_text", "text": prompt}}}},
+		"input":        []any{map[string]any{"type": "message", "role": "user", "content": []any{map[string]string{"type": "input_text", "text": question.Prompt}}}},
 	})
 	if err != nil {
 		return "", false

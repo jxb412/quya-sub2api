@@ -295,7 +295,14 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		"status": "normal", "degraded": result.Degraded, "group_id": groupID,
 		"method": result.Method, "reason": result.Reason, "message": result.Message,
 		"checked_at": checked, "trigger": state.Trigger, "probe_started_at": state.StartedAt,
-		"probe_model": "gpt-6.2-astra", "auto_paused": pause,
+		"probe_model": service.GroupDegradeProbeModel, "auto_paused": pause,
+	}
+	switch {
+	case state.Policy.Mode == "both":
+		marker["answer_model"] = service.GroupDegradeAnswerModel
+	case state.Policy.Mode == "answer" || result.Method == service.GroupDegradeAnswerMethod:
+		// Quick confirmation can also pass without entering the answer check.
+		marker["probe_model"] = service.GroupDegradeAnswerModel
 	}
 	if result.Degraded {
 		marker["status"] = "degraded"

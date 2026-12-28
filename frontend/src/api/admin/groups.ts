@@ -23,7 +23,7 @@ export interface LiveCapability {
 
 export interface GroupDegradeCheckPolicy {
   enabled: boolean
-  mode: 'quick' | 'answer'
+  mode: 'quick' | 'answer' | 'both'
   confirm_rounds: number
   interval_minutes: number
   auto_pause: boolean

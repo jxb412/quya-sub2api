@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	groupDegradeProbeModel   = "gpt-6.2-astra"
-	groupDegradeProbeBody    = `{"model":"` + groupDegradeProbeModel + `","instructions":"OK","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"1"}]}],"reasoning":{"effort":"minimal"},"stream":true,"store":false}`
+	// GroupDegradeProbeModel identifies the calibrated fast-check model.
+	GroupDegradeProbeModel   = "gpt-6.2-astra"
+	groupDegradeProbeBody    = `{"model":"` + GroupDegradeProbeModel + `","instructions":"OK","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"1"}]}],"reasoning":{"effort":"minimal"},"stream":true,"store":false}`
 	groupDegradeNormal       = "normal"
 	groupDegradeDegraded     = "degraded"
 	groupDegradeInconclusive = "inconclusive"
@@ -85,7 +86,7 @@ func (s *OpenAIGatewayService) probeGroupDegrade(ctx context.Context, account *A
 		!explicitOpenAIHTTPWSCtxPool(account) ||
 		s.getOpenAIWSProtocolResolver().Resolve(account).Transport != OpenAIUpstreamTransportResponsesWebsocketV2 ||
 		(s.pluginManager != nil && s.pluginManager.ShouldRouteOpenAIOAuth(account)) ||
-		s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, groupDegradeProbeModel) != APIProtocolResponses {
+		s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, GroupDegradeProbeModel) != APIProtocolResponses {
 		return out
 	}
 	ws, _ := s.groupDegradeAttempt(ctx, account, token, true)
@@ -297,9 +298,9 @@ func groupProbeClassifyJSON(status int, doc gjson.Result) groupDegradeOutcome {
 			if state := response.Get("status").Str; state != "" && state != "in_progress" && state != "completed" && state != "queued" {
 				return unknown
 			}
-			if actual != groupDegradeProbeModel {
-				_, err := time.Parse(time.DateOnly, strings.TrimPrefix(actual, groupDegradeProbeModel+"-"))
-				if !strings.HasPrefix(actual, groupDegradeProbeModel+"-") || err != nil {
+			if actual != GroupDegradeProbeModel {
+				_, err := time.Parse(time.DateOnly, strings.TrimPrefix(actual, GroupDegradeProbeModel+"-"))
+				if !strings.HasPrefix(actual, GroupDegradeProbeModel+"-") || err != nil {
 					return groupProbeAbnormal("silent_model_rewrite", "探测返回的模型与请求不符")
 				}
 			}
@@ -329,7 +330,7 @@ func groupProbeClassifyJSON(status int, doc gjson.Result) groupDegradeOutcome {
 		return unknown
 	}
 	message := strings.ToLower(upstreamErr.Get("message").Str)
-	implicitEffort := param == "" && strings.Contains(message, groupDegradeProbeModel) && strings.Contains(message, "'minimal'")
+	implicitEffort := param == "" && strings.Contains(message, GroupDegradeProbeModel) && strings.Contains(message, "'minimal'")
 	if param != "reasoning.effort" && !implicitEffort {
 		return unknown
 	}

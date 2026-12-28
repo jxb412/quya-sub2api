@@ -273,7 +273,8 @@ func (s *GroupDegradeService) load(ctx context.Context, id int64) (degradeDocume
 }
 
 func (p GroupDegradePolicy) valid() bool {
-	return p.validRecheck() && (p.Mode == "quick" || (p.Mode == "answer" && !p.VerifyAnswer)) && p.ConfirmRounds >= 1 && p.ConfirmRounds <= 10 &&
+	validMode := p.Mode == "quick" || ((p.Mode == "answer" || p.Mode == "both") && !p.VerifyAnswer)
+	return p.validRecheck() && validMode && p.ConfirmRounds >= 1 && p.ConfirmRounds <= 10 &&
 		p.IntervalMinutes >= 0 && p.IntervalMinutes <= 1440 && p.Revision >= 0 && p.Revision <= maxDegradeRevision
 }
 
@@ -547,6 +548,48 @@ func degradeEligible(a *Account, includePaused bool) bool {
 	return candidate.IsSchedulable()
 }
 
+// Evaluate once per account, including paused-account rechecks. The bool
+// counts accounts that entered the answer check, not individual questions.
+func (s *GroupDegradeService) checkAccount(ctx context.Context, a *Account, p GroupDegradePolicy) (groupDegradeOutcome, bool) {
+	if p.Mode == "answer" {
+		return s.verify(ctx, a), true
+	}
+	quick := s.probe(ctx, a)
+	if ctx.Err() != nil {
+		return quick, false
+	}
+	if p.Mode == "both" {
+		// Run serially to keep the existing per-account concurrency limit.
+		return combinedGroupDegradeOutcome(quick, s.verify(ctx, a)), true
+	}
+	if p.VerifyAnswer && quick.verdict == groupDegradeDegraded {
+		// Legacy opt-in confirmation: the answer replaces the quick verdict.
+		answer := s.verify(ctx, a)
+		answer.usedWS = quick.usedWS
+		return answer, true
+	}
+	return quick, false
+}
+
+func combinedGroupDegradeOutcome(quick, answer groupDegradeOutcome) groupDegradeOutcome {
+	out := groupDegradeOutcome{method: "oauth_minimal_and_answer", usedWS: quick.usedWS}
+	switch {
+	case quick.verdict == groupDegradeDegraded && answer.verdict == groupDegradeDegraded:
+		out.verdict, out.reason = groupDegradeDegraded, quick.reason
+		out.message = "快检：" + quick.message + "；独立答题：" + answer.message
+	case quick.verdict == groupDegradeDegraded:
+		out.verdict, out.reason, out.message = groupDegradeDegraded, quick.reason, "快检："+quick.message
+	case answer.verdict == groupDegradeDegraded:
+		out.verdict, out.reason, out.message = groupDegradeDegraded, answer.reason, "独立答题："+answer.message
+	case quick.verdict == groupDegradeNormal && answer.verdict == groupDegradeNormal:
+		out.verdict, out.reason, out.message = groupDegradeNormal, "both_normal", "快检和独立答题均通过"
+	default:
+		// A partial pass must never clear an existing marker or resume a pause.
+		out.verdict, out.reason, out.message = groupDegradeInconclusive, "both_uncertain", "快检或独立答题未获得明确结果"
+	}
+	return out
+}
+
 func (s *GroupDegradeService) check(ctx context.Context, id int64, d degradeDocument, includePaused bool) (*GroupDegradeSummary, error) {
 	db, stop := context.WithTimeout(ctx, 15*time.Second)
 	accounts, err := s.accounts.ListByGroup(db, id)
@@ -599,17 +642,7 @@ loop:
 			if ctx.Err() != nil {
 				return
 			}
-			var out groupDegradeOutcome
-			checked := d.Policy.Mode == "answer"
-			if !checked {
-				out = s.probe(ctx, a)
-				checked = out.verdict == groupDegradeDegraded && d.Policy.VerifyAnswer && ctx.Err() == nil
-			}
-			if checked {
-				fallback := out.usedWS
-				out = s.verify(ctx, a)
-				out.usedWS = fallback
-			}
+			out, checked := s.checkAccount(ctx, a, d.Policy)
 			paused := false
 			if ctx.Err() != nil {
 				return

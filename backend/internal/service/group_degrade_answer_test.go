@@ -21,12 +21,34 @@ func TestGroupDegradeAnswerArithmetic(t *testing.T) {
 	require.Equal(t, "84", groupQuestion(12, 18, 5, 21, 7, 3).Expected)
 	// 200 is exactly divisible by 8.
 	require.Equal(t, "125", groupQuestion(12, 18, 5, 21, 8, 5).Expected)
-	require.NotEqual(t, newGroupQuestion(0).Prompt, newGroupQuestion(1).Prompt)
+	questions := newGroupQuestions()
+	require.NotEqual(t, questions[0].Prompt, questions[1].Prompt)
+	require.Contains(t, questions[:], groupBagQuestion())
+}
+
+func TestGroupDegradeBagQuestion(t *testing.T) {
+	q := groupBagQuestion()
+	require.Equal(t, []string{"7", "9", "8", "7", "6", "4"}, regexp.MustCompile(`[0-9]+`).FindAllString(q.Prompt, -1))
+	require.Contains(t, q.Prompt, "任选一种形状")
+	require.Contains(t, q.Prompt, "不放回")
+	// A losing draw has only watermelon on one side, or lacks one
+	// required flavor entirely. Enumerate the guaranteed splits up to 21.
+	var splits [][2]int
+	for circles := 0; circles <= 21; circles++ {
+		for stars := 0; stars <= min(17, 21-circles); stars++ {
+			if circles <= 8 || stars <= 4 || (circles <= 15 && stars <= 11) || (circles <= 17 && stars <= 10) {
+				continue
+			}
+			splits = append(splits, [2]int{circles, stars})
+		}
+	}
+	require.Equal(t, [][2]int{{9, 12}}, splits)
+	require.Equal(t, "21", q.Expected)
 }
 
 func groupAnswerStream(answer string) string {
 	return fmt.Sprintf(`event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_synthetic","status":"completed","model":"gpt-6.2-astra","output":[{"type":"reasoning"},{"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":30,"output_tokens":5,"total_tokens":35,"output_tokens_details":{"reasoning_tokens":2}}}}
+data: {"type":"response.completed","response":{"id":"resp_synthetic","status":"completed","model":"gpt-6.3-astra","output":[{"type":"reasoning"},{"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":30,"output_tokens":5,"total_tokens":35,"output_tokens_details":{"reasoning_tokens":2}}}}
 
 `, answer)
 }
@@ -86,11 +108,10 @@ func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (
 	require.Nil(t, openAIHTTPWSAttemptFromContext(req.Context()))
 	deadline, ok := req.Context().Deadline()
 	require.True(t, ok)
-	require.LessOrEqual(t, time.Until(deadline), 12*time.Second)
 	body, err := io.ReadAll(req.Body)
 	require.NoError(t, err)
 	doc := gjson.ParseBytes(body)
-	require.Equal(t, "gpt-6.2-astra", doc.Get("model").Str)
+	require.Equal(t, "gpt-6.3-astra", doc.Get("model").Str)
 	require.Equal(t, "low", doc.Get("reasoning.effort").Str)
 	require.Equal(t, gjson.False, doc.Get("store").Type)
 	require.Equal(t, gjson.True, doc.Get("stream").Type)
@@ -102,13 +123,21 @@ func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (
 		v[i], err = strconv.Atoi(n)
 		require.NoError(t, err)
 	}
-	// Verify the expected result independently by distributing each full round.
-	inventory := v[0]*v[1] + v[2] - v[3]
-	require.Positive(t, v[4])
 	total := 0
-	for inventory >= v[4] {
-		inventory -= v[4]
-		total += v[5]
+	if strings.Contains(text, "黑袋子") {
+		require.LessOrEqual(t, time.Until(deadline), 45*time.Second)
+		require.Greater(t, time.Until(deadline), 40*time.Second)
+		require.Equal(t, [6]int{7, 9, 8, 7, 6, 4}, v)
+		total = 21
+	} else {
+		// Verify the expected result independently by distributing each full round.
+		require.LessOrEqual(t, time.Until(deadline), 12*time.Second)
+		inventory := v[0]*v[1] + v[2] - v[3]
+		require.Positive(t, v[4])
+		for inventory >= v[4] {
+			inventory -= v[4]
+			total += v[5]
+		}
 	}
 	status := 200
 	answer := strconv.Itoa(total)
@@ -143,7 +172,7 @@ func TestGroupDegradeAnswerVerification(t *testing.T) {
 			out := s.verifyGroupDegrade(context.Background(), account)
 			require.Equal(t, len(mock.turns), mock.calls)
 			require.Equal(t, tc.verdict, out.verdict)
-			require.Equal(t, groupAnswerMethod, out.method)
+			require.Equal(t, GroupDegradeAnswerMethod, out.method)
 			require.NotContains(t, out.message, "private")
 			require.False(t, out.usedWS)
 		})

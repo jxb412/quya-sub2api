@@ -162,6 +162,70 @@ func TestGroupDegradeModesAndConfirmation(t *testing.T) {
 	require.Equal(t, 1, r.Pending)
 }
 
+func TestGroupDegradeBoth(t *testing.T) {
+	ctx := t.Context()
+	p := GroupDegradePolicy{Enabled: true, Mode: "both", ConfirmRounds: 1, AutoPause: true}
+	for _, tc := range []struct{ quick, answer, want, reason string }{
+		{"normal", "normal", "normal", "both_normal"},
+		{"normal", "degraded", "degraded", "answer_wrong_twice"},
+		{"degraded", "normal", "degraded", "silent_model_rewrite"},
+		{"degraded", "degraded", "degraded", "silent_model_rewrite"},
+		{"inconclusive", "degraded", "degraded", "answer_wrong_twice"},
+		{"degraded", "inconclusive", "degraded", "silent_model_rewrite"},
+		{"normal", "inconclusive", "inconclusive", ""},
+		{"inconclusive", "normal", "inconclusive", ""},
+		{"inconclusive", "inconclusive", "inconclusive", ""},
+	} {
+		t.Run(tc.quick+"_"+tc.answer, func(t *testing.T) {
+			f := &degradeFakeDB{rows: []Account{{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true}}}
+			s := newDegradeTestService(t, f)
+			conflict := p
+			conflict.VerifyAnswer = true
+			_, err := s.Update(ctx, 8, conflict)
+			require.ErrorIs(t, err, errDegradeInvalid)
+			_, err = s.Update(ctx, 8, p)
+			require.NoError(t, err)
+			var probes, answers atomic.Int32
+			s.probe = func(context.Context, *Account) groupDegradeOutcome {
+				probes.Add(1)
+				return groupDegradeOutcome{verdict: tc.quick, usedWS: true, reason: "silent_model_rewrite", message: "模型异常"}
+			}
+			s.verify = func(context.Context, *Account) groupDegradeOutcome {
+				answers.Add(1)
+				return groupDegradeOutcome{verdict: tc.answer, reason: "answer_wrong_twice"}
+			}
+			_, err = s.Run(ctx, 8, 1, false)
+			require.NoError(t, err)
+			s.wg.Wait()
+			d, _, err := s.load(ctx, 8)
+			require.NoError(t, err)
+			r := d.LastRun
+			require.NotNil(t, r)
+			require.EqualValues(t, 1, probes.Load())
+			require.EqualValues(t, 1, answers.Load())
+			require.Equal(t, 1, r.Total)
+			require.Equal(t, 1, r.AnswerChecks)
+			require.Equal(t, 1, r.WSFallbacks)
+			require.Equal(t, 1, r.Normal+r.Inconclusive+r.Degraded)
+			if tc.want == "inconclusive" {
+				require.Equal(t, 1, r.Inconclusive)
+				require.Empty(t, f.applied)
+				return
+			}
+			require.Len(t, f.applied, 1)
+			require.Equal(t, tc.reason, f.applied[0].Reason)
+			require.Equal(t, tc.want == "degraded", f.applied[0].Degraded)
+			if tc.want == "degraded" {
+				require.Equal(t, 1, r.Paused)
+				require.Equal(t, 1, r.Degraded)
+			} else {
+				require.Equal(t, 1, r.Normal)
+				require.Zero(t, r.Paused)
+			}
+		})
+	}
+}
+
 func TestGroupDegradeMultipleReplicasAndStaleRun(t *testing.T) {
 	ctx := t.Context()
 	f := &degradeFakeDB{rows: []Account{{ID: 2, Status: StatusActive, Schedulable: true, Type: AccountTypeOAuth, Platform: PlatformOpenAI}}}

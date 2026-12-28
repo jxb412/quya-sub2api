@@ -67,6 +67,28 @@ func groupDegradeSnapshot(t *testing.T, db *sql.DB, id int64) *service.Account {
 	return a
 }
 
+func TestGroupDegradePostgresProbeModels(t *testing.T) {
+	db, r, guard := groupDegradePostgres(t)
+	ctx := t.Context()
+	for _, tc := range []struct{ mode, primary, answer string }{
+		{"answer", "gpt-6.3-astra", ""},
+		{"both", "gpt-6.2-astra", "gpt-6.3-astra"},
+		{"quick", "gpt-6.2-astra", ""},
+	} {
+		_, err := db.Exec(`UPDATE settings SET value=jsonb_set(value::jsonb,'{policy,mode}',to_jsonb($1::text))::text WHERE key=$2`, tc.mode, service.GroupDegradePrefix+"20")
+		require.NoError(t, err)
+		_, err = r.ApplyGroupDegradeResult(ctx, groupDegradeSnapshot(t, db, 1), 20, guard, service.GroupDegradeResult{})
+		require.NoError(t, err)
+		marker := groupDegradeSnapshot(t, db, 1).Extra["fast_degrade_check"].(map[string]any)
+		require.Equal(t, tc.primary, marker["probe_model"])
+		if tc.answer == "" {
+			require.NotContains(t, marker, "answer_model")
+		} else {
+			require.Equal(t, tc.answer, marker["answer_model"])
+		}
+	}
+}
+
 func TestGroupDegradePostgresPauseAndHistory(t *testing.T) {
 	db, r, guard := groupDegradePostgres(t)
 	ctx := t.Context()
@@ -90,6 +112,7 @@ func TestGroupDegradePostgresPauseAndHistory(t *testing.T) {
 	require.NotEmpty(t, m["paused_at"])
 	require.NotEmpty(t, m["degraded_since"])
 	require.Equal(t, "oauth_minimal", m["method"])
+	require.Equal(t, "gpt-6.2-astra", m["probe_model"])
 	// A settings form opened before the probe may omit all metadata. It
 	// cannot resume an account or erase the durable diagnosis on save.
 	staleEdit := *first
