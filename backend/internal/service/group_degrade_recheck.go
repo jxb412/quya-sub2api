@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"slices"
 	"time"
 
@@ -24,6 +23,25 @@ func (p GroupDegradePolicy) recheckDelay() time.Duration {
 	return time.Duration(p.RecheckMinutes) * time.Minute
 }
 
+// The UI omits default profiles, even when the API saved them explicitly.
+// Compare the checks that will run, including a quick probe's optional follow-up.
+func (p GroupDegradePolicy) sameProbes(prev GroupDegradePolicy) bool {
+	checks := p.selectedChecks()
+	if len(checks) == 0 || !slices.Equal(checks, prev.selectedChecks()) ||
+		p.VerifyAnswer != prev.VerifyAnswer || p.AnswerQuestion != prev.AnswerQuestion {
+		return false
+	}
+	if p.VerifyAnswer {
+		checks = append(checks, groupCheckAnswer)
+	}
+	for _, key := range checks {
+		if p.CheckProfile(key) != prev.CheckProfile(key) {
+			return false
+		}
+	}
+	return true
+}
+
 // Epoch identifies a continuous opt-in, not a policy revision. Changing the
 // interval preserves owned pauses; disabling and re-enabling never adopts them.
 func (d *degradeDocument) configureRecheck(old degradeDocument, now time.Time) {
@@ -33,9 +51,7 @@ func (d *degradeDocument) configureRecheck(old degradeDocument, now time.Time) {
 	p, prev := d.Policy, old.Policy
 	if p.RecheckMinutes != prev.RecheckMinutes && p.Enabled && prev.Enabled && p.AutoPause && prev.AutoPause &&
 		p.IntervalMinutes == prev.IntervalMinutes && p.ConfirmRounds == prev.ConfirmRounds &&
-		p.Mode == prev.Mode && p.VerifyAnswer == prev.VerifyAnswer &&
-		p.AnswerQuestion == prev.AnswerQuestion && slices.Equal(p.Checks, prev.Checks) &&
-		maps.Equal(p.CheckProfiles, prev.CheckProfiles) &&
+		p.sameProbes(prev) &&
 		(old.RunID == "" || old.Trigger == groupDegradeRecheck) {
 		d.NextRunAt, d.Streaks = old.NextRunAt, old.Streaks
 	}

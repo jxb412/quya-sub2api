@@ -114,6 +114,32 @@ func TestGroupDegradeCustomRecheck(t *testing.T) {
 	}
 }
 
+func TestGroupDegradeRecheckExplicitDefaults(t *testing.T) {
+	now := time.Now()
+	for _, mode := range []string{"answer", "quick"} {
+		old := degradeDocument{
+			Policy: GroupDegradePolicy{
+				Enabled: true, Mode: "profiled", Checks: []string{mode}, VerifyAnswer: mode == "quick",
+				CheckProfiles: map[string]GroupDegradeProfile{"answer": {Model: GroupDegradeAnswerModel, Effort: "low"}},
+				AutoPause:     true, ConfirmRounds: 2, IntervalMinutes: 5, RecheckMinutes: 7,
+			},
+			NextRunAt: &now, Streaks: map[int64]degradeStreak{7: {Count: 1}},
+		}
+		web := degradeDocument{Policy: old.Policy}
+		web.Policy.Mode, web.Policy.Checks, web.Policy.CheckProfiles = mode, nil, nil
+		web.Policy.RecheckMinutes = 12
+		web.configureRecheck(old, now)
+		require.Equal(t, old.Streaks, web.Streaks)
+		require.Equal(t, old.NextRunAt, web.NextRunAt)
+
+		changed := degradeDocument{Policy: old.Policy}
+		changed.Policy.RecheckMinutes = 12
+		changed.Policy.CheckProfiles = map[string]GroupDegradeProfile{"answer": {Model: GroupDegradeAnswerModel, Effort: "high"}}
+		changed.configureRecheck(old, now)
+		require.Empty(t, changed.Streaks)
+	}
+}
+
 func TestGroupDegradeRecheckTimer(t *testing.T) {
 	ctx := t.Context()
 	a := Account{ID: 1, Status: StatusActive, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Schedulable: true}
