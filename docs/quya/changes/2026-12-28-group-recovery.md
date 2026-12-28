@@ -9,3 +9,15 @@ Quya 0.4.60-quya.1，基于 0.4.59（应用 406b1544bcf1、文档 c8603cfd4）�
 - 使用现有 settings 和 accounts.extra，无迁移。混合版本期间旧节点回写巡检文档可能丢弃 recovery 字段；所有节点升级完成后再保存和运行。回退前先记录已保存设置；已完成的恢复不会随应用回退撤销。
 
 入口：backend/internal/handler/admin/group_degrade_recovery.go、server/routes/admin.go；GET/PUT /api/v1/admin/groups/:id/degrade-check/recovery，POST 同路径 /run。完整管理员，排除简单模式。服务和事务见 internal/service/group_degrade_{check,recovery,restoration}.go、internal/repository/group_degrade_{check,recovery}.go；前端见 GroupDegradeCheckModal、GroupDegradeRecoveryModal、GroupDegradeMethods、AccountsView 及 admin/groups.ts。回归覆盖 GroupDegrade 服务、管理员入口、隔离 PostgreSQL、分组和账号页面。
+
+## 实现和验证
+
+[应用提交 61c1ab6cf](https://github.com/jxb412/quya-sub2api/commit/61c1ab6cf63f050637cfd8165c810233e428869e)，[复用分组比对及测试类型检查 139994b3c](https://github.com/jxb412/quya-sub2api/commit/139994b3cb1f043ed9a0b8ae1c3892bb7eb2b21b)。本地后端 GroupDegrade 服务和管理员入口回归通过，隔离 PostgreSQL 21 个顶层用例通过。另用完整迁移、真实管理接口及进程内模拟上游验证：三个账号四项联检，两个恢复、一个末项失败保留原组；单独复测全部通过后恢复其分组及优先级。未对真实客户账号发起恢复。
+
+前端 ESLint、类型检查、3,654 个测试、生产构建通过。浏览器以合成管理员、模拟响应核对批量选择、单号发起、人工暂停禁选、保存回读和结果显示。
+
+[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/52321098888)通过。测试服已部署 0.4.60-quya.1-ctxpool.139994b3cb1f，摘要 sha256:e8c3eacb1a65c3d2c1ad4cb8ad538b821803d7e03549c6cac1c243cba5e740bc。隔离验收通过：默认分组预填与清空、设置独立保存、旧标记来源预览、过期预览和正常账号拒绝、无有效凭据整轮不确定不恢复，以及原分组策略、账号原因、Zstd、用量、余额提醒等回归。临时资源已清理。
+
+[CI](https://github.com/jxb412/quya-sub2api/actions/runs/52321090071) Linux 单元和集成测试、前端、静态检查、发布工具及[独立安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/52321090169)通过。macOS 任务首次因托管执行机容量不足取消，记录时重跑排队中。部署脚本和工作流与[上版通过的版本](https://github.com/jxb412/quya-sub2api/actions/runs/52288549972)一致。本地 Git Bash 验证语法和四项跨平台部署检查，无法验证 macOS 专用 stat 文件权限断言。
+
+已按部署方指定的启用组顺序预置旧账号默认组合。三台正式服已预拉并验证同一摘要，运行中的版本仍为 0.4.59；健康、回滚条件、配置和原巡检策略复查通过，本次未切换正式服。
