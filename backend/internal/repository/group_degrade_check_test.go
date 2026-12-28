@@ -126,7 +126,8 @@ func TestGroupDegradePostgresProfileMarker(t *testing.T) {
 	require.NoError(t, err)
 	_, err = r.ApplyGroupDegradeResult(t.Context(), groupDegradeSnapshot(t, db, 1), 20, guard, service.GroupDegradeResult{Method: "oauth_combined"})
 	require.NoError(t, err)
-	marker := groupDegradeSnapshot(t, db, 1).Extra["fast_degrade_check"].(map[string]any)
+	marker, ok := groupDegradeSnapshot(t, db, 1).Extra["fast_degrade_check"].(map[string]any)
+	require.True(t, ok)
 	require.Equal(t, "gpt-6.2-astra", marker["probe_model"])
 	require.Equal(t, map[string]any{
 		"quick":          map[string]any{"model": "gpt-6.2-astra", "effort": "minimal"},

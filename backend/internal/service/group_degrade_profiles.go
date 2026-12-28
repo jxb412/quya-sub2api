@@ -53,7 +53,8 @@ func (p GroupDegradePolicy) validProfiles() bool {
 		if key != groupCheckAnswer && key != groupCheckDingdong && key != groupCheckKnowledgeDate {
 			return false
 		}
-		if !profile.valid() || (!slices.Contains(p.Checks, key) && !(key == groupCheckAnswer && p.VerifyAnswer)) {
+		selected := slices.Contains(p.Checks, key) || (key == groupCheckAnswer && p.VerifyAnswer)
+		if !profile.valid() || !selected {
 			return false
 		}
 	}
