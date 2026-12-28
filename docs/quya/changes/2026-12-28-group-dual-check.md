@@ -16,4 +16,12 @@
 
 代码：[判定](../../../backend/internal/service/group_degrade_check.go)、[快检](../../../backend/internal/service/group_degrade_probe.go)、[答题](../../../backend/internal/service/group_degrade_answer.go)、[标记](../../../backend/internal/repository/group_degrade_check.go)、[表单](../../../frontend/src/components/admin/group/GroupDegradeCheckModal.vue)。复用 settings 和账号 extra；双检记录 probe_model 和 answer_model。旧版本不识别 both，回滚前先在新版将双选分组改回单选并保存。
 
-首版 68e7f890db44。后端 TestGroupDegrade、隔离 PostgreSQL TestGroupDegradePostgres（12 项）、前端 GroupDegradeCheckModal 及翻译测试（33 项）通过。浏览器以模拟管理员验证双选保存、刷新回显、空选拦截和切回快检复核。静态检查指出数据库测试的类型断言未检查结果，已加入显式断言。发布与验收结果另记。
+首版 68e7f890db44。后端 TestGroupDegrade、隔离 PostgreSQL TestGroupDegradePostgres（12 项）、前端 GroupDegradeCheckModal 及翻译测试（33 项）通过。浏览器以模拟管理员验证双选保存、刷新回显、空选拦截和切回快检复核。静态检查指出数据库测试的类型断言未检查结果，已加入显式断言。
+
+最终应用提交 `197c19945222`，镜像版本 `0.4.55-quya.1-ctxpool.197c19945222`，[构建记录](https://github.com/jxb412/quya-sub2api/actions/runs/52257473919)，摘要 `sha256:34694ac9d8a65480b3a72cc650014cfce0960b37606bc0ed2585be2f499cda12`。
+
+测试服在该摘要上完成隔离验收。双选保存与回读、与旧复核互斥、手动巡检、转组、暂停复检、切回旧模式均通过。另核验了 TEAM、GPT Usage、Luna、Zstd 和余额提醒；已清理临时资源。
+
+正式服已逐台升级，三台健康、重启计数均为 0。两个公网入口均返回新版及正常健康状态。主备迁移记录、8K 约束、WS 路由、分组巡检策略与升级前一致。
+
+发布时，CI 后端单元与集成测试、静态检查、前端、发布工具及安全扫描已通过。单独的 macOS 脚本任务因托管运行机容量不足取消，重跑仍在排队。该任务涉及的脚本与上一版相同；本机通过其中五项，Apple 容器生命周期用例依赖 macOS 工具，未计为通过。
