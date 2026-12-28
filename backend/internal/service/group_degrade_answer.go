@@ -26,10 +26,12 @@ const (
 type groupCheckQuestion struct {
 	Prompt, Expected string
 	timeout          time.Duration
+	label            string
+	retryHint        string
 }
 
-// Use each template at most once per account per round. Randomize which
-// goes first so both can be asked even when the first answer is correct.
+// The default random mode tries the other template only after a wrong answer.
+// Same-question verification replaces that second template at execution time.
 func newGroupQuestions(question string) []groupCheckQuestion {
 	switch question {
 	case groupQuestionArithmetic:
@@ -59,28 +61,36 @@ func groupBagQuestion() groupCheckQuestion {
 	// With only 20, drawing watermelon, then apple, then peach within each
 	// shape can always leave one side all watermelon or both without peach.
 	return groupCheckQuestion{
+		label:   "黑袋摸糖题",
 		timeout: groupBagTimeout,
 		Prompt: "一个黑袋子里有三种口味（苹果、桃子、西瓜）、两种形状（圆形、五角星形）的糖果。圆形：苹果7颗、桃子9颗、西瓜8颗；五角星形：苹果7颗、桃子6颗、西瓜4颗。" +
 			"每次可凭手感任选一种形状取出一颗，取出前不能辨别口味，取出后不放回。最少取出多少颗糖果，才能保证手中同时拥有两颗形状不同、一颗苹果味、另一颗桃子味的糖果？圆形苹果配星形桃子或圆形桃子配星形苹果均可。",
-		Expected: "21",
+		Expected:  "21",
+		retryHint: "你可以自行决定两种形状各拿几颗，取出后知道口味。只须上述两种搭配中的任意一种，最坏情况下也必须能得到它。求保证成功所需取出总数的最小值。",
 	}
 }
 
 func groupQuestion(boxes, perBox, loose, removed, people, subset int) groupCheckQuestion {
 	each := (boxes*perBox + loose - removed) / people
 	return groupCheckQuestion{
+		label:    "分糖计算题",
 		timeout:  groupArithmeticTimeout,
 		Prompt:   fmt.Sprintf("有%d箱糖，每箱%d颗，另有%d颗散糖。先取走%d颗，再把剩余的糖尽可能多地平均分给%d个人。每人分得相同的整数颗糖，不足再分一轮的余数留存。请问其中%d个人一共分得多少颗糖？", boxes, perBox, loose, removed, people, subset),
 		Expected: strconv.Itoa(each * subset),
 	}
 }
 
-func (s *OpenAIGatewayService) verifyGroupDegrade(ctx context.Context, account *Account, question string, profile GroupDegradeProfile) groupDegradeOutcome {
+func (s *OpenAIGatewayService) verifyGroupDegrade(ctx context.Context, account *Account, question string, profile GroupDegradeProfile, retryOnce bool) groupDegradeOutcome {
 	method := "oauth_" + profile.Effort + "_questions"
 	unknown := groupDegradeOutcome{verdict: groupDegradeInconclusive, method: method, reason: "answer_uncertain", message: "答题未获得明确结果"}
 	questions := newGroupQuestions(question)
 	if len(questions) == 0 {
 		return unknown
+	}
+	if retryOnce {
+		// Replace the random mode's alternate question, never append a third
+		// request. Keep the math operands, expected answer and timeout intact.
+		questions = []groupCheckQuestion{questions[0], questions[0]}
 	}
 	budget := 3 * time.Second
 	for _, q := range questions {
@@ -93,20 +103,28 @@ func (s *OpenAIGatewayService) verifyGroupDegrade(ctx context.Context, account *
 		unknown.reason = reason
 		return unknown
 	}
-	for _, q := range questions {
+	for i, q := range questions {
+		if retryOnce && i == 1 {
+			profile.Effort = "max"
+			q.Prompt += q.retryHint
+		}
 		answer, ok := s.groupDegradeAnswer(ctx, account, token, q, profile)
 		if !ok || ctx.Err() != nil {
 			return unknown
 		}
 		if answer == q.Expected {
+			if retryOnce && i == 1 {
+				return groupDegradeOutcome{verdict: groupDegradeNormal, reason: "answer_retry_correct", message: "答题复核通过", method: method}
+			}
 			return groupDegradeOutcome{verdict: groupDegradeNormal, reason: "answer_correct", message: "答题通过", method: method}
 		}
 	}
+	if retryOnce {
+		message := questions[0].label + "初答和复核均错误"
+		return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "answer_retry_wrong", message: message, method: method}
+	}
 	if len(questions) == 1 {
-		message := "分糖计算题回答错误"
-		if question == groupQuestionBag {
-			message = "黑袋摸糖题回答错误"
-		}
+		message := questions[0].label + "回答错误"
 		return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "answer_wrong", message: message, method: method}
 	}
 	return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "answer_wrong_twice", message: "连续两道题回答错误", method: method}

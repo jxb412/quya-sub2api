@@ -317,6 +317,9 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		"checked_at": checked, "trigger": state.Trigger, "probe_started_at": state.StartedAt,
 		"probe_model": service.GroupDegradeProbeModel, "auto_paused": pause,
 	}
+	if state.Policy.AnswerRetryOnce {
+		marker["answer_retry_once"] = true
+	}
 	switch {
 	case state.Policy.Mode == "profiled":
 		// Use the locked policy that authorized this verdict. A quick check

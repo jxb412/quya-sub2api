@@ -28,7 +28,8 @@ func (p GroupDegradePolicy) recheckDelay() time.Duration {
 func (p GroupDegradePolicy) sameProbes(prev GroupDegradePolicy) bool {
 	checks := p.selectedChecks()
 	if len(checks) == 0 || !slices.Equal(checks, prev.selectedChecks()) ||
-		p.VerifyAnswer != prev.VerifyAnswer || p.AnswerQuestion != prev.AnswerQuestion {
+		p.VerifyAnswer != prev.VerifyAnswer || p.AnswerQuestion != prev.AnswerQuestion ||
+		p.AnswerRetryOnce != prev.AnswerRetryOnce {
 		return false
 	}
 	if p.VerifyAnswer {

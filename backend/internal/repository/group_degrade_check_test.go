@@ -94,7 +94,7 @@ func TestGroupDegradePostgresCustomMarker(t *testing.T) {
 	db, r, guard := groupDegradePostgres(t)
 	for _, tc := range []struct{ policy, primary string }{
 		{`{"checks":["dingdong"]}`, "gpt-6.3-astra"},
-		{`{"checks":["quick","answer","knowledge_date"],"answer_question":"bag"}`, "gpt-6.2-astra"},
+		{`{"checks":["quick","answer","knowledge_date"],"answer_question":"bag","answer_retry_once":true}`, "gpt-6.2-astra"},
 	} {
 		_, err := db.Exec(`UPDATE settings SET value=jsonb_set(value::jsonb,'{policy}',
 			$1::jsonb || '{"mode":"custom","enabled":true,"revision":2,"auto_pause":true}'::jsonb)::text WHERE key=$2`,
@@ -108,10 +108,12 @@ func TestGroupDegradePostgresCustomMarker(t *testing.T) {
 		if tc.primary == "gpt-6.2-astra" {
 			require.Equal(t, "gpt-6.3-astra", marker["answer_model"])
 			require.Equal(t, "bag", marker["answer_question"])
+			require.Equal(t, true, marker["answer_retry_once"])
 			require.Equal(t, []any{"quick", "answer", "knowledge_date"}, marker["checks"])
 		} else {
 			require.NotContains(t, marker, "answer_model")
 			require.NotContains(t, marker, "answer_question")
+			require.NotContains(t, marker, "answer_retry_once")
 			require.Equal(t, []any{"dingdong"}, marker["checks"])
 		}
 	}

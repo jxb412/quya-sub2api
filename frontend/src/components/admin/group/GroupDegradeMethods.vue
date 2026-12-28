@@ -78,8 +78,16 @@
         <option value="bag">{{ t('admin.groups.degradeCheck.questionBag') }}</option>
       </select>
     </div>
+    <label v-if="hasAnswer" class="flex items-center gap-2">
+      <input v-model="draft.answer_retry_once" type="checkbox" data-testid="degrade-answer-retry-once"
+        aria-describedby="degrade-answer-rules" class="h-4 w-4 shrink-0 rounded text-primary-600" />
+      {{ t('admin.groups.degradeCheck.answerRetryOnce') }}
+    </label>
     <div v-if="validMode && (!quickOnly || draft.verify_answer)" class="space-y-1.5 rounded-lg bg-gray-50 p-3 text-xs leading-relaxed text-gray-600 dark:bg-dark-900 dark:text-gray-300">
-      <p v-if="hasAnswer || quickOnly" id="degrade-answer-rules">
+      <p v-if="hasAnswer && draft.answer_retry_once" id="degrade-answer-rules">
+        {{ t('admin.groups.degradeCheck.answerRetryRules') }}
+      </p>
+      <p v-else-if="hasAnswer || quickOnly" id="degrade-answer-rules">
         {{ t(hasAnswer && draft.answer_question !== 'random' ? 'admin.groups.degradeCheck.fixedQuestionRules' : 'admin.groups.degradeCheck.questionRules') }}
       </p>
       <p v-if="draft.checks.includes('knowledge_date')">{{ t('admin.groups.degradeCheck.knowledgeDateHint') }}</p>

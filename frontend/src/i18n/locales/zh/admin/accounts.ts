@@ -496,6 +496,7 @@ export default {
           model_not_accessible: '快检：探测模型不可访问',
           answer_wrong: '答题错误',
           answer_wrong_twice: '连续两道题回答错误',
+          answer_retry_wrong: '同一题初答和复核均回答错误',
           dingdong_missing: '叮咚鸡：回答未包含“狗”'
         },
         degradePaused: '检测时已自动暂停',

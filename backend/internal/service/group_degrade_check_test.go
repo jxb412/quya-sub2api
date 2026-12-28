@@ -126,7 +126,7 @@ func TestGroupDegradeModesAndConfirmation(t *testing.T) {
 		probes.Add(1)
 		return groupDegradeOutcome{verdict: groupDegradeDegraded, usedWS: true}
 	}
-	s.verify = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
+	s.verify = func(context.Context, *Account, string, GroupDegradeProfile, bool) groupDegradeOutcome {
 		return groupDegradeOutcome{verdict: answer}
 	}
 	run := func(include bool) *GroupDegradeSummary {
@@ -193,7 +193,7 @@ func TestGroupDegradeBoth(t *testing.T) {
 				probes.Add(1)
 				return groupDegradeOutcome{verdict: tc.quick, usedWS: true, reason: "silent_model_rewrite", message: "模型异常"}
 			}
-			s.verify = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
+			s.verify = func(context.Context, *Account, string, GroupDegradeProfile, bool) groupDegradeOutcome {
 				answers.Add(1)
 				return groupDegradeOutcome{verdict: tc.answer, reason: "answer_wrong_twice"}
 			}
@@ -271,7 +271,8 @@ func TestGroupDegradeProfilePolicy(t *testing.T) {
 	s.probe = func(context.Context, *Account) groupDegradeOutcome {
 		return groupDegradeOutcome{verdict: groupDegradeDegraded}
 	}
-	s.verify = func(_ context.Context, _ *Account, key string, actual GroupDegradeProfile) groupDegradeOutcome {
+	s.verify = func(_ context.Context, _ *Account, key string, actual GroupDegradeProfile, retryOnce bool) groupDegradeOutcome {
+		require.False(t, retryOnce)
 		require.Empty(t, key)
 		require.Equal(t, profile, actual)
 		return groupDegradeOutcome{verdict: groupDegradeNormal}
@@ -319,7 +320,7 @@ func TestGroupDegradeCustomRound(t *testing.T) {
 		calls = append(calls, "quick")
 		return groupDegradeOutcome{verdict: groupDegradeInconclusive, usedWS: true}
 	}
-	s.verify = func(_ context.Context, _ *Account, key string, _ GroupDegradeProfile) groupDegradeOutcome {
+	s.verify = func(_ context.Context, _ *Account, key string, _ GroupDegradeProfile, _ bool) groupDegradeOutcome {
 		calls = append(calls, key)
 		return groupDegradeOutcome{verdict: groupDegradeNormal}
 	}

@@ -101,7 +101,7 @@ func TestGroupDegradeCustomRecheck(t *testing.T) {
 	}
 	f := &degradeFakeDB{}
 	s := newDegradeTestService(t, f)
-	s.verify = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
+	s.verify = func(context.Context, *Account, string, GroupDegradeProfile, bool) groupDegradeOutcome {
 		return groupDegradeOutcome{verdict: groupDegradeNormal}
 	}
 	for _, verdict := range []string{groupDegradeInconclusive, groupDegradeDegraded, groupDegradeNormal} {
@@ -150,7 +150,7 @@ func TestGroupDegradeRecheckTimer(t *testing.T) {
 		CheckProfiles: map[string]GroupDegradeProfile{"answer": profile}}
 	_, err := s.Update(ctx, 8, p)
 	require.NoError(t, err)
-	s.verify = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
+	s.verify = func(context.Context, *Account, string, GroupDegradeProfile, bool) groupDegradeOutcome {
 		return groupDegradeOutcome{verdict: groupDegradeDegraded}
 	}
 	_, err = s.Run(ctx, 8, 1, false)
@@ -185,7 +185,7 @@ func TestGroupDegradeRecheckTimer(t *testing.T) {
 	f.rows = []Account{account(1, 8, past, epoch), account(2, 8, past, epoch), account(3, 8, past, epoch),
 		account(4, 9, past, epoch), account(5, 8, newPause, epoch), cooling, account(7, 8, past, "old"), manual, a}
 	var calls atomic.Int32
-	s.verify = func(_ context.Context, acc *Account, _ string, actual GroupDegradeProfile) groupDegradeOutcome {
+	s.verify = func(_ context.Context, acc *Account, _ string, actual GroupDegradeProfile, _ bool) groupDegradeOutcome {
 		if actual != profile {
 			t.Errorf("recheck used %+v instead of %+v", actual, profile)
 		}

@@ -93,6 +93,7 @@ func TestGroupDegradeAnswerStream(t *testing.T) {
 type groupAnswerMock struct {
 	HTTPUpstream
 	profiles   []GroupDegradeProfile
+	prompts    []string
 	t          *testing.T
 	turns      []string
 	calls      int
@@ -133,9 +134,11 @@ func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (
 	require.Equal(t, gjson.False, doc.Get("store").Type)
 	require.Equal(t, gjson.True, doc.Get("stream").Type)
 	require.False(t, doc.Get("tools").Exists())
+	require.False(t, doc.Get("previous_response_id").Exists())
 	require.Len(t, doc.Get("input").Array(), 1)
 	require.Len(t, doc.Get("input.0.content").Array(), 1)
 	text := doc.Get("input.0.content.0.text").Str
+	m.prompts = append(m.prompts, text)
 	if m.textPrompt != "" {
 		require.Equal(t, m.textPrompt, text)
 		require.LessOrEqual(t, time.Until(deadline), 12*time.Second)
@@ -183,6 +186,12 @@ func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (
 	switch action {
 	case "wrong":
 		answer = strconv.Itoa(total + 1)
+	case "unsupported":
+		status = http.StatusBadRequest
+	case "timeout":
+		return nil, context.DeadlineExceeded
+	case "partial":
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"28\"}\n\n"))}, nil
 	case "invalid":
 		answer = "not an integer"
 	case "429":
@@ -206,13 +215,91 @@ func TestGroupDegradeAnswerVerification(t *testing.T) {
 		t.Run(tc.actions, func(t *testing.T) {
 			mock := &groupAnswerMock{t: t, turns: strings.Fields(tc.actions)}
 			s := &OpenAIGatewayService{httpUpstream: mock}
-			out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer))
+			out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer), false)
 			require.Equal(t, len(mock.turns), mock.calls)
 			require.Equal(t, tc.verdict, out.verdict)
 			require.Equal(t, GroupDegradeAnswerMethod, out.method)
 			require.NotContains(t, out.message, "private")
 			require.False(t, out.usedWS)
 		})
+	}
+}
+
+func TestGroupDegradeAnswerRetryOnce(t *testing.T) {
+	first := GroupDegradeProfile{Model: "my-model", Effort: "xhigh"}
+	retry := GroupDegradeProfile{Model: first.Model, Effort: "max"}
+	for _, question := range []string{"arithmetic", "bag", ""} {
+		for _, tc := range []struct{ actions, verdict, reason string }{
+			{"correct", "normal", "answer_correct"},
+			{"wrong correct", "normal", "answer_retry_correct"},
+			{"wrong wrong", "degraded", "answer_retry_wrong"},
+			{"invalid", "inconclusive", "answer_uncertain"},
+			{"partial", "inconclusive", "answer_uncertain"},
+			{"429", "inconclusive", "answer_uncertain"},
+			{"wrong timeout", "inconclusive", "answer_uncertain"},
+			{"wrong 429", "inconclusive", "answer_uncertain"},
+			{"wrong partial", "inconclusive", "answer_uncertain"},
+			{"wrong unsupported", "inconclusive", "answer_uncertain"},
+		} {
+			t.Run(question+"_"+tc.actions, func(t *testing.T) {
+				mock := &groupAnswerMock{t: t, turns: strings.Fields(tc.actions), question: question,
+					profiles: []GroupDegradeProfile{first, retry}}
+				g := &OpenAIGatewayService{httpUpstream: mock}
+				s := &GroupDegradeService{verify: g.verifyGroupDegrade}
+				p := GroupDegradePolicy{Mode: "profiled", Checks: []string{"answer"}, AnswerQuestion: question,
+					AnswerRetryOnce: true, CheckProfiles: map[string]GroupDegradeProfile{"answer": first}}
+				out, asked := s.checkAccount(t.Context(), groupAnswerAccount(), p, p.selectedChecks())
+				require.True(t, asked)
+				require.Equal(t, len(mock.turns), mock.calls)
+				require.Equal(t, tc.verdict, out.verdict)
+				require.Equal(t, tc.reason, out.reason)
+				require.Equal(t, first, p.CheckProfile("answer"))
+				if mock.calls == 2 {
+					if strings.Contains(mock.prompts[0], "黑袋子") {
+						require.True(t, strings.HasPrefix(mock.prompts[1], mock.prompts[0]))
+						require.Contains(t, mock.prompts[1], "取出后知道口味")
+					} else {
+						require.Equal(t, mock.prompts[0], mock.prompts[1])
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestGroupDegradeAnswerRetryCountsOneRound(t *testing.T) {
+	a := groupAnswerAccount()
+	a.Schedulable, a.Status = true, StatusActive
+	db := &degradeFakeDB{rows: []Account{*a}}
+	s := newDegradeTestService(t, db)
+	p := GroupDegradePolicy{Enabled: true, AutoPause: true, ConfirmRounds: 2, Mode: "custom",
+		Checks: []string{"answer"}, AnswerQuestion: "bag", AnswerRetryOnce: true}
+	state, err := s.Update(t.Context(), 8, p)
+	require.NoError(t, err)
+	first := p.CheckProfile(groupCheckAnswer)
+	maximum := GroupDegradeProfile{Model: first.Model, Effort: "max"}
+	mock := &groupAnswerMock{t: t, turns: []string{"wrong", "wrong", "wrong", "correct"},
+		profiles: []GroupDegradeProfile{first, maximum, first, maximum}}
+	s.verify = (&OpenAIGatewayService{httpUpstream: mock}).verifyGroupDegrade
+	for round := 1; round <= 2; round++ {
+		_, err = s.Run(t.Context(), 8, state.Policy.Revision, false)
+		require.NoError(t, err)
+		s.wg.Wait()
+		doc, _, err := s.load(t.Context(), 8)
+		require.NoError(t, err)
+		require.Equal(t, 2*round, mock.calls)
+		require.Equal(t, 1, doc.LastRun.AnswerChecks)
+		require.Zero(t, doc.LastRun.Paused)
+		if round == 1 {
+			require.Empty(t, db.applied)
+			require.Equal(t, 1, doc.LastRun.Pending)
+			require.Equal(t, 1, doc.Streaks[a.ID].Count)
+		} else {
+			require.Equal(t, 1, doc.LastRun.Normal)
+			require.Empty(t, doc.Streaks)
+			require.Len(t, db.applied, 1)
+			require.False(t, db.applied[0].Degraded)
+		}
 	}
 }
 
@@ -224,7 +311,7 @@ func TestGroupDegradeSingleQuestion(t *testing.T) {
 			t.Run(question+"_"+tc.action, func(t *testing.T) {
 				mock := &groupAnswerMock{t: t, question: question, turns: []string{tc.action}}
 				s := &OpenAIGatewayService{httpUpstream: mock}
-				out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), question, GroupDegradePolicy{}.CheckProfile(groupCheckAnswer))
+				out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), question, GroupDegradePolicy{}.CheckProfile(groupCheckAnswer), false)
 				require.Equal(t, 1, mock.calls)
 				require.Equal(t, tc.verdict, out.verdict)
 				if out.verdict == "degraded" {
@@ -235,7 +322,7 @@ func TestGroupDegradeSingleQuestion(t *testing.T) {
 	}
 	mock := &groupAnswerMock{t: t}
 	s := &OpenAIGatewayService{httpUpstream: mock}
-	require.Equal(t, "inconclusive", s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "invalid", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer)).verdict)
+	require.Equal(t, "inconclusive", s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "invalid", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer), true).verdict)
 	require.Equal(t, "inconclusive", s.probeGroupText(t.Context(), groupAnswerAccount(), "invalid", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer)).verdict)
 	require.Zero(t, mock.calls)
 }

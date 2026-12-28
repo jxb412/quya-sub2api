@@ -35,6 +35,7 @@ export interface GroupDegradeCheckPolicy {
   checks?: GroupDegradeCheckMethod[]
   check_profiles?: Partial<Record<GroupDegradeProfileMethod, GroupDegradeCheckProfile>>
   answer_question?: 'arithmetic' | 'bag'
+  answer_retry_once?: boolean
   confirm_rounds: number
   interval_minutes: number
   auto_pause: boolean
@@ -49,6 +50,7 @@ export interface GroupDegradeRecoveryPolicy {
   revision: number
   checks: GroupDegradeCheckMethod[]
   answer_question?: GroupDegradeCheckPolicy['answer_question']
+  answer_retry_once?: boolean
   check_profiles?: GroupDegradeCheckPolicy['check_profiles']
   legacy_group_ids?: number[]
 }

@@ -70,6 +70,7 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		Checks               []string                               `json:"checks"`
 		CheckProfiles        map[string]service.GroupDegradeProfile `json:"check_profiles"`
 		AnswerQuestion       string                                 `json:"answer_question"`
+		AnswerRetryOnce      bool                                   `json:"answer_retry_once"`
 		ConfirmRounds        int                                    `json:"confirm_rounds"`
 		Enabled              *bool                                  `json:"enabled"`
 		Interval             *int                                   `json:"interval_minutes"`
@@ -89,6 +90,7 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		Checks:               input.Checks,
 		CheckProfiles:        input.CheckProfiles,
 		AnswerQuestion:       input.AnswerQuestion,
+		AnswerRetryOnce:      input.AnswerRetryOnce,
 		Mode:                 input.Mode, ConfirmRounds: input.ConfirmRounds, Enabled: *input.Enabled, VerifyAnswer: *input.VerifyAnswer, IntervalMinutes: *input.Interval, AutoPause: *input.AutoPause, Revision: *input.Revision,
 	})
 	if err != nil {

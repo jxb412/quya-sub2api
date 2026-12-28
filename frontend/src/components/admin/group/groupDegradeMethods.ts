@@ -16,10 +16,13 @@ export interface MethodDraft {
   checks: GroupDegradeCheckMethod[]
   check_profiles: typeof defaultProfiles
   answer_question: NonNullable<GroupDegradeCheckPolicy['answer_question']> | 'random'
+  answer_retry_once: boolean
   verify_answer: boolean
 }
 
-export function editableMethods(checks: GroupDegradeCheckMethod[], policy?: Pick<GroupDegradeCheckPolicy, 'answer_question' | 'check_profiles'>): MethodDraft {
+type AnswerSettings = Pick<GroupDegradeCheckPolicy, 'answer_question' | 'answer_retry_once'>
+
+export function editableMethods(checks: GroupDegradeCheckMethod[], policy?: AnswerSettings & Pick<GroupDegradeCheckPolicy, 'check_profiles'>): MethodDraft {
   const profiles = policy?.check_profiles
   return {
     checks: [...checks],
@@ -29,6 +32,7 @@ export function editableMethods(checks: GroupDegradeCheckMethod[], policy?: Pick
       dingdong: { ...defaultProfiles.dingdong, ...profiles?.dingdong }
     },
     answer_question: checks.includes('answer') && policy?.answer_question || 'random',
+    answer_retry_once: checks.includes('answer') && policy?.answer_retry_once === true,
     verify_answer: false
   }
 }
@@ -37,6 +41,14 @@ export function useDegradeMethods(draft: Readonly<Ref<MethodDraft>>) {
   const validMode = computed(() => draft.value.checks.length > 0)
   const quickOnly = computed(() => draft.value.checks.length === 1 && draft.value.checks[0] === 'quick')
   const hasAnswer = computed(() => draft.value.checks.includes('answer'))
+  const answerSettings = computed<AnswerSettings>(() => {
+    if (!hasAnswer.value) return {}
+    const { answer_question, answer_retry_once } = draft.value
+    return {
+      ...(answer_question === 'random' ? {} : { answer_question }),
+      ...(answer_retry_once ? { answer_retry_once } : {})
+    }
+  })
   const activeProfiles = computed(() => profileMethods.filter(method =>
     draft.value.checks.includes(method) || (method === 'answer' && quickOnly.value && draft.value.verify_answer)))
 
@@ -57,5 +69,5 @@ export function useDegradeMethods(draft: Readonly<Ref<MethodDraft>>) {
   function isDefaultProfile(method: GroupDegradeProfileMethod) {
     return matchesProfile(method, defaultProfiles[method])
   }
-  return { validMode, quickOnly, hasAnswer, activeProfiles, profileText, validModel, validProfiles, matchesProfile, isDefaultProfile }
+  return { validMode, quickOnly, hasAnswer, answerSettings, activeProfiles, profileText, validModel, validProfiles, matchesProfile, isDefaultProfile }
 }

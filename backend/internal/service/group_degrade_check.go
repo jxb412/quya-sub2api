@@ -66,6 +66,7 @@ type GroupDegradePolicy struct {
 	Checks               []string                       `json:"checks,omitempty"`
 	CheckProfiles        map[string]GroupDegradeProfile `json:"check_profiles,omitempty"`
 	AnswerQuestion       string                         `json:"answer_question,omitempty"`
+	AnswerRetryOnce      bool                           `json:"answer_retry_once,omitempty"`
 	ConfirmRounds        int                            `json:"confirm_rounds"`
 	Enabled              bool                           `json:"enabled"`
 	IntervalMinutes      int                            `json:"interval_minutes"`
@@ -184,7 +185,7 @@ type GroupDegradeService struct {
 	accounts  degradeAccountStore
 	settings  degradeSettings
 	groups    GroupRepository
-	verify    func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome
+	verify    func(context.Context, *Account, string, GroupDegradeProfile, bool) groupDegradeOutcome
 	textProbe func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome
 	probe     func(context.Context, *Account) groupDegradeOutcome
 	ctx       context.Context
@@ -299,6 +300,10 @@ func (p GroupDegradePolicy) selectedChecks() []string {
 	if !p.validProfiles() {
 		return nil
 	}
+	// A conditional follow-up to a quick check is not an independent answer check.
+	if p.AnswerRetryOnce && p.Mode != groupCheckAnswer && p.Mode != "both" && !slices.Contains(p.Checks, groupCheckAnswer) {
+		return nil
+	}
 	if p.Mode != "custom" && p.Mode != "profiled" {
 		if len(p.Checks) != 0 || p.AnswerQuestion != "" || (p.VerifyAnswer && p.Mode != groupCheckQuick) {
 			return nil
@@ -323,7 +328,7 @@ func (p GroupDegradePolicy) selectedChecks() []string {
 			!slices.Contains(p.Checks, groupCheckAnswer) {
 			return nil
 		}
-	} else if p.Mode == "custom" && !slices.Contains(p.Checks, groupCheckKnowledgeDate) && !slices.Contains(p.Checks, groupCheckDingdong) {
+	} else if p.Mode == "custom" && !p.AnswerRetryOnce && !slices.Contains(p.Checks, groupCheckKnowledgeDate) && !slices.Contains(p.Checks, groupCheckDingdong) {
 		return nil
 	}
 	ordered := make([]string, 0, len(p.Checks))
@@ -649,13 +654,13 @@ func (s *GroupDegradeService) checkAccount(ctx context.Context, a *Account, p Gr
 			out = s.probe(ctx, a)
 			if p.VerifyAnswer && out.verdict == groupDegradeDegraded && ctx.Err() == nil {
 				// Legacy confirmation replaces the quick verdict.
-				answer := s.verify(ctx, a, "", p.CheckProfile(groupCheckAnswer))
+				answer := s.verify(ctx, a, "", p.CheckProfile(groupCheckAnswer), false)
 				answer.usedWS = out.usedWS
 				return answer, true
 			}
 		case groupCheckAnswer:
 			asked = true
-			out = s.verify(ctx, a, p.AnswerQuestion, p.CheckProfile(key))
+			out = s.verify(ctx, a, p.AnswerQuestion, p.CheckProfile(key), p.AnswerRetryOnce)
 		case groupCheckKnowledgeDate, groupCheckDingdong:
 			asked = true
 			out = s.textProbe(ctx, a, key, p.CheckProfile(key))

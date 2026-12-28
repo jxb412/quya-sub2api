@@ -267,6 +267,7 @@ export default {
           model_not_accessible: 'Quick check: model inaccessible',
           answer_wrong: 'Incorrect answer',
           answer_wrong_twice: 'Two incorrect answers in a row',
+          answer_retry_wrong: 'Both attempts at the same question were incorrect',
           dingdong_missing: 'Dingdong: answer did not contain “狗”'
         },
         degradePaused: 'Auto-paused at detection',

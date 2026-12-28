@@ -1084,6 +1084,8 @@ export default {
         profileHint: '清空模型名可选择常用模型，也可直接输入。上游不支持所选模型或档位时，该项按无法判断处理。',
         profileInvalidModel: '模型名须为 1 至 128 个字符，以英文字母或数字开头，只可包含英文字母、数字和 . _ : / -。',
         answerQuestion: '独立答题题型',
+        answerRetryOnce: '答错后复核一次',
+        answerRetryRules: '首次明确答错后，用同一账号和模型以 max 档再答一次原题（随机题也不换题）。答对一次即通过，两次都明确答错才判该项降智。超时、限流等情况记为无法判断。',
         questionRandom: '随机（默认）',
         questionArithmetic: '固定：分糖计算题',
         questionBag: '固定：黑袋摸糖题',

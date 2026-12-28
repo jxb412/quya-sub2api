@@ -47,7 +47,7 @@ func TestGroupDegradeRecoveryBatchAndSingle(t *testing.T) {
 	require.NoError(t, err)
 	before, _, err := s.load(ctx, 8)
 	require.NoError(t, err)
-	p := GroupDegradeRecoveryPolicy{Checks: []string{"answer", "dingdong", "quick", "knowledge_date"}, AnswerQuestion: "bag",
+	p := GroupDegradeRecoveryPolicy{Checks: []string{"answer", "dingdong", "quick", "knowledge_date"}, AnswerQuestion: "bag", AnswerRetryOnce: true,
 		CheckProfiles: map[string]GroupDegradeProfile{"answer": {Model: "my-model", Effort: "high"}, "dingdong": {Model: "my-new-model", Effort: "xhigh"}}}
 	saved, err := s.UpdateRecovery(ctx, 8, p)
 	require.NoError(t, err)
@@ -57,9 +57,9 @@ func TestGroupDegradeRecoveryBatchAndSingle(t *testing.T) {
 	var calls atomic.Int32
 	normal := groupDegradeOutcome{verdict: groupDegradeNormal}
 	peer.probe = func(context.Context, *Account) groupDegradeOutcome { calls.Add(1); return normal }
-	peer.verify = func(_ context.Context, a *Account, q string, profile GroupDegradeProfile) groupDegradeOutcome {
+	peer.verify = func(_ context.Context, a *Account, q string, profile GroupDegradeProfile, retryOnce bool) groupDegradeOutcome {
 		calls.Add(1)
-		if q != "bag" || profile != p.CheckProfiles["answer"] || a.ID == 2 {
+		if !retryOnce || q != "bag" || profile != p.CheckProfiles["answer"] || a.ID == 2 {
 			return groupDegradeOutcome{verdict: groupDegradeDegraded, message: "wrong"}
 		}
 		return normal

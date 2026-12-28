@@ -1066,6 +1066,8 @@ export default {
         profileHint: 'Clear the model name to pick a common model, or type a name. If the upstream does not support the model or effort, this check is inconclusive.',
         profileInvalidModel: 'Enter 1–128 characters, starting with a letter or digit. Use only ASCII letters, digits and . _ : / -.',
         answerQuestion: 'Question type',
+        answerRetryOnce: 'Retry once after a wrong answer',
+        answerRetryRules: 'After a clearly wrong answer, ask the same account and model the same question again at max effort, even in random mode. One correct answer passes this check. Only two clearly wrong answers fail it. Timeouts and rate limits are inconclusive.',
         questionRandom: 'Random (default)',
         questionArithmetic: 'Fixed: Candy sharing',
         questionBag: 'Fixed: Blind candy draw',

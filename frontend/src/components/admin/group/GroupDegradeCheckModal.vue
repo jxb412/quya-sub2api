@@ -282,7 +282,7 @@ const saved = ref(false)
 const error = ref('')
 const includePaused = ref(false)
 const state = ref<GroupDegradeCheckState>()
-type Draft = Omit<GroupDegradeCheckPolicy, 'mode' | 'checks' | 'check_profiles' | 'answer_question' | 'revision' | 'auto_pause' | 'reassign_group_ids' | 'recheck_minutes'> & MethodDraft & {
+type Draft = Omit<GroupDegradeCheckPolicy, keyof MethodDraft | 'mode' | 'revision' | 'auto_pause' | 'reassign_group_ids' | 'recheck_minutes'> & MethodDraft & {
   action: typeof actions[number]
 }
 function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
@@ -291,7 +291,11 @@ function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
     ? [...(policy?.checks ?? [])] : mode === 'both' ? ['quick', 'answer'] : [mode]
   return {
     enabled: policy?.enabled ?? false,
-    ...editableMethods(checks, { answer_question: policy?.answer_question, check_profiles: mode === 'profiled' ? policy?.check_profiles : undefined }),
+    ...editableMethods(checks, {
+      answer_question: policy?.answer_question,
+      answer_retry_once: policy?.answer_retry_once,
+      check_profiles: mode === 'profiled' ? policy?.check_profiles : undefined
+    }),
     interval_minutes: policy?.interval_minutes ?? 0,
     confirm_rounds: policy?.confirm_rounds ?? 2,
     action: policy?.reassign_group_ids?.length ? 'reassign' : policy?.auto_pause ? 'pause' : 'mark',
@@ -357,20 +361,20 @@ watch(() => state.value && draft.value.action === 'reassign' ? props.group.id : 
   })
 })
 
-const { validMode, quickOnly, hasAnswer, activeProfiles, validProfiles, matchesProfile, isDefaultProfile } = useDegradeMethods(draft)
+const { validMode, quickOnly, hasAnswer, answerSettings, activeProfiles, validProfiles, matchesProfile, isDefaultProfile } = useDegradeMethods(draft)
 
 // Keep the old wire format whenever it can express the selection.
-function methodSettings(): Pick<GroupDegradeCheckPolicy, 'mode' | 'checks' | 'check_profiles' | 'answer_question' | 'verify_answer'> {
+function methodSettings(): Pick<GroupDegradeCheckPolicy, 'mode' | keyof MethodDraft> {
   const checks = checkOrder.filter(method => draft.value.checks.includes(method))
-  const question = hasAnswer.value ? draft.value.answer_question : 'random'
+  const answer = answerSettings.value
   const verify_answer = quickOnly.value && draft.value.verify_answer
   const overrides = activeProfiles.value.filter(method => !isDefaultProfile(method))
-  if (overrides.length || question !== 'random' || checks.includes('knowledge_date') || checks.includes('dingdong')) {
+  if (overrides.length || answer.answer_question || answer.answer_retry_once || checks.includes('knowledge_date') || checks.includes('dingdong')) {
     const check_profiles = Object.fromEntries(overrides.map(method => [method, { ...draft.value.check_profiles[method] }]))
     return {
       mode: overrides.length ? 'profiled' : 'custom', checks, verify_answer,
       ...(overrides.length ? { check_profiles } : {}),
-      ...(question === 'random' ? {} : { answer_question: question })
+      ...answer
     }
   }
   return {
@@ -402,7 +406,7 @@ const dirty = computed(() => {
   return (Object.keys(policy) as (keyof Draft)[]).some(key => {
     if (key === 'checks') return policy.checks.length !== draft.value.checks.length || policy.checks.some(check => !draft.value.checks.includes(check))
     if (key === 'check_profiles') return activeProfiles.value.some(method => !matchesProfile(method, policy.check_profiles[method]))
-    if (key === 'answer_question' && !hasAnswer.value) return false
+    if ((key === 'answer_question' || key === 'answer_retry_once') && !hasAnswer.value) return false
     if (key === 'verify_answer' && !quickOnly.value) return false
     return policy[key] !== draft.value[key]
   })

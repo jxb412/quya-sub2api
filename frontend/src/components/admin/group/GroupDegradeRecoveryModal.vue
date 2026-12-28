@@ -21,7 +21,10 @@
               <span class="shrink-0">{{ t(`admin.groups.degradeCheck.${method}`) }}</span>
               <span class="break-all text-right">{{ profileText(method) }}</span>
             </div>
-            <p v-if="hasAnswer" class="text-xs text-gray-500 dark:text-gray-400">{{ questionText }}</p>
+            <p v-if="hasAnswer" class="text-xs text-gray-500 dark:text-gray-400">
+              {{ questionText }}
+              <span v-if="policy.answer_retry_once"> · {{ t('admin.groups.degradeCheck.answerRetryOnce') }} (max)</span>
+            </p>
           </template>
         </div>
         <fieldset v-else class="space-y-4" :disabled="locked">
@@ -123,7 +126,7 @@ const groups = ref<AdminGroup[]>([])
 const groupNames = computed(() => new Map(groups.value.map(g => [g.id, g.name])))
 const state = ref<GroupDegradeRecoveryState>()
 const draft = ref(editableMethods(['quick']))
-const { validMode, validProfiles, hasAnswer, profileText, activeProfiles } = useDegradeMethods(draft)
+const { validMode, validProfiles, hasAnswer, answerSettings, profileText, activeProfiles } = useDegradeMethods(draft)
 const legacy = ref<number[]>([])
 const selected = ref<number[]>([])
 const saved = ref(false)
@@ -149,7 +152,7 @@ const policy = computed<GroupDegradeRecoveryPolicy>(() => ({
   revision: state.value?.policy.revision ?? 0,
   checks: checkOrder.filter(method => draft.value.checks.includes(method)),
   check_profiles: Object.fromEntries(activeProfiles.value.map(method => [method, { ...draft.value.check_profiles[method] }])),
-  ...(hasAnswer.value && draft.value.answer_question !== 'random' ? { answer_question: draft.value.answer_question } : {}),
+  ...answerSettings.value,
   legacy_group_ids: [...legacy.value]
 }))
 const dirty = computed(() => !!state.value && baseline.value !== JSON.stringify(policy.value))

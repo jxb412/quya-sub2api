@@ -23,6 +23,7 @@ const state = { policy, candidates: [old, moved, blocked], status: { running: fa
 const running = { ...state, status: { running: true, busy: false, run_id: 'task' } }
 const run = '[data-testid="recovery-run"]'
 const save = '[data-testid="recovery-save"]'
+const retryOnce = '[data-testid="degrade-answer-retry-once"]'
 const legacy = (n: number) => `input[name="recovery-legacy"][value="${n}"]`
 const check = (method: string) => `input[name="degrade-mode"][value="${method}"]`
 
@@ -77,11 +78,38 @@ describe('manual recovery', () => {
     })
   })
 
+  it('saves the retry separately and blocks recovery until the changed policy is saved', async () => {
+    const wrapper = mountModal()
+    await flushPromises()
+    await wrapper.get('input[name="recover-account"][value="11"]').setValue(true)
+    expect(wrapper.get<HTMLInputElement>(retryOnce).element.checked).toBe(false)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(retryOnce).setValue(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    const expected = { ...policy, answer_retry_once: true }
+    groups.setGroupDegradeRecovery.mockResolvedValueOnce({ ...state, policy: { ...expected, revision: 5 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeRecovery).toHaveBeenCalledWith(1, expected)
+    expect(wrapper.get<HTMLInputElement>(retryOnce).element.checked).toBe(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(check('answer')).setValue(false)
+    expect(wrapper.find(retryOnce).exists()).toBe(false)
+    const quick = { revision: 5, checks: ['quick'], check_profiles: {}, legacy_group_ids: [1, 3] }
+    groups.setGroupDegradeRecovery.mockResolvedValueOnce({ ...state, policy: { ...quick, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeRecovery.mock.calls[1][1]).toStrictEqual(quick)
+  })
+
   it('uses the saved settings read-only for just the requested legacy account and refreshes after completion', async () => {
+    groups.getGroupDegradeRecovery.mockResolvedValueOnce({ ...state, policy: { ...policy, answer_retry_once: true } })
     const wrapper = mountModal(12)
     await flushPromises()
     expect(wrapper.find(save).exists()).toBe(false)
     expect(wrapper.find(check('quick')).exists()).toBe(false)
+    expect(wrapper.find(retryOnce).exists()).toBe(false)
+    expect(wrapper.text()).toContain('degradeCheck.answerRetryOnce (max)')
     expect(wrapper.text()).toContain('gpt-6.3-astra · high')
     expect(wrapper.text()).toContain('legacy-user')
     expect(wrapper.text()).toContain('Group3')

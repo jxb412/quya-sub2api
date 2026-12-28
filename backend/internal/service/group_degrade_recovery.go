@@ -19,11 +19,12 @@ const recoveryTrigger = "recovery"
 // Manual recovery uses the owning group's lease but has no automatic action,
 // threshold, or schedule. Both entry points pass the same saved revision.
 type GroupDegradeRecoveryPolicy struct {
-	Revision       int64                          `json:"revision"`
-	Checks         []string                       `json:"checks"`
-	AnswerQuestion string                         `json:"answer_question,omitempty"`
-	CheckProfiles  map[string]GroupDegradeProfile `json:"check_profiles,omitempty"`
-	LegacyGroupIDs []int64                        `json:"legacy_group_ids,omitempty"`
+	Revision        int64                          `json:"revision"`
+	Checks          []string                       `json:"checks"`
+	AnswerQuestion  string                         `json:"answer_question,omitempty"`
+	AnswerRetryOnce bool                           `json:"answer_retry_once,omitempty"`
+	CheckProfiles   map[string]GroupDegradeProfile `json:"check_profiles,omitempty"`
+	LegacyGroupIDs  []int64                        `json:"legacy_group_ids,omitempty"`
 }
 
 type GroupDegradeRecoveryRequest struct {
@@ -86,7 +87,10 @@ func (p GroupDegradeRecoveryPolicy) probes(id int64) (GroupDegradePolicy, error)
 	if p.Revision < 0 || p.Revision > maxDegradeRevision || !validRecoveryGroups(id, p.LegacyGroupIDs) || len(p.Checks) == 0 || len(p.Checks) > 4 {
 		return GroupDegradePolicy{}, errRecoveryPolicy
 	}
-	q := GroupDegradePolicy{Mode: "profiled", Checks: p.Checks, AnswerQuestion: p.AnswerQuestion, CheckProfiles: p.CheckProfiles}
+	q := GroupDegradePolicy{
+		Mode: "profiled", Checks: p.Checks, CheckProfiles: p.CheckProfiles,
+		AnswerQuestion: p.AnswerQuestion, AnswerRetryOnce: p.AnswerRetryOnce,
+	}
 	if len(q.CheckProfiles) == 0 {
 		// Normalize to the existing representations without accepting a
 		// conditional follow-up: quick can never bypass another selected check.

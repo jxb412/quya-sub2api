@@ -36,6 +36,7 @@ const picker = '[data-testid="degrade-targets"]'
 const question = '#degrade-answer-question'
 const method = (name: string) => `input[name="degrade-mode"][value="${name}"]`
 const verifyAnswer = '[data-testid="degrade-verify-answer"]'
+const retryOnce = '[data-testid="degrade-answer-retry-once"]'
 const profiles = '[data-testid="degrade-check-profiles"]'
 const model = (name: string) => `[data-testid="degrade-model-${name}"]`
 const effort = (name: string) => `[data-testid="degrade-effort-${name}"]`
@@ -424,8 +425,11 @@ describe('group downgrade checks', () => {
     await flushPromises()
     await wrapper.get(method('answer')).setValue(true)
     await wrapper.get(question).setValue('bag')
+    await wrapper.get(retryOnce).setValue(true)
     await wrapper.get(method('answer')).setValue(false)
     expect(wrapper.find(question).exists()).toBe(false)
+    expect(wrapper.find(retryOnce).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('degradeCheck.answerRetryRules')
     expect(wrapper.get<HTMLInputElement>(verifyAnswer).element.checked).toBe(true)
     expect(wrapper.text()).toContain('degradeCheck.questionRules')
     expect(wrapper.get(save).attributes('disabled')).toBeDefined()
@@ -435,6 +439,49 @@ describe('group downgrade checks', () => {
     await wrapper.get(method('dingdong')).setValue(false)
     expect(wrapper.get<HTMLInputElement>(verifyAnswer).element.checked).toBe(false)
     expect(wrapper.get(save).attributes('disabled')).toBeUndefined()
+  })
+
+  it('opts into a same-question retry for random questions and returns to the legacy mode when disabled', async () => {
+    const original = { ...policy, mode: 'both' }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: original })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(retryOnce).element.checked).toBe(false)
+    await wrapper.get(retryOnce).setValue(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#degrade-answer-rules').text()).toContain('degradeCheck.answerRetryRules')
+    const enabled = { ...policy, mode: 'custom', checks: ['quick', 'answer'], answer_retry_once: true }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...enabled, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[0][1]).toStrictEqual(enabled)
+    expect(wrapper.get<HTMLInputElement>(retryOnce).element.checked).toBe(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(retryOnce).setValue(false)
+    expect(wrapper.get('#degrade-answer-rules').text()).toContain('degradeCheck.questionRules')
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...original, revision: 7 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[1][1]).toStrictEqual({ ...original, revision: 6 })
+  })
+
+  it('keeps the initial effort and drops same-question retries when removing independent answers', async () => {
+    const configured = {
+      ...policy, mode: 'profiled', checks: ['quick', 'answer'], answer_question: 'bag', answer_retry_once: true,
+      check_profiles: { answer: { model: 'gpt-6.3-astra', effort: 'xhigh' } }
+    }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: configured })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(retryOnce).element.checked).toBe(true)
+    expect(wrapper.get<HTMLSelectElement>(effort('answer')).element.value).toBe('xhigh')
+    expect(wrapper.get('#degrade-answer-rules').text()).toContain('degradeCheck.answerRetryRules')
+    await wrapper.get(method('answer')).setValue(false)
+    expect(wrapper.find(retryOnce).exists()).toBe(false)
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[0][1]).toStrictEqual(policy)
   })
 
   it.each(['arithmetic', 'bag'])('saves a single fixed %s question and returns to the legacy random mode', async choice => {
