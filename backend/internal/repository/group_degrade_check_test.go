@@ -79,7 +79,8 @@ func TestGroupDegradePostgresProbeModels(t *testing.T) {
 		require.NoError(t, err)
 		_, err = r.ApplyGroupDegradeResult(ctx, groupDegradeSnapshot(t, db, 1), 20, guard, service.GroupDegradeResult{})
 		require.NoError(t, err)
-		marker := groupDegradeSnapshot(t, db, 1).Extra["fast_degrade_check"].(map[string]any)
+		marker, ok := groupDegradeSnapshot(t, db, 1).Extra["fast_degrade_check"].(map[string]any)
+		require.True(t, ok)
 		require.Equal(t, tc.primary, marker["probe_model"])
 		if tc.answer == "" {
 			require.NotContains(t, marker, "answer_model")

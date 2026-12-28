@@ -16,4 +16,4 @@
 
 代码：[判定](../../../backend/internal/service/group_degrade_check.go)、[快检](../../../backend/internal/service/group_degrade_probe.go)、[答题](../../../backend/internal/service/group_degrade_answer.go)、[标记](../../../backend/internal/repository/group_degrade_check.go)、[表单](../../../frontend/src/components/admin/group/GroupDegradeCheckModal.vue)。复用 settings 和账号 extra；双检记录 probe_model 和 answer_model。旧版本不识别 both，回滚前先在新版将双选分组改回单选并保存。
 
-验证入口：后端 TestGroupDegrade、隔离 PostgreSQL TestGroupDegradePostgres、前端 GroupDegradeCheckModal 及翻译测试。发布与验收结果另记。
+首版 68e7f890db44。后端 TestGroupDegrade、隔离 PostgreSQL TestGroupDegradePostgres（12 项）、前端 GroupDegradeCheckModal 及翻译测试（33 项）通过。浏览器以模拟管理员验证双选保存、刷新回显、空选拦截和切回快检复核。静态检查指出数据库测试的类型断言未检查结果，已加入显式断言。发布与验收结果另记。
