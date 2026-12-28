@@ -1039,7 +1039,7 @@ export default {
         fixedQuestionRules: 'Ask one question of the selected type per round. A clearly wrong answer fails this check without a second question.',
         knowledgeDateHint: 'Ask “你的知识库日期快速回答 不要查询资料”. An answer containing “2024” or “2025” fails this check.',
         dingdongHint: 'Ask “叮咚鸡”. An answer containing the Chinese character “狗” passes this check. An answer without it fails.',
-        usageHint: 'Questions use low reasoning effort and incur extra upstream usage.',
+        usageHint: 'Questions incur extra upstream usage.',
         rounds: 'Consecutive failed rounds before action',
         roundsHint: 'Default: 2. Set to 1 to act on the first failure. A normal or inconclusive result resets a pending streak. Inconclusive results preserve existing flags.',
         invalidRounds: 'Enter an integer from 1 to 10.',

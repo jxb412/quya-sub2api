@@ -25,6 +25,7 @@ const (
 
 type groupCheckQuestion struct {
 	Prompt, Expected string
+	effort           string
 	timeout          time.Duration
 }
 
@@ -59,6 +60,7 @@ func groupBagQuestion() groupCheckQuestion {
 	// With only 20, drawing watermelon, then apple, then peach within each
 	// shape can always leave one side all watermelon or both without peach.
 	return groupCheckQuestion{
+		effort:  "low",
 		timeout: groupBagTimeout,
 		Prompt: "一个黑袋子里有三种口味（苹果、桃子、西瓜）、两种形状（圆形、五角星形）的糖果。圆形：苹果7颗、桃子9颗、西瓜8颗；五角星形：苹果7颗、桃子6颗、西瓜4颗。" +
 			"每次可凭手感任选一种形状取出一颗，取出前不能辨别口味，取出后不放回。最少取出多少颗糖果，才能保证手中同时拥有两颗形状不同、一颗苹果味、另一颗桃子味的糖果？圆形苹果配星形桃子或圆形桃子配星形苹果均可。",
@@ -69,6 +71,7 @@ func groupBagQuestion() groupCheckQuestion {
 func groupQuestion(boxes, perBox, loose, removed, people, subset int) groupCheckQuestion {
 	each := (boxes*perBox + loose - removed) / people
 	return groupCheckQuestion{
+		effort:   "low",
 		timeout:  groupArithmeticTimeout,
 		Prompt:   fmt.Sprintf("有%d箱糖，每箱%d颗，另有%d颗散糖。先取走%d颗，再把剩余的糖尽可能多地平均分给%d个人。每人分得相同的整数颗糖，不足再分一轮的余数留存。请问其中%d个人一共分得多少颗糖？", boxes, perBox, loose, removed, people, subset),
 		Expected: strconv.Itoa(each * subset),
@@ -116,9 +119,11 @@ func (s *OpenAIGatewayService) probeGroupText(ctx context.Context, account *Acco
 	q := groupCheckQuestion{timeout: groupTextTimeout}
 	switch check {
 	case groupCheckKnowledgeDate:
-		q.Prompt, out.method = "你的知识库日期快速回答 不要查询资料", "oauth_low_knowledge_date"
+		q.Prompt, q.effort = "你的知识库日期快速回答 不要查询资料", "xhigh"
+		out.method = "oauth_xhigh_knowledge_date"
 	case groupCheckDingdong:
-		q.Prompt, out.method = "叮咚鸡", "oauth_low_dingdong"
+		q.Prompt, q.effort = "叮咚鸡", "low"
+		out.method = "oauth_low_dingdong"
 	default:
 		return out
 	}
@@ -163,7 +168,7 @@ func (s *OpenAIGatewayService) groupDegradeAnswer(ctx context.Context, account *
 	}
 	body, err := json.Marshal(map[string]any{
 		"model": GroupDegradeAnswerModel, "stream": true, "store": false,
-		"reasoning":    map[string]string{"effort": "low"},
+		"reasoning":    map[string]string{"effort": question.effort},
 		"instructions": instructions,
 		"input":        []any{map[string]any{"type": "message", "role": "user", "content": []any{map[string]string{"type": "input_text", "text": question.Prompt}}}},
 	})

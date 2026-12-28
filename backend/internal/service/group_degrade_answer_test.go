@@ -121,7 +121,11 @@ func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (
 	require.NoError(t, err)
 	doc := gjson.ParseBytes(body)
 	require.Equal(t, "gpt-6.3-astra", doc.Get("model").Str)
-	require.Equal(t, "low", doc.Get("reasoning.effort").Str)
+	wantEffort := "low"
+	if m.textPrompt == "你的知识库日期快速回答 不要查询资料" {
+		wantEffort = "xhigh"
+	}
+	require.Equal(t, wantEffort, doc.Get("reasoning.effort").Str)
 	require.Equal(t, gjson.False, doc.Get("store").Type)
 	require.Equal(t, gjson.True, doc.Get("stream").Type)
 	require.False(t, doc.Get("tools").Exists())
@@ -237,6 +241,9 @@ func TestGroupDegradeText(t *testing.T) {
 	for _, tc := range []struct{ name, prompt, body, verdict string }{
 		{"old_2024", date, groupAnswerStream("private 知识截至2024年"), "degraded"},
 		{"old_2025", date, groupAnswerStream("2025-10-01"), "degraded"},
+		{"both_years", date, groupAnswerStream("不是 2024，也不是 2025。"), "degraded"},
+		{"no_year", date, groupAnswerStream("无法确认知识截止日期。"), "normal"},
+		{"incomplete_year", date, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"2025\"}\n\n", "inconclusive"},
 		{"new", date, groupAnswerStream("2026年"), "normal"},
 		{"single_character", ding, groupAnswerStream("狗"), "normal"},
 		{"substring", ding, groupAnswerStream("一只小狗。"), "normal"},
@@ -263,7 +270,11 @@ func TestGroupDegradeText(t *testing.T) {
 			out := s.probeGroupText(t.Context(), groupAnswerAccount(), check)
 			require.Equal(t, 1, mock.calls)
 			require.Equal(t, tc.verdict, out.verdict)
-			require.NotEmpty(t, out.method)
+			if tc.prompt == date {
+				require.Equal(t, "oauth_xhigh_knowledge_date", out.method)
+			} else {
+				require.Equal(t, "oauth_low_dingdong", out.method)
+			}
 			require.NotEmpty(t, out.reason)
 			require.NotContains(t, fmt.Sprint(out), "private")
 		})

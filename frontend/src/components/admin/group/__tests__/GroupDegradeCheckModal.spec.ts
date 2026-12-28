@@ -364,8 +364,8 @@ describe('group downgrade checks', () => {
     const quick = wrapper.get<HTMLInputElement>('input[value="quick"]')
     const answer = wrapper.get<HTMLInputElement>('input[value="answer"]')
     expect(quick.element.closest('label')?.textContent).toContain('gpt-6.2-astra')
-    expect(answer.element.closest('label')?.textContent).toContain('gpt-6.3-astra')
-    expect(wrapper.text()).toContain('degradeCheck.verifyAnswer{"model":"gpt-6.3-astra"}')
+    expect(answer.element.closest('label')?.textContent).toContain('gpt-6.3-astra · low')
+    expect(wrapper.text()).toContain('degradeCheck.verifyAnswer{"model":"gpt-6.3-astra · low"}')
     expect(quick.element.checked).toBe(true)
     expect(answer.element.checked).toBe(false)
     await answer.setValue(true)
@@ -457,13 +457,13 @@ describe('group downgrade checks', () => {
   })
 
   it.each([
-    ['knowledge_date', 'knowledgeDateHint'],
-    ['dingdong', 'dingdongHint']
-  ])('supports %s alone and hides unselected question rules', async (name, hint) => {
+    ['knowledge_date', 'knowledgeDateHint', 'xhigh'],
+    ['dingdong', 'dingdongHint', 'low']
+  ])('supports %s alone and hides unselected question rules', async (name, hint, effort) => {
     const wrapper = open()
     await flushPromises()
     const input = wrapper.get<HTMLInputElement>(method(name))
-    expect(input.element.closest('label')?.textContent).toContain('gpt-6.3-astra')
+    expect(input.element.closest('label')?.textContent).toContain(`gpt-6.3-astra · ${effort}`)
     await input.setValue(true)
     await wrapper.get(method('quick')).setValue(false)
     expect(wrapper.text()).toContain('degradeCheck.' + hint)

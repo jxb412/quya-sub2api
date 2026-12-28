@@ -29,7 +29,7 @@
                 :class="draft.checks.includes(mode) ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/30' : 'border-gray-200 dark:border-dark-600'">
                 <input v-model="draft.checks" type="checkbox" name="degrade-mode" :value="mode"
                   class="mt-0.5 h-4 w-4 shrink-0 rounded text-primary-600" />
-                <span class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span class="flex flex-col gap-0.5">
                   <span>{{ t(`admin.groups.degradeCheck.${mode}`) }}</span>
                   <span class="text-xs text-gray-500 dark:text-gray-400">{{ model }}</span>
                 </span>
@@ -309,9 +309,9 @@ const emit = defineEmits<{ close: []; completed: [] }>()
 const counters = ['total', 'normal', 'pending', 'degraded', 'paused', 'inconclusive'] as const
 const checkModels = {
   quick: 'gpt-6.2-astra',
-  answer: 'gpt-6.3-astra',
-  knowledge_date: 'gpt-6.3-astra',
-  dingdong: 'gpt-6.3-astra'
+  answer: 'gpt-6.3-astra · low',
+  knowledge_date: 'gpt-6.3-astra · xhigh',
+  dingdong: 'gpt-6.3-astra · low'
 } satisfies Record<GroupDegradeCheckMethod, string>
 const checkOrder = Object.keys(checkModels) as GroupDegradeCheckMethod[]
 const actions = ['mark', 'pause', 'reassign'] as const
