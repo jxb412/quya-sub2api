@@ -1,5 +1,5 @@
 <template>
-  <div class="flex items-center gap-2">
+  <div class="flex items-center gap-2" :class="{ 'max-md:max-w-[168px] max-md:flex-wrap max-md:justify-end': degradeMarker }">
     <!-- Rate Limit Display (429) - Two-line layout -->
     <div v-if="!hasError && isRateLimited" class="flex flex-col items-center gap-1">
       <span class="badge text-xs badge-warning">{{ t('admin.accounts.status.rateLimited') }}</span>
@@ -35,7 +35,7 @@
     <span
       v-if="degradeMarker"
       data-testid="account-degrade-marker"
-      class="flex max-w-[168px] cursor-help flex-col items-start gap-1"
+      class="flex max-w-[168px] cursor-help flex-col items-start gap-1 max-md:order-last max-md:basis-full max-md:items-end"
       :title="degradeHint"
       :aria-label="degradeHint"
     >
@@ -44,7 +44,7 @@
       </span>
       <span
         data-testid="account-degrade-reason"
-        class="whitespace-pre-line break-words text-left text-[11px] leading-4 text-amber-800 dark:text-amber-300"
+        class="whitespace-pre-line break-words text-right text-[11px] leading-4 text-amber-800 md:text-left dark:text-amber-300"
       >{{ degradeReason }}</span>
     </span>
 
@@ -181,7 +181,7 @@ import Icon from '@/components/icons/Icon.vue'
 import type { Account } from '@/types'
 import { formatCountdown, formatDateTime, formatDateTimeToMinute, formatCountdownWithSuffix, formatTime } from '@/utils/format'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 const props = defineProps<{
   account: Account
@@ -203,8 +203,11 @@ const degradeReason = computed(() => {
   // Combined checks store only the first code, but include every failure in the message.
   const message = typeof marker.message === 'string' ? marker.message.trim() : ''
   if (!message) {
-    if (marker.reason === 'knowledge_date_old') return t('admin.accounts.status.degradeOldYear')
-    return (typeof marker.reason === 'string' && marker.reason.trim()) || t('admin.accounts.status.degradeUnknown')
+    const code = typeof marker.reason === 'string' ? marker.reason.trim() : ''
+    if (!code) return t('admin.accounts.status.degradeUnknown')
+    if (code === 'knowledge_date_old') return t('admin.accounts.status.degradeOldYear')
+    const key = `admin.accounts.status.degradeCodes.${code}`
+    return /^[a-z_]+$/.test(code) && te(key) ? t(key) : code
   }
   if (marker.method === 'oauth_minimal' || marker.method === 'oauth_minimal_ws') {
     return t('admin.accounts.status.degradeQuick', { reason: message })

@@ -489,6 +489,15 @@ export default {
         degradeUnknown: '未记录降智原因',
         degradeQuick: '快检：{reason}',
         degradeOldYear: '知识库日期含 2024 或 2025',
+        degradeCodes: {
+          silent_model_rewrite: '快检：返回模型与请求不符',
+          oauth_minimal_accepted: '快检：异常接受 minimal 档位',
+          oauth_minimal_none_supported: '快检：异常支持 none 档位',
+          model_not_accessible: '快检：探测模型不可访问',
+          answer_wrong: '答题错误',
+          answer_wrong_twice: '连续两道题回答错误',
+          dingdong_missing: '叮咚鸡：回答未包含“狗”'
+        },
         degradePaused: '检测时已自动暂停',
         tempUnschedulableUntil: '预计 {time} 恢复'
       },

@@ -8,6 +8,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
+      te: (key: string) => key.endsWith('.oauth_minimal_none_supported'),
       t: (key: string, args?: Record<string, unknown>) => [key, ...Object.values(args ?? {})].join(' ')
     })
   }
@@ -85,6 +86,7 @@ describe('AccountStatusIndicator', () => {
   it.each([
     [{ method: 'oauth_minimal_ws', message: '探测返回的模型与请求不符' }, 'degradeQuick 探测返回的模型与请求不符'],
     [{ message: '知识库日期命中旧年份' }, 'degradeOldYear'],
+    [{ reason: 'oauth_minimal_none_supported' }, 'degradeCodes.oauth_minimal_none_supported'],
     [{ reason: 'legacy_reason' }, 'legacy_reason'],
     [{}, 'degradeUnknown']
   ])('supports single and historical markers: %o', (details, expected) => {

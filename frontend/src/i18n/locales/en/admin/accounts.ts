@@ -260,6 +260,15 @@ export default {
         degradeUnknown: 'No downgrade reason recorded',
         degradeQuick: 'Quick check: {reason}',
         degradeOldYear: 'Knowledge date included 2024 or 2025',
+        degradeCodes: {
+          silent_model_rewrite: 'Quick check: unexpected model',
+          oauth_minimal_accepted: 'Quick check: unexpectedly accepted minimal effort',
+          oauth_minimal_none_supported: 'Quick check: unexpectedly supported none effort',
+          model_not_accessible: 'Quick check: model inaccessible',
+          answer_wrong: 'Incorrect answer',
+          answer_wrong_twice: 'Two incorrect answers in a row',
+          dingdong_missing: 'Dingdong: answer did not contain “狗”'
+        },
         degradePaused: 'Auto-paused at detection',
         tempUnschedulableUntil: 'Resumes {time}'
       },

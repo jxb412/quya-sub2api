@@ -6,4 +6,4 @@
 
 [知识库判定](../../../backend/internal/service/group_degrade_answer.go)只把匹配到的固定年份写入原有说明，不存回答原文。旧记录只能确定包含 2024 或 2025，不补写历史数据。不改投票规则、调度、分组配置或数据库结构。
 
-本地验证：[后端](../../../backend/internal/service/group_degrade_answer_test.go)及仓库层 TestGroupDegrade 通过；[账号组件](../../../frontend/src/components/account/__tests__/AccountStatusIndicator.spec.ts)、分组组件和语言包共 46 项通过，覆盖转组、多项失败、历史标记和恢复；类型检查和 ESLint 通过。
+初版 `48cfc6d4b7ed` 后补充了窄屏独立换行和已知历史原因码的中英文提示。本地验证：[后端](../../../backend/internal/service/group_degrade_answer_test.go)及仓库层 TestGroupDegrade 通过；[账号组件](../../../frontend/src/components/account/__tests__/AccountStatusIndicator.spec.ts)、分组组件和语言包共 47 项通过，覆盖转组、多项失败、历史标记和恢复；类型检查和 ESLint 通过。
