@@ -9,3 +9,13 @@
 入口：`backend/internal/handler/admin/group_degrade_check.go`、`backend/internal/service/group_degrade_{answer,check,recheck,recovery}.go`、`backend/internal/repository/group_degrade_check.go`；前端 `frontend/src/api/admin/groups.ts`、`components/admin/group/` 下的 GroupDegradeMethods、两个设置弹窗及对应中英文文案。
 
 验证覆盖：GroupDegrade 服务和管理员入口、PostgreSQL 标记、策略隔离和连续失败轮数、两个弹窗保存与回读及账号页。隔离应用使用模拟上游核对批量和单号恢复，不改真实账号。
+
+## 交付记录
+
+[应用提交 b287dbf01fc1](https://github.com/jxb412/quya-sub2api/commit/b287dbf01fc123b4334ae42aaffb5259d131a338)。本地 Go 巡检与管理接口专项、21 组隔离 PostgreSQL 测试、前端 58 个定向用例、ESLint、类型检查和前端构建均通过。浏览器模拟保存及刷新回读成功；隔离应用的四项联检覆盖首答正确、复核改对和两次答错，最后一类未恢复，同一账号再单独复测通过后恢复分组和优先级。
+
+[CI](https://github.com/jxb412/quya-sub2api/actions/runs/52341939391) 的 Linux 单元及集成测试、前端、静态检查、发布工具和[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/52341939301)通过。macOS 任务因托管执行机不足取消，部署脚本和工作流与上版一致。本地 Git Bash 通过语法与四项跨平台检查，未验证 macOS 专用的 stat 权限断言。
+
+[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/52341944229)通过，版本 `0.4.61-quya.1-ctxpool.b287dbf01fc1`，摘要 `sha256:41e5bfe73a695eba04fc04c1dbc2eece702f5565a0a992506b6e1c4bcc4844fd`。测试服已部署，健康且无重启。独立答题开关默认关闭、巡检及恢复分别保存、关闭、拒绝非法组合，以及用量、Luna、Zstd、TEAM、余额提醒等隔离验收通过，临时资源已清理。
+
+三台正式服已预拉并验证同一镜像摘要，仍运行 0.4.60，健康和回退条件复查通过。主备库迁移账本、现用容器、巡检和手动恢复设置保持不变。
