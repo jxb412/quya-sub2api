@@ -7,3 +7,5 @@
 [请求和判定](../../../backend/internal/service/group_degrade_answer.go)按题目指定推理档位，单独日期检测的 method 为 `oauth_xhigh_knowledge_date`。[分组页面](../../../frontend/src/components/admin/group/GroupDegradeCheckModal.vue)分别显示各答题项档位，并同步更新中英文提示。沿用[原有设置](2026-12-28-group-checks.md)，不添加开关、不重写策略，不改数据库结构。已选中日期检测的分组升级后自动使用新档位，回退 .56 会恢复 low。
 
 本地验证：后端 TestGroupDegrade 通过，[请求测试](../../../backend/internal/service/group_degrade_answer_test.go)核对上游请求模型和推理档位，覆盖单个年份、两个年份、无年份、部分响应和限流。前端 40 项测试、类型检查及 ESLint 通过。
+
+提交 `b380c41d5bbd` 未单独切换服务器。与[账号降智原因](2026-12-28-account-degrade-reasons.md)一同随 `9e206d89ec4e` 发布，测试服核对了实际前端包中的 xhigh 和 low 标签，正式服三台均完成升级。
