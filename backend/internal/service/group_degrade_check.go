@@ -38,6 +38,7 @@ var (
 )
 
 type GroupDegradeGuard struct {
+	LegacyGroupIDs       []int64
 	EnableSyncOnReassign bool
 	Recheck              bool
 	ReassignGroupIDs     []int64
@@ -133,18 +134,19 @@ type degradeStreak struct {
 }
 
 type degradeDocument struct {
-	RecheckEpoch  string                  `json:"recheck_epoch,omitempty"`
-	NextRecheckAt *time.Time              `json:"next_recheck_at,omitempty"`
-	LastRecheck   *GroupDegradeSummary    `json:"last_recheck,omitempty"`
-	Streaks       map[int64]degradeStreak `json:"streaks,omitempty"`
-	Policy        GroupDegradePolicy      `json:"policy"`
-	Trigger       string                  `json:"trigger,omitempty"`
-	StartedAt     *time.Time              `json:"started_at,omitempty"`
-	RunID         string                  `json:"run_id,omitempty"`
-	LeaseUntil    int64                   `json:"lease_until,omitempty"`
-	NextRunAt     *time.Time              `json:"next_run_at,omitempty"`
-	LastRun       *GroupDegradeSummary    `json:"last_run,omitempty"`
-	LastError     string                  `json:"last_error,omitempty"`
+	Recovery      *degradeRecoveryDocument `json:"recovery,omitempty"`
+	RecheckEpoch  string                   `json:"recheck_epoch,omitempty"`
+	NextRecheckAt *time.Time               `json:"next_recheck_at,omitempty"`
+	LastRecheck   *GroupDegradeSummary     `json:"last_recheck,omitempty"`
+	Streaks       map[int64]degradeStreak  `json:"streaks,omitempty"`
+	Policy        GroupDegradePolicy       `json:"policy"`
+	Trigger       string                   `json:"trigger,omitempty"`
+	StartedAt     *time.Time               `json:"started_at,omitempty"`
+	RunID         string                   `json:"run_id,omitempty"`
+	LeaseUntil    int64                    `json:"lease_until,omitempty"`
+	NextRunAt     *time.Time               `json:"next_run_at,omitempty"`
+	LastRun       *GroupDegradeSummary     `json:"last_run,omitempty"`
+	LastError     string                   `json:"last_error,omitempty"`
 }
 
 func (d *degradeDocument) running(now time.Time) bool {
@@ -164,6 +166,9 @@ func (d *degradeDocument) due(now time.Time) bool {
 }
 
 type degradeAccountStore interface {
+	GetByID(context.Context, int64) (*Account, error)
+	ListGroupDegradeRecovery(context.Context, int64) ([]Account, error)
+	ApplyGroupDegradeRecovery(context.Context, *Account, int64, GroupDegradeGuard) error
 	ListByGroup(context.Context, int64) ([]Account, error)
 	ApplyGroupDegradeResult(context.Context, *Account, int64, GroupDegradeGuard, GroupDegradeResult) (bool, error)
 	GroupDegradeInterceptionStats(context.Context, int64) (GroupDegradeInterceptionStats, error)
@@ -474,7 +479,10 @@ func (s *GroupDegradeService) Update(ctx context.Context, id int64, p GroupDegra
 	p.Revision++
 	old := d
 	now := time.Now().UTC()
-	d = degradeDocument{Policy: p, LastRun: old.LastRun}
+	if old.Trigger == recoveryTrigger && old.running(now) {
+		return nil, errDegradeRunning
+	}
+	d = degradeDocument{Policy: p, LastRun: old.LastRun, Recovery: old.Recovery}
 	d.reschedule(now)
 	d.configureRecheck(old, now)
 	if err = s.save(ctx, id, prev, d); err != nil {
@@ -504,7 +512,7 @@ func (s *GroupDegradeService) start(ctx context.Context, id, revision int64, inc
 	}
 	now := time.Now().UTC()
 	if d.RunID != "" && !d.running(now) {
-		if d.Trigger != groupDegradeRecheck {
+		if d.Trigger != groupDegradeRecheck && d.Trigger != recoveryTrigger {
 			d.Streaks = nil
 		}
 		// An interrupted run may have committed pauses without saving its
@@ -519,6 +527,11 @@ func (s *GroupDegradeService) start(ctx context.Context, id, revision int64, inc
 	if d.running(now) {
 		return d, errDegradeRunning
 	}
+	return s.claimRun(ctx, id, d, prev, trigger, func(owned degradeDocument) { s.run(id, owned, includePaused) })
+}
+
+func (s *GroupDegradeService) claimRun(ctx context.Context, id int64, d degradeDocument, prev *string, trigger string, run func(degradeDocument)) (degradeDocument, error) {
+	now := time.Now().UTC()
 	select {
 	case s.slots <- struct{}{}:
 	default:
@@ -532,7 +545,7 @@ func (s *GroupDegradeService) start(ctx context.Context, id, revision int64, inc
 	}
 	d.Trigger, d.StartedAt, d.LastError = trigger, &now, ""
 	d.RunID, d.LeaseUntil = uuid.NewString(), now.Add(groupDegradeLease).Unix()
-	if err = s.save(ctx, id, prev, d); err != nil {
+	if err := s.save(ctx, id, prev, d); err != nil {
 		<-s.slots
 		return d, err
 	}
@@ -540,7 +553,7 @@ func (s *GroupDegradeService) start(ctx context.Context, id, revision int64, inc
 	go func() {
 		defer s.wg.Done()
 		defer func() { <-s.slots }()
-		s.run(id, d, includePaused)
+		run(d)
 	}()
 	return d, nil
 }
@@ -564,8 +577,14 @@ func (s *GroupDegradeService) persistRun(ctx context.Context, id int64, run stri
 }
 
 func (s *GroupDegradeService) run(id int64, d degradeDocument, includePaused bool) {
+	ctx, finish := s.watchLease(id, d.RunID)
+	summary, err := s.check(ctx, id, d, includePaused)
+	finish()
+	s.finishCheck(id, d.RunID, summary, err)
+}
+
+func (s *GroupDegradeService) watchLease(id int64, runID string) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(s.ctx)
-	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -575,7 +594,7 @@ func (s *GroupDegradeService) run(id int64, d degradeDocument, includePaused boo
 			select {
 			case <-timer.C:
 				db, stop := context.WithTimeout(ctx, 5*time.Second)
-				err := s.persistRun(db, id, d.RunID, nil, "")
+				err := s.persistRun(db, id, runID, nil, "")
 				stop()
 				if err != nil {
 					cancel()
@@ -586,9 +605,10 @@ func (s *GroupDegradeService) run(id int64, d degradeDocument, includePaused boo
 			}
 		}
 	}()
-	summary, err := s.check(ctx, id, d, includePaused)
-	cancel()
-	<-done
+	return ctx, func() { cancel(); <-done }
+}
+
+func (s *GroupDegradeService) finishCheck(id int64, runID string, summary *GroupDegradeSummary, err error) {
 	if s.ctx.Err() != nil {
 		return
 	}
@@ -598,7 +618,7 @@ func (s *GroupDegradeService) run(id int64, d degradeDocument, includePaused boo
 	}
 	db, stop := context.WithTimeout(s.ctx, 5*time.Second)
 	defer stop()
-	if err := s.persistRun(db, id, d.RunID, summary, message); err != nil && !errors.Is(err, ErrGroupDegradeStale) {
+	if err := s.persistRun(db, id, runID, summary, message); err != nil && !errors.Is(err, ErrGroupDegradeStale) {
 		slog.Warn("group degradation result unavailable", "group_id", id)
 	}
 }
@@ -707,6 +727,16 @@ func (s *GroupDegradeService) check(ctx context.Context, id int64, d degradeDocu
 loop:
 	for i := range accounts {
 		a := &accounts[i]
+		// Keep the source marker available to restore an automatic move
+		// or pause. Regular probes cannot resume an owned pause.
+		if GroupDegradePendingMove(a) {
+			continue
+		}
+		if !guard.Recheck && !a.Schedulable {
+			if m, ok := readDegradeMarker(a); ok && m.AutoPaused {
+				continue
+			}
+		}
 		eligible := degradeEligible(a, includePaused)
 		if guard.Recheck {
 			due, owned := GroupDegradeRecheckAt(a, id, d.RecheckEpoch, d.Policy)

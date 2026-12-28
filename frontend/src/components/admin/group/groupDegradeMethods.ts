@@ -1,0 +1,61 @@
+import { computed, type Ref } from 'vue'
+import type {
+  GroupDegradeCheckMethod, GroupDegradeCheckPolicy, GroupDegradeCheckProfile, GroupDegradeProfileMethod
+} from '@/api/admin/groups'
+
+export const defaultProfiles: Record<GroupDegradeProfileMethod, GroupDegradeCheckProfile> = {
+  answer: { model: 'gpt-6.3-astra', effort: 'low' },
+  knowledge_date: { model: 'gpt-6.3-astra', effort: 'xhigh' },
+  dingdong: { model: 'gpt-6.3-astra', effort: 'low' }
+}
+const profileMethods = Object.keys(defaultProfiles) as GroupDegradeProfileMethod[]
+export const checkOrder: GroupDegradeCheckMethod[] = ['quick', ...profileMethods]
+export const efforts: GroupDegradeCheckProfile['effort'][] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+export interface MethodDraft {
+  checks: GroupDegradeCheckMethod[]
+  check_profiles: typeof defaultProfiles
+  answer_question: NonNullable<GroupDegradeCheckPolicy['answer_question']> | 'random'
+  verify_answer: boolean
+}
+
+export function editableMethods(checks: GroupDegradeCheckMethod[], policy?: Pick<GroupDegradeCheckPolicy, 'answer_question' | 'check_profiles'>): MethodDraft {
+  const profiles = policy?.check_profiles
+  return {
+    checks: [...checks],
+    check_profiles: {
+      answer: { ...defaultProfiles.answer, ...profiles?.answer },
+      knowledge_date: { ...defaultProfiles.knowledge_date, ...profiles?.knowledge_date },
+      dingdong: { ...defaultProfiles.dingdong, ...profiles?.dingdong }
+    },
+    answer_question: checks.includes('answer') && policy?.answer_question || 'random',
+    verify_answer: false
+  }
+}
+
+export function useDegradeMethods(draft: Readonly<Ref<MethodDraft>>) {
+  const validMode = computed(() => draft.value.checks.length > 0)
+  const quickOnly = computed(() => draft.value.checks.length === 1 && draft.value.checks[0] === 'quick')
+  const hasAnswer = computed(() => draft.value.checks.includes('answer'))
+  const activeProfiles = computed(() => profileMethods.filter(method =>
+    draft.value.checks.includes(method) || (method === 'answer' && quickOnly.value && draft.value.verify_answer)))
+
+  function profileText(method: GroupDegradeCheckMethod) {
+    if (method === 'quick') return 'gpt-6.2-astra · minimal'
+    const { model, effort } = draft.value.check_profiles[method]
+    return `${model || '—'} · ${effort}`
+  }
+  function validModel(method: GroupDegradeProfileMethod) {
+    return /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(draft.value.check_profiles[method].model)
+  }
+  const validProfiles = computed(() => activeProfiles.value.every(method =>
+    validModel(method) && efforts.includes(draft.value.check_profiles[method].effort)))
+  function matchesProfile(method: GroupDegradeProfileMethod, profile: GroupDegradeCheckProfile) {
+    const { model, effort } = draft.value.check_profiles[method]
+    return model === profile.model && effort === profile.effort
+  }
+  function isDefaultProfile(method: GroupDegradeProfileMethod) {
+    return matchesProfile(method, defaultProfiles[method])
+  }
+  return { validMode, quickOnly, hasAnswer, activeProfiles, profileText, validModel, validProfiles, matchesProfile, isDefaultProfile }
+}

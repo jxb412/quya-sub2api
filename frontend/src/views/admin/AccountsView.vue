@@ -302,6 +302,10 @@
           <template #cell-status="{ row }">
             <div class="flex items-center gap-1.5">
               <AccountStatusIndicator :account="row" @show-temp-unsched="handleShowTempUnsched" />
+              <button v-if="canRecover(row)" type="button" class="shrink-0 text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                data-testid="account-degrade-recovery" @click.stop="openRecovery(row)">
+                {{ t('admin.groups.recovery.single') }}
+              </button>
             </div>
           </template>
           <template #cell-schedulable="{ row }">
@@ -472,6 +476,8 @@
     <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
+    <GroupDegradeRecoveryModal v-if="recovery" :group-id="recovery.groupID" :group-name="groupsByID.get(recovery.groupID)?.name"
+      :account-id="recovery.accountID" @close="recovery = null" @completed="load()" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
     <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
     <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @stats="handleViewStats" @schedule="handleSchedule" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
@@ -534,6 +540,7 @@ import AccountStatsModal from '@/components/admin/account/AccountStatsModal.vue'
 import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
 import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
+import GroupDegradeRecoveryModal from '@/components/admin/group/GroupDegradeRecoveryModal.vue'
 import AccountUsageCell from '@/components/account/AccountUsageCell.vue'
 import AccountTodayStatsCell from '@/components/account/AccountTodayStatsCell.vue'
 import AccountGroupsCell from '@/components/account/AccountGroupsCell.vue'
@@ -565,6 +572,16 @@ const accountGroupsForRow = (account: Pick<AccountListItem, 'group_ids'>): Admin
   const groupIDs = account.group_ids ?? []
   if (groupIDs.length === 0) return []
   return groupIDs.map(id => groupsByID.value.get(id)).filter((group): group is AdminGroup => Boolean(group))
+}
+const recovery = ref<{ accountID: number; groupID: number } | null>(null)
+function canRecover(account: AccountListItem) {
+  const marker = account.extra?.fast_degrade_check
+  return authStore.isAdmin && !authStore.isSimpleMode && account.platform === 'openai' && account.type === 'oauth' &&
+    marker?.degraded === true && Number.isSafeInteger(marker.group_id) && (marker.group_id ?? 0) > 0
+}
+function openRecovery(account: AccountListItem) {
+  const groupID = account.extra?.fast_degrade_check?.group_id
+  if (groupID && canRecover(account)) recovery.value = { accountID: account.id, groupID }
 }
 const accountTableRef = ref<HTMLElement | null>(null)
 const dataTableRef = ref<InstanceType<typeof DataTable> | null>(null)
@@ -1473,6 +1490,7 @@ const isAnyModalOpen = computed(() => {
     showDeleteDialog.value ||
     showReAuth.value ||
     showTest.value ||
+    !!recovery.value ||
     showStats.value ||
     showSchedulePanel.value ||
     showErrorPassthrough.value ||

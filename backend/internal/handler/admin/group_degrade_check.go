@@ -37,8 +37,12 @@ func (h *GroupHandler) degradeID(c *gin.Context) (int64, bool) {
 }
 
 func decodeDegradeInput(c *gin.Context, v any) bool {
+	return decodeDegradeBounded(c, v, 4096)
+}
+
+func decodeDegradeBounded(c *gin.Context, v any, limit int64) bool {
 	// A policy may include 50 target IDs and up to three model overrides.
-	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 	dec.DisallowUnknownFields()
 	return dec.Decode(v) == nil && dec.Decode(&struct{}{}) == io.EOF
 }

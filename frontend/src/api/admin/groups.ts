@@ -45,6 +45,66 @@ export interface GroupDegradeCheckPolicy {
   revision: number
 }
 
+export interface GroupDegradeRecoveryPolicy {
+  revision: number
+  checks: GroupDegradeCheckMethod[]
+  answer_question?: GroupDegradeCheckPolicy['answer_question']
+  check_profiles?: GroupDegradeCheckPolicy['check_profiles']
+  legacy_group_ids?: number[]
+}
+
+export interface GroupDegradeRecoveryState {
+  policy: GroupDegradeRecoveryPolicy
+  candidates: {
+    account_id: number
+    account_name: string
+    current_group_ids: number[]
+    restore_group_ids: number[]
+    legacy: boolean
+    blocked?: string
+  }[]
+  status: {
+    running: boolean
+    busy: boolean
+    run_id?: string
+    last_error?: string
+    last_run?: {
+      run_id: string
+      started_at: string
+      finished_at: string
+      total: number
+      restored: number
+      items: {
+        account_id: number
+        account_name: string
+        status: 'restored' | 'degraded' | 'inconclusive' | 'skipped'
+        message: string
+      }[]
+    }
+  }
+}
+
+const recoveryURL = (id: number) => `/admin/groups/${id}/degrade-check/recovery`
+
+export async function getGroupDegradeRecovery(id: number): Promise<GroupDegradeRecoveryState> {
+  const { data } = await apiClient.get<GroupDegradeRecoveryState>(recoveryURL(id))
+  return data
+}
+
+export async function setGroupDegradeRecovery(id: number, policy: GroupDegradeRecoveryPolicy): Promise<GroupDegradeRecoveryState> {
+  const { data } = await apiClient.put<GroupDegradeRecoveryState>(recoveryURL(id), policy)
+  return data
+}
+
+export async function runGroupDegradeRecovery(id: number, options: {
+  revision: number
+  account_ids: number[]
+  legacy_current_groups?: Record<string, number[]>
+}): Promise<GroupDegradeRecoveryState> {
+  const { data } = await apiClient.post<GroupDegradeRecoveryState>(recoveryURL(id) + '/run', options)
+  return data
+}
+
 export interface GroupDegradeSummary {
   group_id: number
   started_at: string
@@ -563,6 +623,9 @@ export const groupsAPI = {
   getGroupDegradeCheck,
   setGroupDegradeCheck,
   runGroupDegradeCheck,
+  getGroupDegradeRecovery,
+  setGroupDegradeRecovery,
+  runGroupDegradeRecovery,
   getAll,
   getByPlatform,
   getAllIncludingInactive,

@@ -120,14 +120,15 @@ func (r *accountRepository) CompareAndSwapGroupDegradeSetting(ctx context.Contex
 
 // Lock destinations against deletion/disable, then serialize account changes
 // before taking any membership locks. FOR UPDATE also blocks new FK inserts.
-func lockDegradeReassignment(ctx context.Context, client *dbent.Client, id int64, targets []int64) error {
+func lockDegradeReassignment(ctx context.Context, client *dbent.Client, id int64, targets, originallyInactive []int64) error {
 	var count int
 	var requiresPrivacy, private bool
 	err := scanSingleRow(ctx, client, `
 		SELECT count(*), COALESCE(bool_or(require_privacy_set),false)
 		FROM (SELECT require_privacy_set FROM groups
-			WHERE id=ANY($1) AND platform='openai' AND status='active' AND deleted_at IS NULL
-			ORDER BY id FOR SHARE) live`, []any{pq.Array(targets)}, &count, &requiresPrivacy)
+			WHERE id=ANY($1) AND platform='openai' AND deleted_at IS NULL
+			  AND (status='active' OR (status='inactive' AND id=ANY($2)))
+			ORDER BY id FOR SHARE) live`, []any{pq.Array(targets), pq.Array(originallyInactive)}, &count, &requiresPrivacy)
 	if err != nil {
 		return err
 	}
@@ -151,13 +152,18 @@ func lockDegradeReassignment(ctx context.Context, client *dbent.Client, id int64
 
 // Do not replace bindings edited during an in-flight probe. Comparing the
 // original timestamps also catches a remove/re-add of the same group.
-func reassignDegradedAccount(ctx context.Context, client *dbent.Client, account *service.Account, source int64, targets []int64) error {
+func verifyDegradeBindings(ctx context.Context, client *dbent.Client, account *service.Account) error {
 	expected := make(map[int64]service.AccountGroup, len(account.AccountGroups))
 	for _, binding := range account.AccountGroups {
 		expected[binding.GroupID] = binding
 	}
-	if _, ok := expected[source]; !ok || len(expected) != len(account.GroupIDs) {
+	if len(expected) != len(account.GroupIDs) || len(expected) != len(account.AccountGroups) {
 		return service.ErrGroupDegradeStale
+	}
+	for _, id := range account.GroupIDs {
+		if _, ok := expected[id]; !ok {
+			return service.ErrGroupDegradeStale
+		}
 	}
 	rows, err := client.QueryContext(ctx, `
 		SELECT group_id, priority, created_at FROM account_groups
@@ -185,8 +191,18 @@ func reassignDegradedAccount(ctx context.Context, client *dbent.Client, account 
 	if len(expected) != 0 {
 		return service.ErrGroupDegradeStale
 	}
+	return nil
+}
+
+func reassignDegradedAccount(ctx context.Context, client *dbent.Client, account *service.Account, source int64, targets []int64) error {
+	if !slices.Contains(account.GroupIDs, source) {
+		return service.ErrGroupDegradeStale
+	}
+	if err := verifyDegradeBindings(ctx, client, account); err != nil {
+		return err
+	}
 	// Retain an existing destination binding (including priority and age).
-	_, err = client.ExecContext(ctx, `
+	_, err := client.ExecContext(ctx, `
 		INSERT INTO account_groups(account_id,group_id,priority)
 		SELECT $1, id, ord::integer FROM unnest($2::bigint[]) WITH ORDINALITY AS dst(id,ord)
 		ON CONFLICT (account_id,group_id) DO NOTHING`, account.ID, pq.Array(targets))
@@ -217,7 +233,7 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 	}
 	move := result.Degraded && account.Schedulable && len(guard.ReassignGroupIDs) != 0
 	if move {
-		if err := lockDegradeReassignment(ctx, client, account.ID, guard.ReassignGroupIDs); err != nil {
+		if err := lockDegradeReassignment(ctx, client, account.ID, guard.ReassignGroupIDs, nil); err != nil {
 			return false, err
 		}
 	}
@@ -262,6 +278,9 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		StartedAt    string                     `json:"started_at"`
 	}
 	if json.Unmarshal([]byte(raw), &state) != nil || !state.Policy.Enabled || state.Policy.Revision != guard.Revision || state.RunID != guard.RunID {
+		return false, service.ErrGroupDegradeStale
+	}
+	if state.Trigger == "recovery" || service.GroupDegradePendingMove(account) {
 		return false, service.ErrGroupDegradeStale
 	}
 
@@ -349,6 +368,11 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 			return false, err
 		}
 		marker["reassigned_group_ids"] = state.Policy.ReassignGroupIDs
+		snapshot, err := degradeMoveSnapshot(ctx, client, account, state.Policy.EnableSyncOnReassign)
+		if err != nil {
+			return false, err
+		}
+		marker["restoration"] = snapshot
 	} else if pause {
 		marker["paused_at"] = checked
 		if state.Policy.RecheckMinutes > 0 && state.RecheckEpoch != "" {

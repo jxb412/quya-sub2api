@@ -87,7 +87,7 @@ func (f *degradeFakeDB) ApplyGroupDegradeResult(_ context.Context, a *Account, _
 
 func newDegradeTestService(t *testing.T, f *degradeFakeDB) *GroupDegradeService {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &GroupDegradeService{ctx: ctx, cancel: cancel, accounts: f, settings: f, groups: f, slots: make(chan struct{}, 2)}
+	s := &GroupDegradeService{ctx: ctx, cancel: cancel, accounts: degradeTestAccounts{f}, settings: f, groups: f, slots: make(chan struct{}, 2)}
 	t.Cleanup(s.Stop)
 	return s
 }
