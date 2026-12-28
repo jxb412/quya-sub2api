@@ -106,7 +106,9 @@ func TestGroupDegradeRecoveryBatchAndSingle(t *testing.T) {
 func TestGroupDegradeRecoveryLegacyPreview(t *testing.T) {
 	a := recoveryAccount(1)
 	a.GroupIDs = []int64{21, 22}
-	a.Extra["fast_degrade_check"].(map[string]any)["reassigned_group_ids"] = []int64{21}
+	marker, ok := a.Extra["fast_degrade_check"].(map[string]any)
+	require.True(t, ok)
+	marker["reassigned_group_ids"] = []int64{21}
 	groups := []int64{8, 9}
 	f := &degradeFakeDB{rows: []Account{a}, groups: []Group{{ID: 8, Platform: PlatformOpenAI, Status: StatusActive}, {ID: 9, Platform: PlatformOpenAI, Status: StatusActive}}}
 	ctx := t.Context()

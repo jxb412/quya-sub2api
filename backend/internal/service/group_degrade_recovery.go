@@ -274,7 +274,7 @@ func selectRecoveryAccounts(candidates []Account, id int64, r GroupDegradeRecove
 		}
 		if legacy {
 			shown, ok := r.LegacyCurrentGroups[aid]
-			if !ok || !(len(shown) == 0 && len(a.GroupIDs) == 0 || sameDegradeGroups(shown, a.GroupIDs)) {
+			if !ok || !matchesRecoveryGroups(shown, a.GroupIDs) {
 				return nil, ErrGroupDegradeStale
 			}
 			confirmed++
@@ -285,6 +285,11 @@ func selectRecoveryAccounts(candidates []Account, id int64, r GroupDegradeRecove
 		return nil, ErrGroupDegradeStale
 	}
 	return selected, nil
+}
+
+func matchesRecoveryGroups(shown, current []int64) bool {
+	// A legacy account may have had all memberships removed manually.
+	return len(shown) == 0 && len(current) == 0 || sameDegradeGroups(shown, current)
 }
 
 func (s *GroupDegradeService) runRecovery(id int64, d degradeDocument, p GroupDegradePolicy, accounts []*Account) {
@@ -342,7 +347,7 @@ func (s *GroupDegradeService) recoverOne(ctx context.Context, id int64, a *Accou
 		!reflect.DeepEqual(a.ProxyID, current.ProxyID) || a.GetChatGPTAccountID() != current.GetChatGPTAccountID() ||
 		a.GetExtraString("quya_degrade_resume_epoch") != current.GetExtraString("quya_degrade_resume_epoch") ||
 		!reflect.DeepEqual(a.Extra["fast_degrade_check"], current.Extra["fast_degrade_check"]) ||
-		!slices.Equal(a.GroupIDs, current.GroupIDs) && !sameDegradeGroups(a.GroupIDs, current.GroupIDs) {
+		!matchesRecoveryGroups(a.GroupIDs, current.GroupIDs) {
 		return item
 	}
 	if _, _, blocked := GroupDegradeRestorePlan(current, id, guard.LegacyGroupIDs); blocked != "" {
