@@ -8,7 +8,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => key
+      t: (key: string, args?: Record<string, unknown>) => [key, ...Object.values(args ?? {})].join(' ')
     })
   }
 })
@@ -60,12 +60,37 @@ describe('AccountStatusIndicator', () => {
     const wrapper = mount(AccountStatusIndicator, { props: { account } })
     const badge = wrapper.get('[data-testid="account-degrade-marker"]')
     expect(badge.text()).toContain('admin.accounts.status.degradeSuspected')
+    expect(badge.get('[data-testid="account-degrade-reason"]').text()).toBe('Model changed')
     expect(badge.attributes('title')).toMatch(/Model changed.*model_mismatch.*2026.*degradePaused/)
     await wrapper.setProps({ account: { ...account, extra: { fast_degrade_check: { degraded: false } } } })
     expect(wrapper.find('[data-testid="account-degrade-marker"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('admin.accounts.status.paused')
     await wrapper.setProps({ account: { ...account, type: 'apikey' } })
     expect(wrapper.find('[data-testid="account-degrade-marker"]').exists()).toBe(false)
+  })
+
+  it('shows all confirmed reasons even after a group move, without duplicating the check names', () => {
+    const marker = {
+      degraded: true, method: 'oauth_combined', group_id: 12, reason: 'answer_wrong',
+      message: '独立答题：黑袋摸糖题回答错误；知识库日期：知识库日期命中 2025；叮咚鸡：叮咚鸡检测未命中“狗”字'
+    }
+    const account = makeAccount({ platform: 'openai', group_ids: [77], extra: { fast_degrade_check: marker } })
+    const wrapper = mount(AccountStatusIndicator, { props: { account } })
+    expect(wrapper.get('[data-testid="account-degrade-reason"]').text()).toBe(
+      '独立答题：黑袋摸糖题回答错误\n知识库日期命中 2025\n叮咚鸡检测未命中“狗”字'
+    )
+    expect(wrapper.get('[data-testid="account-degrade-marker"]').attributes('title')).toContain('degradeGroup 12')
+  })
+
+  it.each([
+    [{ method: 'oauth_minimal_ws', message: '探测返回的模型与请求不符' }, 'degradeQuick 探测返回的模型与请求不符'],
+    [{ message: '知识库日期命中旧年份' }, 'degradeOldYear'],
+    [{ reason: 'legacy_reason' }, 'legacy_reason'],
+    [{}, 'degradeUnknown']
+  ])('supports single and historical markers: %o', (details, expected) => {
+    const account = makeAccount({ platform: 'openai', extra: { fast_degrade_check: { degraded: true, ...details } } })
+    const wrapper = mount(AccountStatusIndicator, { props: { account } })
+    expect(wrapper.get('[data-testid="account-degrade-reason"]').text()).toContain(expected)
   })
 
   it('Claude 5 系列模型限流时显示 Opus 和 Sonnet 的短别名', () => {

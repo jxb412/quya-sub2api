@@ -1308,6 +1308,8 @@ export interface Account {
   extra?: (CodexUsageSnapshot & OpenAICompactState & {
     fast_degrade_check?: {
       degraded: boolean
+      group_id?: number
+      method?: string
       auto_paused?: boolean
       reason?: string
       message?: string

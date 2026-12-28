@@ -256,6 +256,10 @@ export default {
         overloadedUntil: 'Overloaded until {time}',
         viewTempUnschedDetails: 'View temp unschedulable details',
         degradeSuspected: 'Suspected downgrade',
+        degradeGroup: 'Checked by group #{id}',
+        degradeUnknown: 'No downgrade reason recorded',
+        degradeQuick: 'Quick check: {reason}',
+        degradeOldYear: 'Knowledge date included 2024 or 2025',
         degradePaused: 'Auto-paused at detection',
         tempUnschedulableUntil: 'Resumes {time}'
       },

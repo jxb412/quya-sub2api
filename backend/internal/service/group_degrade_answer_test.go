@@ -272,6 +272,13 @@ func TestGroupDegradeText(t *testing.T) {
 			require.Equal(t, tc.verdict, out.verdict)
 			if tc.prompt == date {
 				require.Equal(t, "oauth_xhigh_knowledge_date", out.method)
+				if tc.verdict == "degraded" {
+					years := map[string]string{
+						"old_2024": "2024", "old_2025": "2025", "both_years": "2024、2025", "date_with_qualification": "2025",
+					}
+					require.Equal(t, "knowledge_date_old", out.reason)
+					require.Equal(t, "知识库日期命中 "+years[tc.name], out.message)
+				}
 			} else {
 				require.Equal(t, "oauth_low_dingdong", out.method)
 			}

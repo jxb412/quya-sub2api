@@ -1,6 +1,6 @@
 # Quya 自定义功能索引
 
-核对日期为 2026-12-28，Quya `0.4.57-quya.1` 比较基线为[官方 v0.2.33](changes/2026-12-28-upstream-v0.2.33.md)（`efc24fdc0`）。下表按 [台账](REGISTER.md) 的稳定编号列出 33 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
+核对日期为 2026-12-28，Quya `0.4.58-quya.1` 比较基线为[官方 v0.2.33](changes/2026-12-28-upstream-v0.2.33.md)（`efc24fdc0`）。下表按 [台账](REGISTER.md) 的稳定编号列出 33 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
 
 ## 请求入口与传输
 
@@ -52,7 +52,7 @@
 | Q28 | 视频识别与 429 兜底 | 识别和 API 兜底默认关闭。API Key 直连须逐账号显式启用，不能绕过独立的 429 兜底开关或本地帧审核。白名单允许指定会员在总开关关闭时使用。按会员和 OAuth 账号限制并发，会员频次按滚动 60 秒计。上传前可按策略切换，上传后不重放整段视频。 | [设置](../../frontend/src/components/admin/settings/VideoReadPolicyEditor.vue) · [并发](../../backend/internal/repository/video_read_limits.go) · [API 兜底](../../backend/internal/service/openai_video_api_fallback.go) |
 | Q29 | API Key 请求压缩 | 按账号开启 Zstd，默认关闭。明确拒绝压缩时仅本次用原文重试一次。 | [Q29 OpenAI API Key 请求压缩](changes/2026-12-18-api-key-zstd.md) |
 | Q30 | GPT 对话用量补全 | 仅成功且有输出、上游全程未报数字时估算。标准用量与计费使用一致的计数。 | [规则及回归](changes/2026-12-24-gpt-usage-fallback.md) |
-| [Q32](changes/2026-12-28-group-checks.md) | OpenAI 分组巡检 | 快检、独立答题（随机或固定）、[知识库日期 xhigh](changes/2026-12-28-knowledge-date-effort.md) 和叮咚鸡可组合，连续失败后的标记、暂停或自动转组。暂停复检和转组后启用同步调用分别可选，默认关闭。 | [判断规则](changes/2026-12-24-group-degrade-check.md) · [复检恢复](changes/2026-12-25-group-recheck.md) · [转组同步调用](changes/2026-12-27-group-reassign-sync.md) |
+| [Q32](changes/2026-12-28-group-checks.md) | OpenAI 分组巡检 | 快检、独立答题（随机或固定）、[知识库日期 xhigh](changes/2026-12-28-knowledge-date-effort.md) 和叮咚鸡可组合，连续失败后的[账号原因标记](changes/2026-12-28-account-degrade-reasons.md)、暂停或自动转组。暂停复检和转组后启用同步调用分别可选，默认关闭。 | [判断规则](changes/2026-12-24-group-degrade-check.md) · [复检恢复](changes/2026-12-25-group-recheck.md) · [转组同步调用](changes/2026-12-27-group-reassign-sync.md) |
 | Q31 | API Key Zstd 并发与统计 | 每进程默认并发 16，可设 1–32；按集群统计压缩、跳过、回退、请求体大小和耗时。 | [规则及回归](changes/2026-12-24-api-key-zstd-stats.md) |
 
 Q26 按上游账号限制单次输入大小，Q27 按会员限制指定模型的请求次数。Q27 的规则存入现有 `settings` 表的 `model_request_limits` 配置项，清空数组后不再应用默认规则。Q10 管理上游报错后的重试，不处理 Q27 的本地拒绝。

@@ -141,8 +141,14 @@ func (s *OpenAIGatewayService) probeGroupText(ctx context.Context, account *Acco
 	// Only the fixed verdict is persisted. Never include the reply or
 	// provider error in account markers, logs or status summaries.
 	if check == groupCheckKnowledgeDate {
-		if strings.Contains(text, "2024") || strings.Contains(text, "2025") {
-			out.verdict, out.reason, out.message = groupDegradeDegraded, "knowledge_date_old", "知识库日期命中旧年份"
+		var matched []string
+		for _, year := range []string{"2024", "2025"} {
+			if strings.Contains(text, year) {
+				matched = append(matched, year)
+			}
+		}
+		if len(matched) > 0 {
+			out.verdict, out.reason, out.message = groupDegradeDegraded, "knowledge_date_old", "知识库日期命中 "+strings.Join(matched, "、")
 		} else {
 			out.verdict, out.reason, out.message = groupDegradeNormal, "knowledge_date_ok", "知识库日期检测通过"
 		}

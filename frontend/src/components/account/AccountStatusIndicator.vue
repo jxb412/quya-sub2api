@@ -35,11 +35,17 @@
     <span
       v-if="degradeMarker"
       data-testid="account-degrade-marker"
-      class="badge badge-warning cursor-help whitespace-nowrap text-xs"
+      class="flex max-w-[168px] cursor-help flex-col items-start gap-1"
       :title="degradeHint"
       :aria-label="degradeHint"
     >
-      {{ t('admin.accounts.status.degradeSuspected') }}
+      <span class="badge badge-warning whitespace-nowrap text-xs">
+        {{ t('admin.accounts.status.degradeSuspected') }}
+      </span>
+      <span
+        data-testid="account-degrade-reason"
+        class="whitespace-pre-line break-words text-left text-[11px] leading-4 text-amber-800 dark:text-amber-300"
+      >{{ degradeReason }}</span>
     </span>
 
     <!-- Error Info Indicator -->
@@ -191,12 +197,31 @@ const degradeMarker = computed(() => {
   return platform === 'openai' && type === 'oauth' && marker?.degraded === true ? marker : null
 })
 
+const degradeReason = computed(() => {
+  const marker = degradeMarker.value
+  if (!marker) return ''
+  // Combined checks store only the first code, but include every failure in the message.
+  const message = typeof marker.message === 'string' ? marker.message.trim() : ''
+  if (!message) {
+    if (marker.reason === 'knowledge_date_old') return t('admin.accounts.status.degradeOldYear')
+    return (typeof marker.reason === 'string' && marker.reason.trim()) || t('admin.accounts.status.degradeUnknown')
+  }
+  if (marker.method === 'oauth_minimal' || marker.method === 'oauth_minimal_ws') {
+    return t('admin.accounts.status.degradeQuick', { reason: message })
+  }
+  return message.split('；').map(item => {
+    const reason = item.replace(/^(知识库日期|叮咚鸡)：(?=\1)/, '')
+    return reason === '知识库日期命中旧年份' ? t('admin.accounts.status.degradeOldYear') : reason
+  }).join('\n')
+})
+
 const degradeHint = computed(() => {
   const marker = degradeMarker.value
   if (!marker) return ''
   return [
     t('admin.accounts.status.degradeSuspected'),
-    marker.message, marker.reason,
+    degradeReason.value, marker.reason,
+    marker.group_id && t('admin.accounts.status.degradeGroup', { id: marker.group_id }),
     marker.checked_at && formatDateTime(marker.checked_at),
     marker.auto_paused === true && t('admin.accounts.status.degradePaused')
   ].filter(Boolean).join(' · ')

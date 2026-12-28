@@ -485,6 +485,10 @@ export default {
         overloadedUntil: '负载过重，重置时间：{time}',
         viewTempUnschedDetails: '查看临时不可调度详情',
         degradeSuspected: '疑似降智',
+        degradeGroup: '检测分组 #{id}',
+        degradeUnknown: '未记录降智原因',
+        degradeQuick: '快检：{reason}',
+        degradeOldYear: '知识库日期含 2024 或 2025',
         degradePaused: '检测时已自动暂停',
         tempUnschedulableUntil: '预计 {time} 恢复'
       },
