@@ -21,9 +21,13 @@ export interface LiveCapability {
   reason?: string
 }
 
+export type GroupDegradeCheckMethod = 'quick' | 'answer' | 'knowledge_date' | 'dingdong'
+
 export interface GroupDegradeCheckPolicy {
   enabled: boolean
-  mode: 'quick' | 'answer' | 'both'
+  mode: 'quick' | 'answer' | 'both' | 'custom'
+  checks?: GroupDegradeCheckMethod[]
+  answer_question?: 'arithmetic' | 'bag'
   confirm_rounds: number
   interval_minutes: number
   auto_pause: boolean

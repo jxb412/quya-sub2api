@@ -87,6 +87,33 @@ func TestGroupDegradeRecheckInterruptedPause(t *testing.T) {
 	require.Equal(t, got.NextRunAt, after.NextRunAt)
 }
 
+func TestGroupDegradeCustomRecheck(t *testing.T) {
+	now := time.Now()
+	old := degradeDocument{Policy: GroupDegradePolicy{Enabled: true, Mode: "custom", Checks: []string{"answer", "dingdong"}, AnswerQuestion: "bag", ConfirmRounds: 2, AutoPause: true, RecheckMinutes: 5},
+		Streaks: map[int64]degradeStreak{1: {Count: 1}}, RecheckEpoch: "owned"}
+	for _, q := range []string{"arithmetic", "bag"} {
+		d := degradeDocument{Policy: old.Policy}
+		d.Policy.AnswerQuestion = q
+		d.Policy.RecheckMinutes = 10
+		d.configureRecheck(old, now)
+		require.Equal(t, q == "bag", len(d.Streaks) > 0)
+		require.Equal(t, old.RecheckEpoch, d.RecheckEpoch)
+	}
+	f := &degradeFakeDB{}
+	s := newDegradeTestService(t, f)
+	s.verify = func(context.Context, *Account, string) groupDegradeOutcome {
+		return groupDegradeOutcome{verdict: groupDegradeNormal}
+	}
+	for _, verdict := range []string{groupDegradeInconclusive, groupDegradeDegraded, groupDegradeNormal} {
+		s.textProbe = func(context.Context, *Account, string) groupDegradeOutcome {
+			return groupDegradeOutcome{verdict: verdict}
+		}
+		out, asked := s.checkAccount(t.Context(), &Account{}, old.Policy, old.Policy.selectedChecks())
+		require.True(t, asked)
+		require.Equal(t, verdict, out.verdict)
+	}
+}
+
 func TestGroupDegradeRecheckTimer(t *testing.T) {
 	ctx := t.Context()
 	a := Account{ID: 1, Status: StatusActive, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Schedulable: true}
@@ -95,7 +122,7 @@ func TestGroupDegradeRecheckTimer(t *testing.T) {
 	p := GroupDegradePolicy{Mode: "answer", Enabled: true, AutoPause: true, ConfirmRounds: 1, RecheckMinutes: 2}
 	_, err := s.Update(ctx, 8, p)
 	require.NoError(t, err)
-	s.verify = func(context.Context, *Account) groupDegradeOutcome {
+	s.verify = func(context.Context, *Account, string) groupDegradeOutcome {
 		return groupDegradeOutcome{verdict: groupDegradeDegraded}
 	}
 	_, err = s.Run(ctx, 8, 1, false)
@@ -130,7 +157,7 @@ func TestGroupDegradeRecheckTimer(t *testing.T) {
 	f.rows = []Account{account(1, 8, past, epoch), account(2, 8, past, epoch), account(3, 8, past, epoch),
 		account(4, 9, past, epoch), account(5, 8, newPause, epoch), cooling, account(7, 8, past, "old"), manual, a}
 	var calls atomic.Int32
-	s.verify = func(_ context.Context, acc *Account) groupDegradeOutcome {
+	s.verify = func(_ context.Context, acc *Account, _ string) groupDegradeOutcome {
 		calls.Add(1)
 		switch acc.ID {
 		case 1:

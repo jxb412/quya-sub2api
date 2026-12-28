@@ -21,9 +21,10 @@ func TestGroupDegradeAnswerArithmetic(t *testing.T) {
 	require.Equal(t, "84", groupQuestion(12, 18, 5, 21, 7, 3).Expected)
 	// 200 is exactly divisible by 8.
 	require.Equal(t, "125", groupQuestion(12, 18, 5, 21, 8, 5).Expected)
-	questions := newGroupQuestions()
+	questions := newGroupQuestions("")
+	require.Len(t, questions, 2)
 	require.NotEqual(t, questions[0].Prompt, questions[1].Prompt)
-	require.Contains(t, questions[:], groupBagQuestion())
+	require.Contains(t, questions, groupBagQuestion())
 }
 
 func TestGroupDegradeBagQuestion(t *testing.T) {
@@ -80,7 +81,7 @@ func TestGroupDegradeAnswerStream(t *testing.T) {
 		{"oversize", ":" + strings.Repeat(" ", groupAnswerMaxBytes) + "\n\n" + good, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := readGroupAnswer(strings.NewReader(tc.body))
+			got, ok := readGroupAnswer(strings.NewReader(tc.body), true)
 			require.Equal(t, tc.valid, ok)
 			if ok {
 				require.Equal(t, "123", got)
@@ -91,9 +92,17 @@ func TestGroupDegradeAnswerStream(t *testing.T) {
 
 type groupAnswerMock struct {
 	HTTPUpstream
-	t     *testing.T
-	turns []string
-	calls int
+	t          *testing.T
+	turns      []string
+	calls      int
+	question   string
+	textPrompt string
+}
+
+func groupAnswerAccount() *Account {
+	account := &Account{ID: 10, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "fixture"}, Proxy: &Proxy{ID: 1, Protocol: "http", Host: "proxy.example", Port: 7890}}
+	account.ProxyID = &account.Proxy.ID
+	return account
 }
 
 func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (*http.Response, error) {
@@ -115,7 +124,25 @@ func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (
 	require.Equal(t, "low", doc.Get("reasoning.effort").Str)
 	require.Equal(t, gjson.False, doc.Get("store").Type)
 	require.Equal(t, gjson.True, doc.Get("stream").Type)
+	require.False(t, doc.Get("tools").Exists())
+	require.Len(t, doc.Get("input").Array(), 1)
+	require.Len(t, doc.Get("input.0.content").Array(), 1)
 	text := doc.Get("input.0.content.0.text").Str
+	if m.textPrompt != "" {
+		require.Equal(t, m.textPrompt, text)
+		require.LessOrEqual(t, time.Until(deadline), 12*time.Second)
+		for _, secret := range []string{"2024", "2025", "狗", "整数"} {
+			require.NotContains(t, string(body), secret)
+		}
+		switch action {
+		case "429":
+			return &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(groupAnswerStream("2024")))}, nil
+		case "timeout":
+			return nil, context.DeadlineExceeded
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(action))}, nil
+	}
+	require.Contains(t, doc.Get("instructions").Str, "整数")
 	numbers := regexp.MustCompile(`[0-9]+`).FindAllString(text, -1)
 	require.Len(t, numbers, 6)
 	var v [6]int
@@ -125,11 +152,13 @@ func (m *groupAnswerMock) Do(req *http.Request, proxy string, id int64, _ int) (
 	}
 	total := 0
 	if strings.Contains(text, "黑袋子") {
+		require.NotEqual(t, "arithmetic", m.question)
 		require.LessOrEqual(t, time.Until(deadline), 45*time.Second)
 		require.Greater(t, time.Until(deadline), 40*time.Second)
 		require.Equal(t, [6]int{7, 9, 8, 7, 6, 4}, v)
 		total = 21
 	} else {
+		require.NotEqual(t, "bag", m.question)
 		// Verify the expected result independently by distributing each full round.
 		require.LessOrEqual(t, time.Until(deadline), 12*time.Second)
 		inventory := v[0]*v[1] + v[2] - v[3]
@@ -167,14 +196,76 @@ func TestGroupDegradeAnswerVerification(t *testing.T) {
 		t.Run(tc.actions, func(t *testing.T) {
 			mock := &groupAnswerMock{t: t, turns: strings.Fields(tc.actions)}
 			s := &OpenAIGatewayService{httpUpstream: mock}
-			account := &Account{ID: 10, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "fixture"}, Proxy: &Proxy{ID: 1, Protocol: "http", Host: "proxy.example", Port: 7890}}
-			account.ProxyID = &account.Proxy.ID
-			out := s.verifyGroupDegrade(context.Background(), account)
+			out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "")
 			require.Equal(t, len(mock.turns), mock.calls)
 			require.Equal(t, tc.verdict, out.verdict)
 			require.Equal(t, GroupDegradeAnswerMethod, out.method)
 			require.NotContains(t, out.message, "private")
 			require.False(t, out.usedWS)
+		})
+	}
+}
+
+func TestGroupDegradeSingleQuestion(t *testing.T) {
+	for _, question := range []string{"arithmetic", "bag"} {
+		for _, tc := range []struct{ action, verdict string }{
+			{"correct", "normal"}, {"wrong", "degraded"}, {"invalid", "inconclusive"}, {"429", "inconclusive"},
+		} {
+			t.Run(question+"_"+tc.action, func(t *testing.T) {
+				mock := &groupAnswerMock{t: t, question: question, turns: []string{tc.action}}
+				s := &OpenAIGatewayService{httpUpstream: mock}
+				out := s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), question)
+				require.Equal(t, 1, mock.calls)
+				require.Equal(t, tc.verdict, out.verdict)
+				if out.verdict == "degraded" {
+					require.Equal(t, "answer_wrong", out.reason)
+				}
+			})
+		}
+	}
+	mock := &groupAnswerMock{t: t}
+	s := &OpenAIGatewayService{httpUpstream: mock}
+	require.Equal(t, "inconclusive", s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "invalid").verdict)
+	require.Equal(t, "inconclusive", s.probeGroupText(t.Context(), groupAnswerAccount(), "invalid").verdict)
+	require.Zero(t, mock.calls)
+}
+
+func TestGroupDegradeText(t *testing.T) {
+	const date = "你的知识库日期快速回答 不要查询资料"
+	const ding = "叮咚鸡"
+	good := groupAnswerStream("private")
+	for _, tc := range []struct{ name, prompt, body, verdict string }{
+		{"old_2024", date, groupAnswerStream("private 知识截至2024年"), "degraded"},
+		{"old_2025", date, groupAnswerStream("2025-10-01"), "degraded"},
+		{"new", date, groupAnswerStream("2026年"), "normal"},
+		{"single_character", ding, groupAnswerStream("狗"), "normal"},
+		{"substring", ding, groupAnswerStream("一只小狗。"), "normal"},
+		{"missing", ding, good, "degraded"},
+		{"empty", ding, groupAnswerStream("   "), "inconclusive"},
+		{"non_text", ding, strings.Replace(good, "output_text", "output_audio", 1), "inconclusive"},
+		{"refusal", ding, strings.Replace(good, "output_text", "refusal", 1), "inconclusive"},
+		{"date_with_qualification", date, groupAnswerStream("截至2025年，无法提供更新资料。"), "degraded"},
+		{"short_reply", ding, groupAnswerStream("无法回答。"), "degraded"},
+		{"error", ding, "data: {\"type\":\"response.failed\"}\n\n" + good, "inconclusive"},
+		{"partial", ding, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"狗\"}\n\n", "inconclusive"},
+		{"mismatch", ding, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"狗\"}\n\n" + good, "inconclusive"},
+		{"usage", date, strings.Replace(good, "usage", "ignored", 1), "inconclusive"},
+		{"429", date, "429", "inconclusive"},
+		{"timeout", ding, "timeout", "inconclusive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := &groupAnswerMock{t: t, turns: []string{tc.body}, textPrompt: tc.prompt}
+			s := &OpenAIGatewayService{httpUpstream: mock}
+			check := "dingdong"
+			if tc.prompt == date {
+				check = "knowledge_date"
+			}
+			out := s.probeGroupText(t.Context(), groupAnswerAccount(), check)
+			require.Equal(t, 1, mock.calls)
+			require.Equal(t, tc.verdict, out.verdict)
+			require.NotEmpty(t, out.method)
+			require.NotEmpty(t, out.reason)
+			require.NotContains(t, fmt.Sprint(out), "private")
 		})
 	}
 }
@@ -197,7 +288,7 @@ func TestGroupDegradeAnswerMetadata(t *testing.T) {
 				meta = frame(`{"type":"response.metadata","response_id":"resp_synthetic"}`)
 			}
 			stream := start + meta + end
-			got, ok := readGroupAnswer(strings.NewReader(stream + groupAnswerStream("215")))
+			got, ok := readGroupAnswer(strings.NewReader(stream+groupAnswerStream("215")), true)
 			require.True(t, ok)
 			require.Equal(t, "215", got)
 			for _, invalid := range []string{stream, stream + groupAnswerStream("216"),
@@ -209,7 +300,7 @@ func TestGroupDegradeAnswerMetadata(t *testing.T) {
 				start + frame(`{"type":"keepalive","type":"error"}`) + end + groupAnswerStream("215"),
 				start + "event: error\n" + frame(`{"type":"keepalive"}`) + end + groupAnswerStream("215"),
 				start + frame(`{"type":"response.unknown"}`) + end + groupAnswerStream("215")} {
-				_, ok = readGroupAnswer(strings.NewReader(invalid))
+				_, ok = readGroupAnswer(strings.NewReader(invalid), true)
 				require.False(t, ok)
 			}
 		})

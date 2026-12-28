@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,7 +32,9 @@ func (d *degradeDocument) configureRecheck(old degradeDocument, now time.Time) {
 	p, prev := d.Policy, old.Policy
 	if p.RecheckMinutes != prev.RecheckMinutes && p.Enabled && prev.Enabled && p.AutoPause && prev.AutoPause &&
 		p.IntervalMinutes == prev.IntervalMinutes && p.ConfirmRounds == prev.ConfirmRounds &&
-		p.Mode == prev.Mode && p.VerifyAnswer == prev.VerifyAnswer && (old.RunID == "" || old.Trigger == groupDegradeRecheck) {
+		p.Mode == prev.Mode && p.VerifyAnswer == prev.VerifyAnswer &&
+		p.AnswerQuestion == prev.AnswerQuestion && slices.Equal(p.Checks, prev.Checks) &&
+		(old.RunID == "" || old.Trigger == groupDegradeRecheck) {
 		d.NextRunAt, d.Streaks = old.NextRunAt, old.Streaks
 	}
 	if !d.Policy.rechecking() {

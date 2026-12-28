@@ -125,7 +125,9 @@ func TestGroupDegradeModesAndConfirmation(t *testing.T) {
 		probes.Add(1)
 		return groupDegradeOutcome{verdict: groupDegradeDegraded, usedWS: true}
 	}
-	s.verify = func(context.Context, *Account) groupDegradeOutcome { return groupDegradeOutcome{verdict: answer} }
+	s.verify = func(context.Context, *Account, string) groupDegradeOutcome {
+		return groupDegradeOutcome{verdict: answer}
+	}
 	run := func(include bool) *GroupDegradeSummary {
 		t.Helper()
 		result, err := s.check(ctx, 8, doc, include)
@@ -190,7 +192,7 @@ func TestGroupDegradeBoth(t *testing.T) {
 				probes.Add(1)
 				return groupDegradeOutcome{verdict: tc.quick, usedWS: true, reason: "silent_model_rewrite", message: "模型异常"}
 			}
-			s.verify = func(context.Context, *Account) groupDegradeOutcome {
+			s.verify = func(context.Context, *Account, string) groupDegradeOutcome {
 				answers.Add(1)
 				return groupDegradeOutcome{verdict: tc.answer, reason: "answer_wrong_twice"}
 			}
@@ -223,6 +225,76 @@ func TestGroupDegradeBoth(t *testing.T) {
 				require.Zero(t, r.Paused)
 			}
 		})
+	}
+}
+
+func TestGroupDegradeCustomSelection(t *testing.T) {
+	f := &degradeFakeDB{}
+	s := newDegradeTestService(t, f)
+	for _, tc := range []struct {
+		mode     string
+		keys     []string
+		question string
+		verify   bool
+	}{
+		{"custom", nil, "", false},
+		{"custom", []string{"dingdong", "dingdong"}, "", false},
+		{"custom", []string{"knowledge_date", "other"}, "", false},
+		{"custom", []string{"knowledge_date"}, "bag", false},
+		{"custom", []string{"answer"}, "other", false},
+		{"custom", []string{"quick", "dingdong"}, "", true},
+		{"answer", nil, "bag", false},
+		{"both", []string{"knowledge_date"}, "", false},
+	} {
+		_, err := s.Update(t.Context(), 8, GroupDegradePolicy{
+			Mode: tc.mode, Checks: tc.keys, AnswerQuestion: tc.question,
+			VerifyAnswer: tc.verify, ConfirmRounds: 1,
+		})
+		require.ErrorIs(t, err, errDegradeInvalid, "%+v", tc)
+	}
+	require.Empty(t, f.raw)
+}
+
+func TestGroupDegradeCustomRound(t *testing.T) {
+	ctx := t.Context()
+	f := &degradeFakeDB{rows: []Account{{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true}}}
+	s := newDegradeTestService(t, f)
+	p := GroupDegradePolicy{Enabled: true, Mode: "custom", Checks: []string{"dingdong", "answer", "knowledge_date", "quick"},
+		AnswerQuestion: "bag", ConfirmRounds: 2, AutoPause: true, RecheckMinutes: 10}
+	_, err := s.Update(ctx, 8, p)
+	require.NoError(t, err)
+	var calls []string
+	s.probe = func(context.Context, *Account) groupDegradeOutcome {
+		calls = append(calls, "quick")
+		return groupDegradeOutcome{verdict: groupDegradeInconclusive, usedWS: true}
+	}
+	s.verify = func(_ context.Context, _ *Account, key string) groupDegradeOutcome {
+		calls = append(calls, key)
+		return groupDegradeOutcome{verdict: groupDegradeNormal}
+	}
+	s.textProbe = func(_ context.Context, _ *Account, key string) groupDegradeOutcome {
+		calls = append(calls, key)
+		return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: key, message: "异常"}
+	}
+	for round := 1; round <= 2; round++ {
+		calls = nil
+		_, err = s.Run(ctx, 8, 1, false)
+		require.NoError(t, err)
+		s.wg.Wait()
+		doc, _, err := s.load(ctx, 8)
+		require.NoError(t, err)
+		require.Equal(t, []string{"quick", "bag", "knowledge_date", "dingdong"}, calls)
+		require.Equal(t, 1, doc.LastRun.AnswerChecks)
+		require.Equal(t, 1, doc.LastRun.WSFallbacks)
+		if round == 1 {
+			require.Equal(t, 1, doc.LastRun.Pending)
+			require.Empty(t, f.applied)
+		} else {
+			require.Equal(t, 1, doc.LastRun.Paused)
+			require.Len(t, f.applied, 1)
+			require.Contains(t, f.applied[0].Message, "知识库日期")
+			require.Contains(t, f.applied[0].Message, "叮咚鸡")
+		}
 	}
 }
 

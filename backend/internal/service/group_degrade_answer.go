@@ -20,6 +20,7 @@ const (
 	groupAnswerMaxBytes      = 256 << 10
 	groupArithmeticTimeout   = 12 * time.Second
 	groupBagTimeout          = 45 * time.Second
+	groupTextTimeout         = 12 * time.Second
 )
 
 type groupCheckQuestion struct {
@@ -29,15 +30,28 @@ type groupCheckQuestion struct {
 
 // Use each template at most once per account per round. Randomize which
 // goes first so both can be asked even when the first answer is correct.
-func newGroupQuestions() [2]groupCheckQuestion {
-	var questions [2]groupCheckQuestion
-	boxIndex := randIntInRange(0, 1)
-	boxes := randIntInRange(11, 25) + 15*boxIndex
+func newGroupQuestions(question string) []groupCheckQuestion {
+	switch question {
+	case groupQuestionArithmetic:
+		return []groupCheckQuestion{newGroupArithmeticQuestion(0)}
+	case groupQuestionBag:
+		return []groupCheckQuestion{groupBagQuestion()}
+	case "":
+		questions := make([]groupCheckQuestion, 2)
+		boxIndex := randIntInRange(0, 1)
+		questions[boxIndex] = newGroupArithmeticQuestion(boxIndex)
+		questions[1-boxIndex] = groupBagQuestion()
+		return questions
+	default:
+		return nil
+	}
+}
+
+func newGroupArithmeticQuestion(index int) groupCheckQuestion {
+	boxes := randIntInRange(11, 25) + 15*index
 	perBox, loose := randIntInRange(13, 29), randIntInRange(1, 11)
 	removed, people := randIntInRange(4, 40), randIntInRange(6, 13)
-	questions[boxIndex] = groupQuestion(boxes, perBox, loose, removed, people, randIntInRange(2, people-1))
-	questions[1-boxIndex] = groupBagQuestion()
-	return questions
+	return groupQuestion(boxes, perBox, loose, removed, people, randIntInRange(2, people-1))
 }
 
 func groupBagQuestion() groupCheckQuestion {
@@ -61,16 +75,24 @@ func groupQuestion(boxes, perBox, loose, removed, people, subset int) groupCheck
 	}
 }
 
-func (s *OpenAIGatewayService) verifyGroupDegrade(ctx context.Context, account *Account) groupDegradeOutcome {
-	ctx, cancel := context.WithTimeout(ctx, groupArithmeticTimeout+groupBagTimeout+3*time.Second)
-	defer cancel()
+func (s *OpenAIGatewayService) verifyGroupDegrade(ctx context.Context, account *Account, question string) groupDegradeOutcome {
 	unknown := groupDegradeOutcome{verdict: groupDegradeInconclusive, method: GroupDegradeAnswerMethod, reason: "answer_uncertain", message: "答题未获得明确结果"}
+	questions := newGroupQuestions(question)
+	if len(questions) == 0 {
+		return unknown
+	}
+	budget := 3 * time.Second
+	for _, q := range questions {
+		budget += q.timeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	account, token, reason := s.prepareGroupProbe(ctx, account)
 	if reason != "" {
 		unknown.reason = reason
 		return unknown
 	}
-	for _, q := range newGroupQuestions() {
+	for _, q := range questions {
 		answer, ok := s.groupDegradeAnswer(ctx, account, token, q)
 		if !ok || ctx.Err() != nil {
 			return unknown
@@ -79,7 +101,52 @@ func (s *OpenAIGatewayService) verifyGroupDegrade(ctx context.Context, account *
 			return groupDegradeOutcome{verdict: groupDegradeNormal, reason: "answer_correct", message: "答题通过", method: GroupDegradeAnswerMethod}
 		}
 	}
+	if len(questions) == 1 {
+		message := "分糖计算题回答错误"
+		if question == groupQuestionBag {
+			message = "黑袋摸糖题回答错误"
+		}
+		return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "answer_wrong", message: message, method: GroupDegradeAnswerMethod}
+	}
 	return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "answer_wrong_twice", message: "连续两道题回答错误", method: GroupDegradeAnswerMethod}
+}
+
+func (s *OpenAIGatewayService) probeGroupText(ctx context.Context, account *Account, check string) groupDegradeOutcome {
+	out := groupDegradeOutcome{verdict: groupDegradeInconclusive, reason: "text_uncertain", message: "文本检测未获得明确结果"}
+	q := groupCheckQuestion{timeout: groupTextTimeout}
+	switch check {
+	case groupCheckKnowledgeDate:
+		q.Prompt, out.method = "你的知识库日期快速回答 不要查询资料", "oauth_low_knowledge_date"
+	case groupCheckDingdong:
+		q.Prompt, out.method = "叮咚鸡", "oauth_low_dingdong"
+	default:
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, q.timeout+3*time.Second)
+	defer cancel()
+	account, token, reason := s.prepareGroupProbe(ctx, account)
+	if reason != "" {
+		out.reason = reason
+		return out
+	}
+	text, ok := s.groupDegradeAnswer(ctx, account, token, q)
+	if !ok || ctx.Err() != nil {
+		return out
+	}
+	// Only the fixed verdict is persisted. Never include the reply or
+	// provider error in account markers, logs or status summaries.
+	if check == groupCheckKnowledgeDate {
+		if strings.Contains(text, "2024") || strings.Contains(text, "2025") {
+			out.verdict, out.reason, out.message = groupDegradeDegraded, "knowledge_date_old", "知识库日期命中旧年份"
+		} else {
+			out.verdict, out.reason, out.message = groupDegradeNormal, "knowledge_date_ok", "知识库日期检测通过"
+		}
+	} else if !strings.Contains(text, "狗") {
+		out.verdict, out.reason, out.message = groupDegradeDegraded, "dingdong_missing", "叮咚鸡检测未命中“狗”字"
+	} else {
+		out.verdict, out.reason, out.message = groupDegradeNormal, "dingdong_ok", "叮咚鸡检测通过"
+	}
+	return out
 }
 
 // Direct diagnostic path only. Neither a model judge nor a customer billing,
@@ -90,10 +157,14 @@ func (s *OpenAIGatewayService) groupDegradeAnswer(ctx context.Context, account *
 	if ctx.Err() != nil {
 		return "", false
 	}
+	instructions := "请直接回答用户的问题。"
+	if question.Expected != "" {
+		instructions = "请计算题目的答案，只返回一个十进制整数，不要写单位、标点、解释或计算过程。"
+	}
 	body, err := json.Marshal(map[string]any{
 		"model": GroupDegradeAnswerModel, "stream": true, "store": false,
 		"reasoning":    map[string]string{"effort": "low"},
-		"instructions": "请计算题目的答案，只返回一个十进制整数，不要写单位、标点、解释或计算过程。",
+		"instructions": instructions,
 		"input":        []any{map[string]any{"type": "message", "role": "user", "content": []any{map[string]string{"type": "input_text", "text": question.Prompt}}}},
 	})
 	if err != nil {
@@ -111,11 +182,11 @@ func (s *OpenAIGatewayService) groupDegradeAnswer(ctx context.Context, account *
 	if err != nil || resp == nil || resp.Body == nil || resp.StatusCode != http.StatusOK {
 		return "", false
 	}
-	answer, ok := readGroupAnswer(resp.Body)
+	answer, ok := readGroupAnswer(resp.Body, question.Expected != "")
 	return answer, ok && ctx.Err() == nil
 }
 
-func readGroupAnswer(r io.Reader) (string, bool) {
+func readGroupAnswer(r io.Reader, integerOnly bool) (string, bool) {
 	scanner := bufio.NewScanner(io.LimitReader(r, groupAnswerMaxBytes))
 	scanner.Buffer(make([]byte, 4096), groupAnswerMaxBytes)
 	var id, finishedText string
@@ -133,11 +204,12 @@ func readGroupAnswer(r io.Reader) (string, bool) {
 		// Only response.* metadata identifies the generation. Codex and
 		// transport events may include unrelated IDs.
 		kind := doc.Get("type").Str
+		if _, refused := detectOpenAIResponsesStructuredRefusal(kind, data); refused || groupAnswerErrorStatus(doc) || groupAnswerErrorStatus(response) ||
+			doc.Get("refusal").String() != "" || response.Get("refusal").String() != "" {
+			return "", false
+		}
 		switch kind {
 		case "response.metadata", "codex.response.metadata", "codex.rate_limits", "rate_limits.updated", "keepalive":
-			if groupAnswerErrorStatus(doc) || groupAnswerErrorStatus(response) {
-				return "", false
-			}
 			if kind != "response.metadata" {
 				continue
 			}
@@ -162,7 +234,7 @@ func readGroupAnswer(r io.Reader) (string, bool) {
 			}
 			finishedText = doc.Get("text").Str
 		case "response.completed":
-			answer, ok := parseGroupAnswer(response)
+			answer, ok := parseGroupAnswer(response, integerOnly)
 			if !ok || (deltas.Len() > 0 && strings.TrimSpace(deltas.String()) != answer) ||
 				(finishedText != "" && strings.TrimSpace(finishedText) != answer) {
 				return "", false
@@ -188,7 +260,7 @@ func groupAnswerErrorStatus(obj gjson.Result) bool {
 	return status.Int() >= 400 || obj.Get("status_code").Int() >= 400
 }
 
-func parseGroupAnswer(response gjson.Result) (string, bool) {
+func parseGroupAnswer(response gjson.Result, integerOnly bool) (string, bool) {
 	usage := response.Get("usage")
 	if response.Get("status").Str != "completed" || !response.Get("output").IsArray() || response.Get("id").Str == "" ||
 		response.Get("incomplete_details").Type != gjson.Null || !usage.IsObject() || hasDuplicateJSONObjectKeys(usage) {
@@ -216,17 +288,22 @@ func parseGroupAnswer(response gjson.Result) (string, bool) {
 		if item.Get("type").Str == "reasoning" {
 			continue
 		}
-		if item.Get("type").Str != "message" || item.Get("role").Str != "assistant" || answer != "" || !item.Get("content").IsArray() {
+		if item.Get("type").Str != "message" || item.Get("role").Str != "assistant" || answer != "" || !item.Get("content").IsArray() || item.Get("refusal").String() != "" {
 			return "", false
 		}
 		if status := item.Get("status"); status.Exists() && status.Str != "completed" {
 			return "", false
 		}
 		content := item.Get("content").Array()
-		if len(content) != 1 || hasDuplicateJSONObjectKeys(content[0]) || content[0].Get("type").Str != "output_text" {
+		if len(content) != 1 || hasDuplicateJSONObjectKeys(content[0]) || content[0].Get("type").Str != "output_text" || content[0].Get("refusal").String() != "" {
 			return "", false
 		}
 		answer = strings.TrimSpace(content[0].Get("text").Str)
+		if answer == "" {
+			return "", false
+		}
+	}
+	if integerOnly {
 		if n, err := strconv.ParseInt(answer, 10, 64); err != nil || strconv.FormatInt(n, 10) != answer {
 			return "", false
 		}

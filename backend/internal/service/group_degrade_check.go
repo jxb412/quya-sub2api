@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,13 @@ const (
 	GroupDegradePrefix = "quya_group_degrade:"
 	groupDegradeLease  = 90 * time.Second
 	maxDegradeRevision = 1<<53 - 1
+
+	groupCheckQuick         = "quick"
+	groupCheckAnswer        = "answer"
+	groupCheckKnowledgeDate = "knowledge_date"
+	groupCheckDingdong      = "dingdong"
+	groupQuestionArithmetic = "arithmetic"
+	groupQuestionBag        = "bag"
 )
 
 var (
@@ -50,16 +58,18 @@ type GroupDegradeInterceptionStats struct {
 }
 
 type GroupDegradePolicy struct {
-	EnableSyncOnReassign bool    `json:"enable_sync_on_reassign,omitempty"`
-	RecheckMinutes       int     `json:"recheck_minutes,omitempty"`
-	ReassignGroupIDs     []int64 `json:"reassign_group_ids,omitempty"`
-	Mode                 string  `json:"mode"`
-	ConfirmRounds        int     `json:"confirm_rounds"`
-	Enabled              bool    `json:"enabled"`
-	IntervalMinutes      int     `json:"interval_minutes"`
-	AutoPause            bool    `json:"auto_pause"`
-	VerifyAnswer         bool    `json:"verify_answer"`
-	Revision             int64   `json:"revision"`
+	EnableSyncOnReassign bool     `json:"enable_sync_on_reassign,omitempty"`
+	RecheckMinutes       int      `json:"recheck_minutes,omitempty"`
+	ReassignGroupIDs     []int64  `json:"reassign_group_ids,omitempty"`
+	Mode                 string   `json:"mode"`
+	Checks               []string `json:"checks,omitempty"`
+	AnswerQuestion       string   `json:"answer_question,omitempty"`
+	ConfirmRounds        int      `json:"confirm_rounds"`
+	Enabled              bool     `json:"enabled"`
+	IntervalMinutes      int      `json:"interval_minutes"`
+	AutoPause            bool     `json:"auto_pause"`
+	VerifyAnswer         bool     `json:"verify_answer"`
+	Revision             int64    `json:"revision"`
 }
 
 type GroupDegradeItem struct {
@@ -165,16 +175,17 @@ type degradeSettings interface {
 }
 
 type GroupDegradeService struct {
-	accounts degradeAccountStore
-	settings degradeSettings
-	groups   GroupRepository
-	verify   func(context.Context, *Account) groupDegradeOutcome
-	probe    func(context.Context, *Account) groupDegradeOutcome
-	ctx      context.Context
-	cancel   context.CancelFunc
-	slots    chan struct{}
-	wg       sync.WaitGroup
-	mu       sync.Mutex
+	accounts  degradeAccountStore
+	settings  degradeSettings
+	groups    GroupRepository
+	verify    func(context.Context, *Account, string) groupDegradeOutcome
+	textProbe func(context.Context, *Account, string) groupDegradeOutcome
+	probe     func(context.Context, *Account) groupDegradeOutcome
+	ctx       context.Context
+	cancel    context.CancelFunc
+	slots     chan struct{}
+	wg        sync.WaitGroup
+	mu        sync.Mutex
 }
 
 func ProvideGroupDegradeService(repo AccountRepository, settings SettingRepository, groups GroupRepository, gateway *OpenAIGatewayService) *GroupDegradeService {
@@ -184,7 +195,11 @@ func ProvideGroupDegradeService(repo AccountRepository, settings SettingReposito
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &GroupDegradeService{accounts: accounts, settings: store, groups: groups, probe: gateway.probeGroupDegrade, verify: gateway.verifyGroupDegrade, ctx: ctx, cancel: cancel, slots: make(chan struct{}, 2)}
+	s := &GroupDegradeService{
+		accounts: accounts, settings: store, groups: groups,
+		probe: gateway.probeGroupDegrade, verify: gateway.verifyGroupDegrade, textProbe: gateway.probeGroupText,
+		ctx: ctx, cancel: cancel, slots: make(chan struct{}, 2),
+	}
 	s.wg.Add(1)
 	go s.loop()
 	return s
@@ -272,9 +287,47 @@ func (s *GroupDegradeService) load(ctx context.Context, id int64) (degradeDocume
 	return d, &raw, nil
 }
 
+// Keep the old wire representation for existing policies. An older server
+// must reject a new selection rather than silently run only part of it.
+func (p GroupDegradePolicy) selectedChecks() []string {
+	if p.Mode != "custom" {
+		if len(p.Checks) != 0 || p.AnswerQuestion != "" || (p.VerifyAnswer && p.Mode != groupCheckQuick) {
+			return nil
+		}
+		switch p.Mode {
+		case groupCheckQuick, groupCheckAnswer:
+			return []string{p.Mode}
+		case "both":
+			return []string{groupCheckQuick, groupCheckAnswer}
+		default:
+			return nil
+		}
+	}
+	if p.VerifyAnswer || len(p.Checks) == 0 || len(p.Checks) > 4 {
+		return nil
+	}
+	if p.AnswerQuestion != "" {
+		if (p.AnswerQuestion != groupQuestionArithmetic && p.AnswerQuestion != groupQuestionBag) ||
+			!slices.Contains(p.Checks, groupCheckAnswer) {
+			return nil
+		}
+	} else if !slices.Contains(p.Checks, groupCheckKnowledgeDate) && !slices.Contains(p.Checks, groupCheckDingdong) {
+		return nil
+	}
+	ordered := make([]string, 0, len(p.Checks))
+	for _, key := range []string{groupCheckQuick, groupCheckAnswer, groupCheckKnowledgeDate, groupCheckDingdong} {
+		if slices.Contains(p.Checks, key) {
+			ordered = append(ordered, key)
+		}
+	}
+	if len(ordered) != len(p.Checks) { // duplicate or unknown check
+		return nil
+	}
+	return ordered
+}
+
 func (p GroupDegradePolicy) valid() bool {
-	validMode := p.Mode == "quick" || ((p.Mode == "answer" || p.Mode == "both") && !p.VerifyAnswer)
-	return p.validRecheck() && validMode && p.ConfirmRounds >= 1 && p.ConfirmRounds <= 10 &&
+	return p.validRecheck() && len(p.selectedChecks()) > 0 && p.ConfirmRounds >= 1 && p.ConfirmRounds <= 10 &&
 		p.IntervalMinutes >= 0 && p.IntervalMinutes <= 1440 && p.Revision >= 0 && p.Revision <= maxDegradeRevision
 }
 
@@ -394,6 +447,9 @@ func (s *GroupDegradeService) Update(ctx context.Context, id int64, p GroupDegra
 	}
 	if !p.valid() || p.Revision >= maxDegradeRevision {
 		return nil, errDegradeInvalid
+	}
+	if p.Mode == "custom" {
+		p.Checks = p.selectedChecks()
 	}
 	d, prev, err := s.load(ctx, id)
 	if err != nil {
@@ -548,49 +604,79 @@ func degradeEligible(a *Account, includePaused bool) bool {
 	return candidate.IsSchedulable()
 }
 
-// Evaluate once per account, including paused-account rechecks. The bool
-// counts accounts that entered the answer check, not individual questions.
-func (s *GroupDegradeService) checkAccount(ctx context.Context, a *Account, p GroupDegradePolicy) (groupDegradeOutcome, bool) {
-	if p.Mode == "answer" {
-		return s.verify(ctx, a), true
+// Run in sequence to respect the per-account concurrency limit. A group
+// always records one result per account, regardless of the number of checks.
+func (s *GroupDegradeService) checkAccount(ctx context.Context, a *Account, p GroupDegradePolicy, checks []string) (groupDegradeOutcome, bool) {
+	var results []groupDegradeOutcome
+	asked := false
+	for _, key := range checks {
+		if ctx.Err() != nil {
+			return groupProbeUnknown("cancelled"), asked
+		}
+		var out groupDegradeOutcome
+		switch key {
+		case groupCheckQuick:
+			out = s.probe(ctx, a)
+			if p.VerifyAnswer && out.verdict == groupDegradeDegraded && ctx.Err() == nil {
+				// Legacy confirmation replaces the quick verdict.
+				answer := s.verify(ctx, a, "")
+				answer.usedWS = out.usedWS
+				return answer, true
+			}
+		case groupCheckAnswer:
+			asked = true
+			out = s.verify(ctx, a, p.AnswerQuestion)
+		case groupCheckKnowledgeDate, groupCheckDingdong:
+			asked = true
+			out = s.textProbe(ctx, a, key)
+		default:
+			return groupProbeUnknown("unknown_check"), asked
+		}
+		results = append(results, out)
 	}
-	quick := s.probe(ctx, a)
-	if ctx.Err() != nil {
-		return quick, false
+	if len(results) == 1 {
+		return results[0], asked
 	}
-	if p.Mode == "both" {
-		// Run serially to keep the existing per-account concurrency limit.
-		return combinedGroupDegradeOutcome(quick, s.verify(ctx, a)), true
-	}
-	if p.VerifyAnswer && quick.verdict == groupDegradeDegraded {
-		// Legacy opt-in confirmation: the answer replaces the quick verdict.
-		answer := s.verify(ctx, a)
-		answer.usedWS = quick.usedWS
-		return answer, true
-	}
-	return quick, false
+	return combinedGroupDegradeOutcome(checks, results), asked
 }
 
-func combinedGroupDegradeOutcome(quick, answer groupDegradeOutcome) groupDegradeOutcome {
-	out := groupDegradeOutcome{method: "oauth_minimal_and_answer", usedWS: quick.usedWS}
-	switch {
-	case quick.verdict == groupDegradeDegraded && answer.verdict == groupDegradeDegraded:
-		out.verdict, out.reason = groupDegradeDegraded, quick.reason
-		out.message = "快检：" + quick.message + "；独立答题：" + answer.message
-	case quick.verdict == groupDegradeDegraded:
-		out.verdict, out.reason, out.message = groupDegradeDegraded, quick.reason, "快检："+quick.message
-	case answer.verdict == groupDegradeDegraded:
-		out.verdict, out.reason, out.message = groupDegradeDegraded, answer.reason, "独立答题："+answer.message
-	case quick.verdict == groupDegradeNormal && answer.verdict == groupDegradeNormal:
-		out.verdict, out.reason, out.message = groupDegradeNormal, "both_normal", "快检和独立答题均通过"
-	default:
-		// A partial pass must never clear an existing marker or resume a pause.
-		out.verdict, out.reason, out.message = groupDegradeInconclusive, "both_uncertain", "快检或独立答题未获得明确结果"
+func combinedGroupDegradeOutcome(checks []string, results []groupDegradeOutcome) groupDegradeOutcome {
+	out := groupDegradeOutcome{method: "oauth_combined", verdict: groupDegradeNormal, reason: "checks_normal", message: "所选检测均通过"}
+	if len(checks) == 2 && checks[0] == groupCheckQuick && checks[1] == groupCheckAnswer {
+		out.method, out.reason, out.message = "oauth_minimal_and_answer", "both_normal", "快检和独立答题均通过"
+	}
+	labels := map[string]string{
+		groupCheckQuick: "快检", groupCheckAnswer: "独立答题",
+		groupCheckKnowledgeDate: "知识库日期", groupCheckDingdong: "叮咚鸡",
+	}
+	var failures []string
+	for i, r := range results {
+		out.usedWS = out.usedWS || r.usedWS
+		switch r.verdict {
+		case groupDegradeDegraded:
+			if len(failures) == 0 {
+				out.verdict, out.reason = groupDegradeDegraded, r.reason
+			}
+			failures = append(failures, labels[checks[i]]+"："+r.message)
+		case groupDegradeNormal:
+			continue
+		default:
+			if len(failures) == 0 {
+				out.verdict, out.reason, out.message = groupDegradeInconclusive, "checks_uncertain", "部分检测未获得明确结果"
+			}
+		}
+	}
+	if len(failures) > 0 {
+		out.message = strings.Join(failures, "；")
 	}
 	return out
 }
 
 func (s *GroupDegradeService) check(ctx context.Context, id int64, d degradeDocument, includePaused bool) (*GroupDegradeSummary, error) {
+	checks := d.Policy.selectedChecks()
+	if len(checks) == 0 {
+		return nil, errDegradeInvalid
+	}
 	db, stop := context.WithTimeout(ctx, 15*time.Second)
 	accounts, err := s.accounts.ListByGroup(db, id)
 	stop()
@@ -642,7 +728,7 @@ loop:
 			if ctx.Err() != nil {
 				return
 			}
-			out, checked := s.checkAccount(ctx, a, d.Policy)
+			out, checked := s.checkAccount(ctx, a, d.Policy, checks)
 			paused := false
 			if ctx.Err() != nil {
 				return

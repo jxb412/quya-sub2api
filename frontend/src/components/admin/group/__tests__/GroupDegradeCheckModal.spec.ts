@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { AdminGroup } from '@/types'
+import zh from '@/i18n/locales/zh/admin/overview'
+import en from '@/i18n/locales/en/admin/overview'
 import GroupDegradeCheckModal from '../GroupDegradeCheckModal.vue'
 
 const groups = vi.hoisted(() => ({
@@ -30,6 +32,9 @@ const enableSync = '[data-testid="degrade-enable-sync-on-reassign"]'
 const recheck = '[data-testid="degrade-recheck"]'
 const minutes = '#degrade-recheck-minutes'
 const picker = '[data-testid="degrade-targets"]'
+const question = '#degrade-answer-question'
+const method = (name: string) => `input[name="degrade-mode"][value="${name}"]`
+const verifyAnswer = '[data-testid="degrade-verify-answer"]'
 const destination = (id: number) => ({ ...group(id), status: 'active' })
 
 function open() {
@@ -406,6 +411,113 @@ describe('group downgrade checks', () => {
     expect(wrapper.find('[data-testid="degrade-verify-answer"]').exists()).toBe(false)
     expect(wrapper.get(save).attributes('disabled')).toBeUndefined()
     expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+  })
+
+  it('restores the conditional verification choice after temporarily adding a check', async () => {
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, verify_answer: true } })
+    const wrapper = open()
+    await flushPromises()
+    await wrapper.get(method('answer')).setValue(true)
+    await wrapper.get(question).setValue('bag')
+    await wrapper.get(method('answer')).setValue(false)
+    expect(wrapper.find(question).exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>(verifyAnswer).element.checked).toBe(true)
+    expect(wrapper.text()).toContain('degradeCheck.questionRules')
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(verifyAnswer).setValue(false)
+    await wrapper.get(method('dingdong')).setValue(true)
+    await wrapper.get(method('dingdong')).setValue(false)
+    expect(wrapper.get<HTMLInputElement>(verifyAnswer).element.checked).toBe(false)
+    expect(wrapper.get(save).attributes('disabled')).toBeUndefined()
+  })
+
+  it.each(['arithmetic', 'bag'])('saves a single fixed %s question and returns to the legacy random mode', async choice => {
+    const wrapper = open()
+    await flushPromises()
+    await wrapper.get(method('quick')).setValue(false)
+    await wrapper.get(method('answer')).setValue(true)
+    expect(wrapper.get<HTMLSelectElement>(question).element.value).toBe('random')
+    await wrapper.get(question).setValue(choice)
+    expect(wrapper.text()).toContain('degradeCheck.fixedQuestionRules')
+    expect(wrapper.text()).not.toContain('degradeCheck.questionRules')
+    const expected = { ...policy, mode: 'custom', checks: ['answer'], answer_question: choice }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck).toHaveBeenLastCalledWith(1, expected)
+    expect(wrapper.get<HTMLSelectElement>(question).element.value).toBe(choice)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(question).setValue('random')
+    const random = { ...policy, revision: 6, mode: 'answer' }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...random, revision: 7 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls.at(-1)?.[1]).toStrictEqual(random)
+  })
+
+  it.each([
+    ['knowledge_date', 'knowledgeDateHint'],
+    ['dingdong', 'dingdongHint']
+  ])('supports %s alone and hides unselected question rules', async (name, hint) => {
+    const wrapper = open()
+    await flushPromises()
+    const input = wrapper.get<HTMLInputElement>(method(name))
+    expect(input.element.closest('label')?.textContent).toContain('gpt-6.3-astra')
+    await input.setValue(true)
+    await wrapper.get(method('quick')).setValue(false)
+    expect(wrapper.text()).toContain('degradeCheck.' + hint)
+    expect(wrapper.text()).not.toContain('degradeCheck.questionRules')
+    expect(wrapper.find(question).exists()).toBe(false)
+    expect(wrapper.find(verifyAnswer).exists()).toBe(false)
+    const expected = { ...policy, mode: 'custom', checks: [name] }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[0][1]).toStrictEqual(expected)
+    expect(input.element.checked).toBe(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await input.setValue(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain('degradeCheck.selectMethod')
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+  })
+
+  it('saves a stable four-check selection and drops a hidden fixed question without changing reassignment', async () => {
+    const source = { ...policy, verify_answer: true, reassign_group_ids: [2], enable_sync_on_reassign: true }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: source })
+    const wrapper = open()
+    await flushPromises()
+    for (const name of ['dingdong', 'answer', 'knowledge_date']) await wrapper.get(method(name)).setValue(true)
+    await wrapper.get(question).setValue('bag')
+    const checks = ['quick', 'answer', 'knowledge_date', 'dingdong']
+    const expected = { ...source, mode: 'custom', checks, answer_question: 'bag', verify_answer: false }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[0][1]).toStrictEqual(expected)
+    for (const name of checks) expect(wrapper.get<HTMLInputElement>(method(name)).element.checked).toBe(true)
+    expect(wrapper.text()).toContain('degradeCheck.bothHint')
+    expect(wrapper.text()).toContain('degradeCheck.knowledgeDateHint')
+    expect(wrapper.text()).toContain('degradeCheck.dingdongHint')
+    await wrapper.get(method('quick')).setValue(false)
+    await wrapper.get(method('quick')).setValue(true)
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(method('answer')).setValue(false)
+    const next = { ...source, mode: 'custom', checks: ['quick', 'knowledge_date', 'dingdong'], verify_answer: false, revision: 6 }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...next, revision: 7 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[1][1]).toStrictEqual(next)
+  })
+
+  it('describes the exact year and single-character checks in both locales', () => {
+    for (const locale of [zh, en]) {
+      const texts = locale.groups.degradeCheck
+      expect(texts.knowledgeDateHint).toMatch(/你的知识库日期快速回答 不要查询资料.*2024.*2025/)
+      expect(texts.dingdongHint).toMatch(/叮咚鸡.*“狗”/)
+    }
   })
 
   it('accepts only 1–10 whole rounds and requires saving when this is the only change', async () => {

@@ -298,6 +298,16 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 		"probe_model": service.GroupDegradeProbeModel, "auto_paused": pause,
 	}
 	switch {
+	case state.Policy.Mode == "custom":
+		marker["checks"] = state.Policy.Checks
+		if state.Policy.AnswerQuestion != "" {
+			marker["answer_question"] = state.Policy.AnswerQuestion
+		}
+		if slices.Contains(state.Policy.Checks, "quick") {
+			marker["answer_model"] = service.GroupDegradeAnswerModel
+		} else {
+			marker["probe_model"] = service.GroupDegradeAnswerModel
+		}
 	case state.Policy.Mode == "both":
 		marker["answer_model"] = service.GroupDegradeAnswerModel
 	case state.Policy.Mode == "answer" || result.Method == service.GroupDegradeAnswerMethod:
