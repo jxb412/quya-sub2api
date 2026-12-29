@@ -24,6 +24,7 @@ const (
 	groupCheckQuick         = "quick"
 	groupCheckAnswer        = "answer"
 	groupCheckKnowledgeDate = "knowledge_date"
+	maxKnowledgeDateRetries = 3
 	groupCheckDingdong      = "dingdong"
 	groupQuestionArithmetic = "arithmetic"
 	groupQuestionBag        = "bag"
@@ -34,7 +35,7 @@ var (
 	ErrGroupDegradeUnavailable = infraerrors.New(503, "GROUP_DEGRADE_UNAVAILABLE", "分组检测暂不可用")
 	ErrGroupDegradeTargets     = infraerrors.BadRequest("GROUP_DEGRADE_TARGETS", "转组请勾选 1–50 个其他启用的 OpenAI 分组，不能同时自动暂停")
 	errDegradeRunning          = infraerrors.New(409, "GROUP_DEGRADE_RUNNING", "该分组正在执行检测")
-	errDegradeInvalid          = infraerrors.BadRequest("GROUP_DEGRADE_INVALID", "请检查检测模式、连续失败轮次（1–10）、间隔（0–1440 分钟）与版本")
+	errDegradeInvalid          = infraerrors.BadRequest("GROUP_DEGRADE_INVALID", "请检查检测模式、知识库日期复核次数（0–3）、连续失败轮次（1–10）、间隔（0–1440 分钟）与版本")
 )
 
 type GroupDegradeGuard struct {
@@ -67,6 +68,7 @@ type GroupDegradePolicy struct {
 	CheckProfiles        map[string]GroupDegradeProfile `json:"check_profiles,omitempty"`
 	AnswerQuestion       string                         `json:"answer_question,omitempty"`
 	AnswerRetryOnce      bool                           `json:"answer_retry_once,omitempty"`
+	KnowledgeDateRetries int                            `json:"knowledge_date_retries,omitempty"`
 	ConfirmRounds        int                            `json:"confirm_rounds"`
 	Enabled              bool                           `json:"enabled"`
 	IntervalMinutes      int                            `json:"interval_minutes"`
@@ -186,7 +188,7 @@ type GroupDegradeService struct {
 	settings  degradeSettings
 	groups    GroupRepository
 	verify    func(context.Context, *Account, string, GroupDegradeProfile, bool) groupDegradeOutcome
-	textProbe func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome
+	textProbe func(context.Context, *Account, string, GroupDegradeProfile, int) groupDegradeOutcome
 	probe     func(context.Context, *Account) groupDegradeOutcome
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -302,6 +304,10 @@ func (p GroupDegradePolicy) selectedChecks() []string {
 	}
 	// A conditional follow-up to a quick check is not an independent answer check.
 	if p.AnswerRetryOnce && p.Mode != groupCheckAnswer && p.Mode != "both" && !slices.Contains(p.Checks, groupCheckAnswer) {
+		return nil
+	}
+	if p.KnowledgeDateRetries < 0 || p.KnowledgeDateRetries > maxKnowledgeDateRetries ||
+		(p.KnowledgeDateRetries > 0 && !slices.Contains(p.Checks, groupCheckKnowledgeDate)) {
 		return nil
 	}
 	if p.Mode != "custom" && p.Mode != "profiled" {
@@ -663,7 +669,11 @@ func (s *GroupDegradeService) checkAccount(ctx context.Context, a *Account, p Gr
 			out = s.verify(ctx, a, p.AnswerQuestion, p.CheckProfile(key), p.AnswerRetryOnce)
 		case groupCheckKnowledgeDate, groupCheckDingdong:
 			asked = true
-			out = s.textProbe(ctx, a, key, p.CheckProfile(key))
+			retries := 0
+			if key == groupCheckKnowledgeDate {
+				retries = p.KnowledgeDateRetries
+			}
+			out = s.textProbe(ctx, a, key, p.CheckProfile(key), retries)
 		default:
 			return groupProbeUnknown("unknown_check"), asked
 		}

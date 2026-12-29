@@ -537,6 +537,9 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if req.VideoReadPolicy.Configured && req.VideoReadPolicy.AllowedUserIDs == nil {
 		req.VideoReadPolicy.AllowedUserIDs = previousSettings.VideoReadPolicy.AllowedUserIDs
 	}
+	if req.VideoReadPolicy.Configured && req.VideoReadPolicy.AllowedNodeIDs == nil {
+		req.VideoReadPolicy.AllowedNodeIDs = previousSettings.VideoReadPolicy.AllowedNodeIDs
+	}
 	previousAuthSourceDefaults, err := h.settingService.GetAuthSourceDefaultSettings(c.Request.Context())
 	if err != nil {
 		response.ErrorFrom(c, err)

@@ -500,6 +500,8 @@ func systemSettingsResponseData(settings dto.SystemSettings, authSourceDefaults 
 		authSourceDefaults = &service.AuthSourceDefaultSettings{}
 	}
 
+	// Deployment identity is read-only metadata, not a shared setting.
+	data["video_read_node_id"], data["video_read_node_ids"] = service.VideoReadNodes()
 	data["auth_source_default_email_balance"] = authSourceDefaults.Email.Balance
 	data["auth_source_default_email_concurrency"] = authSourceDefaults.Email.Concurrency
 	data["auth_source_default_email_subscriptions"] = authSourceDefaults.Email.Subscriptions

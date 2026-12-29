@@ -20,6 +20,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -1153,6 +1154,94 @@ func TestGatewayVideoReadCompositePoolNarrowsToOpenAIOAuth(t *testing.T) {
 	disabledReq.Header.Set("Authorization", "Bearer sk-video-alice")
 	disabledComposite.router.ServeHTTP(wDisabled, disabledReq)
 	require.NotContains(t, wDisabled.Body.String(), "has no OpenAI account in this composite group to support video_read")
+}
+
+func TestGatewayVideoReadNodeAllowlist(t *testing.T) {
+	const policy = `{"enabled":false,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":true,"allowed_user_ids":[901],"allowed_node_ids":["gateway-a","gateway-b"]}`
+	account := newOAuthVideoTestAccount(301, 1, nil)
+	account.Extra = map[string]any{service.CodexVideoReadBridgeExtraKey: true}
+	limits := &videoRouteLimits{}
+	h := newVideoRouteHarness(t, true, service.PlatformOpenAI, []service.Account{account}, videoRouteOptions{limits: limits, policy: policy})
+	do := func(req *http.Request) *httptest.ResponseRecorder {
+		req.Header.Set("Authorization", "Bearer sk-video-alice")
+		req.Header.Set("X-Quya-Node-ID", "gateway-a")
+		req.Header.Set("X-Forwarded-Host", "gateway-a")
+		rec := httptest.NewRecorder()
+		h.router.ServeHTTP(rec, req)
+		return rec
+	}
+	responses := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		return do(req)
+	}
+	t.Setenv("QUYA_NODE_ID", "gateway-b")
+	upload := do(buildMultipartMP4Request(t, "/v1/files", "sk-video-alice", routeTestMP4Bytes()))
+	require.Equal(t, http.StatusOK, upload.Code, upload.Body.String())
+	id := gjson.GetBytes(upload.Body.Bytes(), "id").String()
+	require.NotEmpty(t, id)
+	body := `{"model":"gpt-5.4","tools":[{"type":"video_read","execution":"server"}],"input":[{"role":"user","content":[{"type":"input_text","text":"Verify frames."},{"type":"input_video_reference","execution":"server","file_id":"` + id + `"}]}]}`
+	for _, node := range []string{"gateway-c", ""} {
+		t.Setenv("QUYA_NODE_ID", node)
+		blocked := do(buildMultipartMP4Request(t, "/v1/files", "sk-video-alice", routeTestMP4Bytes()))
+		require.Equal(t, http.StatusNotFound, blocked.Code, blocked.Body.String())
+		require.Contains(t, blocked.Body.String(), "not enabled on this server")
+		analysis := responses(body)
+		require.Equal(t, http.StatusBadRequest, analysis.Code, analysis.Body.String())
+		require.Contains(t, analysis.Body.String(), "not enabled on this server")
+	}
+	require.Zero(t, limits.users)
+	require.Zero(t, limits.accounts)
+	require.Empty(t, h.upstream.snapshot())
+	plain := responses(`{"model":"gpt-5.4","tools":[{"type":"function","name":"video_read"}],"input":"explain input_video_reference"}`)
+	require.Equal(t, http.StatusOK, plain.Code, plain.Body.String())
+	require.Zero(t, limits.users)
+	t.Setenv("QUYA_NODE_ID", "gateway-b")
+	ok := responses(body)
+	require.Equal(t, http.StatusOK, ok.Code, ok.Body.String())
+	require.Equal(t, 1, limits.users)
+	require.Equal(t, 1, limits.accounts)
+	t.Setenv("QUYA_NODE_ID", "gateway-c")
+	cleanup := do(httptest.NewRequest(http.MethodDelete, "/v1/files/"+id, nil))
+	require.Equal(t, http.StatusOK, cleanup.Code, cleanup.Body.String())
+}
+
+func TestGatewayVideoReadNodeWSIngress(t *testing.T) {
+	t.Setenv("QUYA_NODE_ID", "denied")
+	const policy = `{"enabled":true,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":true,"allowed_node_ids":["gateway-a"]}`
+	acc := newOAuthVideoTestAccount(301, 1, nil)
+	acc.Extra = map[string]any{
+		"openai_oauth_responses_websockets_v2_enabled": true,
+		"openai_oauth_responses_websockets_v2_mode":    service.OpenAIWSIngressModeHTTPBridge,
+	}
+	h := newVideoRouteHarness(t, true, service.PlatformOpenAI, []service.Account{acc}, videoRouteOptions{policy: policy})
+	h.cfg.Gateway.OpenAIWS.Enabled = true
+	h.cfg.Gateway.OpenAIWS.OAuthEnabled = true
+	h.cfg.Gateway.OpenAIWS.ResponsesWebsocketsV2 = true
+	h.cfg.Gateway.OpenAIWS.ModeRouterV2Enabled = true
+	server := httptest.NewServer(h.router)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for _, priorText := range []bool{false, true} {
+		conn, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/v1/responses", &coderws.DialOptions{
+			HTTPHeader: http.Header{"Authorization": []string{"Bearer sk-video-alice"}},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		if priorText {
+			require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.4","input":"explain input_video_reference"}`)))
+			_, event, err := conn.Read(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "response.completed", gjson.GetBytes(event, "type").String(), string(event))
+		}
+		before := len(h.upstream.snapshot())
+		require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.4","tools":[{"type":"video_read","execution":"server"}],"input":[{"role":"user","content":[{"type":"input_video_reference","execution":"server","file_id":"file-control"}]}]}`)))
+		_, event, err := conn.Read(ctx)
+		require.Equal(t, coderws.StatusPolicyViolation, coderws.CloseStatus(err), "%s %v", event, err)
+		require.ErrorContains(t, err, "not enabled on this server")
+		require.Len(t, h.upstream.snapshot(), before)
+	}
 }
 
 func TestGatewayVideoReadQuyaLimitsAndAPIKeyFallback(t *testing.T) {

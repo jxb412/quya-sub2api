@@ -125,6 +125,28 @@ func MayContainVideoReference(body []byte) bool {
 		bytes.Contains(body, unicodeASCIIEscapeMarkerBytes)
 }
 
+// HasVideoInputReference recognizes an actual video part on either shape of
+// response.create. A tool declaration or plain text alone isn't a video input.
+func HasVideoInputReference(body []byte) bool {
+	if !bytes.Contains(body, inputVideoReferenceMarkerBytes) && !bytes.Contains(body, unicodeASCIIEscapeMarkerBytes) {
+		return false
+	}
+	root := ojson.ParseBytes(body)
+	for _, path := range []string{"input", "response.input"} {
+		for _, item := range root.Get(path).Array() {
+			if item.Get("type").String() == "input_video_reference" {
+				return true
+			}
+			for _, part := range item.Get("content").Array() {
+				if part.Get("type").String() == "input_video_reference" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // maxVideoRequestBodyBytes caps the initial JSON request payload for hosted
 // video_read (which references staged media via file_id rather than inline
 // bytes) so a single request's live JSON document, turn payload, and outbound

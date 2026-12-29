@@ -17,12 +17,13 @@ export interface MethodDraft {
   check_profiles: typeof defaultProfiles
   answer_question: NonNullable<GroupDegradeCheckPolicy['answer_question']> | 'random'
   answer_retry_once: boolean
+  knowledge_date_retries: number
   verify_answer: boolean
 }
 
-type AnswerSettings = Pick<GroupDegradeCheckPolicy, 'answer_question' | 'answer_retry_once'>
+type MethodOptions = Pick<GroupDegradeCheckPolicy, 'answer_question' | 'answer_retry_once' | 'knowledge_date_retries'>
 
-export function editableMethods(checks: GroupDegradeCheckMethod[], policy?: AnswerSettings & Pick<GroupDegradeCheckPolicy, 'check_profiles'>): MethodDraft {
+export function editableMethods(checks: GroupDegradeCheckMethod[], policy?: MethodOptions & Pick<GroupDegradeCheckPolicy, 'check_profiles'>): MethodDraft {
   const profiles = policy?.check_profiles
   return {
     checks: [...checks],
@@ -33,6 +34,7 @@ export function editableMethods(checks: GroupDegradeCheckMethod[], policy?: Answ
     },
     answer_question: checks.includes('answer') && policy?.answer_question || 'random',
     answer_retry_once: checks.includes('answer') && policy?.answer_retry_once === true,
+    knowledge_date_retries: checks.includes('knowledge_date') ? policy?.knowledge_date_retries ?? 0 : 0,
     verify_answer: false
   }
 }
@@ -41,12 +43,13 @@ export function useDegradeMethods(draft: Readonly<Ref<MethodDraft>>) {
   const validMode = computed(() => draft.value.checks.length > 0)
   const quickOnly = computed(() => draft.value.checks.length === 1 && draft.value.checks[0] === 'quick')
   const hasAnswer = computed(() => draft.value.checks.includes('answer'))
-  const answerSettings = computed<AnswerSettings>(() => {
-    if (!hasAnswer.value) return {}
-    const { answer_question, answer_retry_once } = draft.value
+  const hasKnowledgeDate = computed(() => draft.value.checks.includes('knowledge_date'))
+  const methodOptions = computed<MethodOptions>(() => {
+    const { answer_question, answer_retry_once, knowledge_date_retries } = draft.value
     return {
-      ...(answer_question === 'random' ? {} : { answer_question }),
-      ...(answer_retry_once ? { answer_retry_once } : {})
+      ...(hasAnswer.value && answer_question !== 'random' ? { answer_question } : {}),
+      ...(hasAnswer.value && answer_retry_once ? { answer_retry_once } : {}),
+      ...(hasKnowledgeDate.value && knowledge_date_retries ? { knowledge_date_retries } : {})
     }
   })
   const activeProfiles = computed(() => profileMethods.filter(method =>
@@ -69,5 +72,8 @@ export function useDegradeMethods(draft: Readonly<Ref<MethodDraft>>) {
   function isDefaultProfile(method: GroupDegradeProfileMethod) {
     return matchesProfile(method, defaultProfiles[method])
   }
-  return { validMode, quickOnly, hasAnswer, answerSettings, activeProfiles, profileText, validModel, validProfiles, matchesProfile, isDefaultProfile }
+  return {
+    validMode, quickOnly, hasAnswer, hasKnowledgeDate, methodOptions, activeProfiles,
+    profileText, validModel, validProfiles, matchesProfile, isDefaultProfile
+  }
 }

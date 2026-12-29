@@ -320,6 +320,9 @@ func (r *accountRepository) ApplyGroupDegradeResult(ctx context.Context, account
 	if state.Policy.AnswerRetryOnce {
 		marker["answer_retry_once"] = true
 	}
+	if state.Policy.KnowledgeDateRetries > 0 {
+		marker["knowledge_date_retries"] = state.Policy.KnowledgeDateRetries
+	}
 	switch {
 	case state.Policy.Mode == "profiled":
 		// Use the locked policy that authorized this verdict. A quick check

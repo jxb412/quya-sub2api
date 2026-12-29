@@ -16,6 +16,18 @@ import (
 	"go.uber.org/zap"
 )
 
+const videoNodeDisabledMessage = "Video analysis is not enabled on this server"
+
+// WebSocket ingress does not stage local media. Check real file references
+// before a native connection can pass a video request directly upstream.
+func (h *OpenAIGatewayHandler) rejectWSVideoNode(c *gin.Context, payload []byte) bool {
+	if !openaivideo.HasVideoInputReference(payload) || h.gatewayService.VideoReadPolicy(c.Request.Context()).AllowsLocalNode() {
+		return false
+	}
+	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
+	return true
+}
+
 func videoCallerOwner(subject middleware2.AuthSubject, apiKey *service.APIKey) (openaivideo.OwnerHash, bool) {
 	if apiKey == nil || apiKey.ID <= 0 || subject.UserID <= 0 {
 		return openaivideo.OwnerHash{}, false
@@ -45,10 +57,14 @@ func (h *OpenAIGatewayHandler) UploadVideoFile(c *gin.Context) {
 	if h == nil || h.gatewayService == nil || !h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey) {
 		openaivideo.RejectUnread(c)
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
+		message := "Files API is not enabled"
+		if h != nil && h.gatewayService != nil && !h.gatewayService.VideoReadPolicy(c.Request.Context()).AllowsLocalNode() {
+			message = videoNodeDisabledMessage
+		}
 		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
 			"error": gin.H{
 				"type":    "not_found_error",
-				"message": "Files API is not enabled",
+				"message": message,
 			},
 		})
 		return
@@ -112,7 +128,11 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 	if !h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey) {
 		if p := h.gatewayService.VideoReadPolicy(c.Request.Context()); p.Configured && !p.Enabled {
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Video analysis is disabled")
+			message := "Video analysis is disabled"
+			if !p.AllowsLocalNode() {
+				message = videoNodeDisabledMessage
+			}
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", message)
 			return true, nil, true
 		}
 		return false, nil, false

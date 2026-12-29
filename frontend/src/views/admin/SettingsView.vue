@@ -5267,6 +5267,8 @@
           <VideoReadPolicyEditor
             v-if="form.video_read_policy"
             v-model="form.video_read_policy"
+            :current-node="form.video_read_node_id"
+            :node-ids="form.video_read_node_ids"
             @update:model-value="videoPolicyEdited = true"
           />
           <OpenAIKeyZstdSettings

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -13,6 +14,8 @@ import (
 
 func TestVideoReadPolicySettings(t *testing.T) {
 	const key = service.SettingKeyVideoReadPolicy
+	t.Setenv("QUYA_NODE_ID", "gateway-2")
+	t.Setenv("QUYA_NODE_IDS", "gateway-1, gateway-1, invalid value,gateway-3")
 	h, repo := newStepUpSwitchTestHandler(t, map[string]string{})
 	get := func() *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -28,6 +31,8 @@ func TestVideoReadPolicySettings(t *testing.T) {
 			Data map[string]json.RawMessage `json:"data"`
 		}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.JSONEq(t, `"gateway-2"`, string(resp.Data["video_read_node_id"]))
+		require.JSONEq(t, `["gateway-1","gateway-2","gateway-3"]`, string(resp.Data["video_read_node_ids"]))
 		body, err := json.Marshal(want)
 		require.NoError(t, err)
 		require.JSONEq(t, string(body), string(resp.Data[key]))
@@ -39,7 +44,10 @@ func TestVideoReadPolicySettings(t *testing.T) {
 	check(doUpdateSettings(t, h, other, nil), defaults)
 	require.NotContains(t, repo.values, key)
 
-	custom := service.VideoReadPolicy{Configured: true, Enabled: true, OAuthConcurrency: 2, UserRPM: 1000, UserConcurrency: 3, APIKeyFallback: true, AllowedUserIDs: []int64{901, 902}}
+	custom := service.VideoReadPolicy{
+		Configured: true, Enabled: true, OAuthConcurrency: 2, UserRPM: 1000, UserConcurrency: 3, APIKeyFallback: true,
+		AllowedUserIDs: []int64{901, 902}, AllowedNodeIDs: []string{"gateway-1", "gateway-3"},
+	}
 	check(doUpdateSettings(t, h, map[string]any{key: custom}, nil), custom)
 	check(doUpdateSettings(t, h, other, nil), custom)
 	require.NotContains(t, repo.lastUpdates, key)
@@ -49,6 +57,17 @@ func TestVideoReadPolicySettings(t *testing.T) {
 	check(doUpdateSettings(t, h, map[string]any{key: fields}, nil), custom)
 	fields["allowed_user_ids"] = []int64{902, 901, 901}
 	check(doUpdateSettings(t, h, map[string]any{key: fields}, nil), custom)
+	fields["allowed_node_ids"] = []string{"gateway-3", "gateway-1", "gateway-3"}
+	check(doUpdateSettings(t, h, map[string]any{key: fields, "video_read_node_id": "gateway-3", "video_read_node_ids": []string{"gateway-3"}}, nil), custom)
+	for _, invalid := range []any{
+		nil, 1, "gateway-1", []any{nil}, []any{1}, []string{""}, []string{"gateway-1 "}, []string{"GATEWAY-1"},
+		[]string{"-gateway"}, []string{"gateway/1"}, []string{strings.Repeat("a", 65)}, strings.Split(strings.Repeat("x,", 64)+"x", ","),
+	} {
+		fields["allowed_node_ids"] = invalid
+		rec := doUpdateSettings(t, h, map[string]any{key: fields}, nil)
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	delete(fields, "allowed_node_ids")
 	for _, invalid := range []any{nil, []int64{0}, []int64{-1}, []int64{1 << 53}, []any{"901"}, []float64{1.25}} {
 		fields["allowed_user_ids"] = invalid
 		rec := doUpdateSettings(t, h, map[string]any{key: fields}, nil)

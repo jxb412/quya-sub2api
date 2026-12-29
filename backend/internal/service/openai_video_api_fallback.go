@@ -206,6 +206,9 @@ func (s *OpenAIGatewayService) prepareVideoAPIRequest(ctx context.Context, accou
 // the multipart POST commits the attempt to one channel, even when no reply
 // arrives. No error below may restart the video on another account.
 func (s *OpenAIGatewayService) ForwardVideoReadAPIKey(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
+	if p := s.VideoReadPolicy(ctx); p.Configured && (!p.Enabled || !p.APIKeyFallback) {
+		return nil, s.writeOpenAIVideoLocalError(c, http.StatusUnprocessableEntity, "invalid_request_error", "Video API fallback is unavailable", openaivideo.ErrUnsupported)
+	}
 	started := time.Now()
 	localID, matched, refErr := openaivideo.Reference(body)
 	video := openaivideo.File(ctx)

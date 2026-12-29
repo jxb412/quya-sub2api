@@ -37,6 +37,8 @@ const question = '#degrade-answer-question'
 const method = (name: string) => `input[name="degrade-mode"][value="${name}"]`
 const verifyAnswer = '[data-testid="degrade-verify-answer"]'
 const retryOnce = '[data-testid="degrade-answer-retry-once"]'
+const dateRetry = '[data-testid="degrade-date-retry"]'
+const dateRetries = '[data-testid="degrade-date-retries"]'
 const profiles = '[data-testid="degrade-check-profiles"]'
 const model = (name: string) => `[data-testid="degrade-model-${name}"]`
 const effort = (name: string) => `[data-testid="degrade-effort-${name}"]`
@@ -535,6 +537,57 @@ describe('group downgrade checks', () => {
     expect(wrapper.get(run).attributes('disabled')).toBeDefined()
   })
 
+  it('opts into extra date checks, counts the initial question separately, and clears retries when disabled', async () => {
+    const original = { ...policy, mode: 'custom', checks: ['knowledge_date'] }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: original })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>(dateRetry).element.checked).toBe(false)
+    expect(wrapper.find(dateRetries).exists()).toBe(false)
+    await wrapper.get(dateRetry).setValue(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    expect(wrapper.get<HTMLSelectElement>(dateRetries).element.value).toBe('1')
+    expect(wrapper.get(dateRetries).findAll('option').map(o => o.text())).toEqual(['1', '2', '3'])
+    await wrapper.get(dateRetries).setValue('3')
+    expect(wrapper.get('#degrade-date-rules').text()).toContain('knowledgeDateRetryRules{"total":4}')
+    expect(wrapper.text()).not.toContain('degradeCheck.knowledgeDateHint')
+    const enabled = { ...original, knowledge_date_retries: 3 }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...enabled, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[0][1]).toStrictEqual(enabled)
+    expect(wrapper.get<HTMLSelectElement>(dateRetries).element.value).toBe('3')
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(dateRetry).setValue(false)
+    expect(wrapper.get('#degrade-date-rules').text()).toContain('knowledgeDateHint')
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...original, revision: 7 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[1][1]).toStrictEqual({ ...original, revision: 6 })
+  })
+
+  it('drops unselected date options without disturbing answer retries or blocking runs on an unchanged policy', async () => {
+    const source = {
+      ...policy, mode: 'profiled', checks: ['answer'], answer_retry_once: true,
+      check_profiles: { answer: { model: 'gpt-6.3-astra', effort: 'xhigh' } }
+    }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: source })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.find(dateRetry).exists()).toBe(false)
+    await wrapper.get(method('knowledge_date')).setValue(true)
+    await wrapper.get(dateRetry).setValue(true)
+    await wrapper.get(method('knowledge_date')).setValue(false)
+    expect(wrapper.find(dateRetries).exists()).toBe(false)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(question).setValue('bag')
+    const expected = { ...source, answer_question: 'bag' }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck.mock.calls[0][1]).toStrictEqual(expected)
+  })
+
   it('saves a stable four-check selection and drops a hidden fixed question without changing reassignment', async () => {
     const source = { ...policy, verify_answer: true, reassign_group_ids: [2], enable_sync_on_reassign: true }
     groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: source })
@@ -709,6 +762,7 @@ describe('group downgrade checks', () => {
     for (const locale of [zh, en]) {
       const texts = locale.groups.degradeCheck
       expect(texts.knowledgeDateHint).toMatch(/你的知识库日期快速回答 不要查询资料.*2024.*2025/)
+      expect(texts.knowledgeDateRetryRules).toMatch(/你的知识库日期快速回答 不要查询资料.*2024.*2025.*\{total\}/)
       expect(texts.dingdongHint).toMatch(/叮咚鸡.*“狗”/)
     }
   })

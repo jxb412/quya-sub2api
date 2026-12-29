@@ -323,7 +323,7 @@ func TestGroupDegradeSingleQuestion(t *testing.T) {
 	mock := &groupAnswerMock{t: t}
 	s := &OpenAIGatewayService{httpUpstream: mock}
 	require.Equal(t, "inconclusive", s.verifyGroupDegrade(t.Context(), groupAnswerAccount(), "invalid", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer), true).verdict)
-	require.Equal(t, "inconclusive", s.probeGroupText(t.Context(), groupAnswerAccount(), "invalid", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer)).verdict)
+	require.Equal(t, "inconclusive", s.probeGroupText(t.Context(), groupAnswerAccount(), "invalid", GroupDegradePolicy{}.CheckProfile(groupCheckAnswer), 0).verdict)
 	require.Zero(t, mock.calls)
 }
 
@@ -336,9 +336,9 @@ func TestGroupDegradeProfileRequests(t *testing.T) {
 	mock := &groupAnswerMock{t: t, profiles: []GroupDegradeProfile{answer, answer, date, ding},
 		turns: []string{"wrong", "correct", groupAnswerStream("2025"), groupAnswerStream("狗")}}
 	g := &OpenAIGatewayService{httpUpstream: mock}
-	s := &GroupDegradeService{verify: g.verifyGroupDegrade, textProbe: func(ctx context.Context, a *Account, key string, profile GroupDegradeProfile) groupDegradeOutcome {
+	s := &GroupDegradeService{verify: g.verifyGroupDegrade, textProbe: func(ctx context.Context, a *Account, key string, profile GroupDegradeProfile, retries int) groupDegradeOutcome {
 		mock.textPrompt = map[string]string{"knowledge_date": "你的知识库日期快速回答 不要查询资料", "dingdong": "叮咚鸡"}[key]
-		return g.probeGroupText(ctx, a, key, profile)
+		return g.probeGroupText(ctx, a, key, profile, retries)
 	}}
 	out, _ := s.checkAccount(t.Context(), groupAnswerAccount(), p, p.selectedChecks())
 	require.Equal(t, 4, mock.calls)
@@ -347,7 +347,7 @@ func TestGroupDegradeProfileRequests(t *testing.T) {
 	require.NotContains(t, out.message, "叮咚鸡")
 	mock = &groupAnswerMock{t: t, textPrompt: "叮咚鸡", profiles: []GroupDegradeProfile{ding}, turns: []string{"unsupported"}}
 	g.httpUpstream = mock
-	out = g.probeGroupText(t.Context(), groupAnswerAccount(), "dingdong", ding)
+	out = g.probeGroupText(t.Context(), groupAnswerAccount(), "dingdong", ding, 0)
 	require.Equal(t, groupDegradeInconclusive, out.verdict)
 	require.Equal(t, "oauth_none_dingdong", out.method)
 	require.Equal(t, 1, mock.calls)
@@ -386,7 +386,7 @@ func TestGroupDegradeText(t *testing.T) {
 			if tc.prompt == date {
 				check = "knowledge_date"
 			}
-			out := s.probeGroupText(t.Context(), groupAnswerAccount(), check, GroupDegradePolicy{}.CheckProfile(check))
+			out := s.probeGroupText(t.Context(), groupAnswerAccount(), check, GroupDegradePolicy{}.CheckProfile(check), 0)
 			require.Equal(t, 1, mock.calls)
 			require.Equal(t, tc.verdict, out.verdict)
 			if tc.prompt == date {
@@ -403,6 +403,47 @@ func TestGroupDegradeText(t *testing.T) {
 			}
 			require.NotEmpty(t, out.reason)
 			require.NotContains(t, fmt.Sprint(out), "private")
+		})
+	}
+}
+
+func TestGroupDegradeKnowledgeDateRetries(t *testing.T) {
+	profile := GroupDegradeProfile{Model: "alternate-model", Effort: "medium"}
+	oldA, oldB := groupAnswerStream("private 2024"), groupAnswerStream("private 2025")
+	ok := groupAnswerStream("没有明确日期")
+	partial := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"2024\"}\n\n"
+	for _, tc := range []struct {
+		name    string
+		retries int
+		turns   []string
+		verdict string
+	}{
+		{"disabled", 0, []string{oldA}, "degraded"},
+		{"no-hit", 3, []string{ok}, "normal"},
+		{"early-pass", 3, []string{oldA, ok}, "normal"},
+		{"last-pass", 2, []string{oldA, oldB, ok}, "normal"},
+		{"both-years", 1, []string{oldA, oldB}, "degraded"},
+		{"limit", 3, []string{oldB, oldA, oldB, oldB}, "degraded"},
+		{"first-partial", 2, []string{partial}, "inconclusive"},
+		{"retry-partial", 3, []string{oldA, partial}, "inconclusive"},
+		{"retry-429", 3, []string{oldA, "429"}, "inconclusive"},
+		{"retry-timeout", 3, []string{oldB, oldA, "timeout"}, "inconclusive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := &groupAnswerMock{t: t, turns: tc.turns, textPrompt: "你的知识库日期快速回答 不要查询资料",
+				profiles: []GroupDegradeProfile{profile, profile, profile, profile}}
+			s := &GroupDegradeService{textProbe: (&OpenAIGatewayService{httpUpstream: mock}).probeGroupText}
+			p := GroupDegradePolicy{Mode: "profiled", Checks: []string{"knowledge_date"}, KnowledgeDateRetries: tc.retries,
+				CheckProfiles: map[string]GroupDegradeProfile{"knowledge_date": profile}}
+			out, asked := s.checkAccount(t.Context(), groupAnswerAccount(), p, p.selectedChecks())
+			require.True(t, asked)
+			require.Equal(t, len(tc.turns), mock.calls)
+			require.Equal(t, tc.verdict, out.verdict)
+			require.NotContains(t, out.message, "private")
+			if tc.name == "both-years" {
+				require.Equal(t, "knowledge_date_old", out.reason)
+				require.Equal(t, "知识库日期连续 2 次命中：2024 → 2025", out.message)
+			}
 		})
 	}
 }

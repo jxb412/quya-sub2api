@@ -173,6 +173,26 @@ func TestVideoRejectsChangedFileReferenceAndTamperedPayload(t *testing.T) {
 	}
 }
 
+func TestVideoReadReferenceInWSTurn(t *testing.T) {
+	for _, input := range []string{
+		requestBody,
+		`{"type":"response.create","response":` + requestBody + `}`,
+		`{"input":[{"content":[{"type":"input_video_\u0072eference"}]}]}`,
+	} {
+		if !HasVideoInputReference([]byte(input)) {
+			t.Errorf("missed video input in %s", input)
+		}
+	}
+	for _, input := range []string{
+		`{"input":"mention input_video_reference", "tools":[{"type":"video_read"}]}`,
+		`{"input":[{"content":[{"type":"input_text","text":"input_video_reference"}]}]}`,
+	} {
+		if HasVideoInputReference([]byte(input)) {
+			t.Errorf("mistook plain text for video in %s", input)
+		}
+	}
+}
+
 func TestVideoUnsupportedAndOrdinary(t *testing.T) {
 	for _, body := range []string{`{"input":"plain"}`, `{"tools":[{"type":"function","name":"video_read"}]}`} {
 		if _, matched, _ := Reference([]byte(body)); matched {

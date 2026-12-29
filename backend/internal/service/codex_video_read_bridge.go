@@ -499,6 +499,13 @@ func (s *OpenAIGatewayService) VideoReadPolicy(ctx context.Context) VideoReadPol
 		ctx = context.Background()
 	}
 	p := s.settingService.GetVideoReadPolicy(ctx)
+	if !p.AllowsLocalNode() {
+		// Apply to the per-request copy only. This must run before either
+		// allowlisted users or an explicit account/channel opt-in.
+		p.Enabled = false
+		p.APIKeyFallback = false
+		return p
+	}
 	if !p.Configured && s.cfg != nil {
 		p.Enabled = s.cfg.Gateway.CodexVideoReadBridgeEnabled
 	}
@@ -678,6 +685,11 @@ func openAIVideoReadAccountBridgeVetoReason(
 	}
 	if groupID == nil && hasScope {
 		groupID = scope.groupID
+	}
+	if svc != nil {
+		if p := svc.VideoReadPolicy(ctx); p.Configured && !p.Enabled {
+			return "video_read_bridge_disabled"
+		}
 	}
 	if svc != nil && svc.IsOpenAIOAuthRoutedToPlugin(account) {
 		return "video_read_plugin_routed"

@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -12,20 +15,72 @@ import (
 // Configured distinguishes an explicit master switch from the original
 // account/channel/config precedence on installations without a gateway policy.
 type VideoReadPolicy struct {
-	Enabled          bool    `json:"enabled"`
-	OAuthConcurrency int     `json:"oauth_concurrency"`
-	UserRPM          int     `json:"user_rpm"`
-	UserConcurrency  int     `json:"user_concurrency"`
-	APIKeyFallback   bool    `json:"api_key_fallback"`
-	AllowedUserIDs   []int64 `json:"allowed_user_ids"`
-	Configured       bool    `json:"-"`
+	Enabled          bool     `json:"enabled"`
+	OAuthConcurrency int      `json:"oauth_concurrency"`
+	UserRPM          int      `json:"user_rpm"`
+	UserConcurrency  int      `json:"user_concurrency"`
+	APIKeyFallback   bool     `json:"api_key_fallback"`
+	AllowedUserIDs   []int64  `json:"allowed_user_ids"`
+	AllowedNodeIDs   []string `json:"allowed_node_ids,omitzero"`
+	Configured       bool     `json:"-"`
 }
 
 func DefaultVideoReadPolicy() VideoReadPolicy {
-	return VideoReadPolicy{OAuthConcurrency: 1, UserRPM: 1, UserConcurrency: 1, AllowedUserIDs: []int64{}}
+	return VideoReadPolicy{OAuthConcurrency: 1, UserRPM: 1, UserConcurrency: 1, AllowedUserIDs: []int64{}, AllowedNodeIDs: []string{}}
+}
+
+const maxVideoReadNodes = 64
+
+var videoReadNodeIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+func localVideoReadNodeID() string {
+	id := strings.TrimSpace(os.Getenv("QUYA_NODE_ID"))
+	if !videoReadNodeIDPattern.MatchString(id) {
+		return ""
+	}
+	return id
+}
+
+// VideoReadNodes lists deployment hints for the admin UI only. A node's
+// identity never comes from the list, request headers or the shared DB.
+func VideoReadNodes() (string, []string) {
+	local := localVideoReadNodeID()
+	ids := []string{}
+	if local != "" {
+		ids = append(ids, local)
+	}
+	for part := range strings.SplitSeq(os.Getenv("QUYA_NODE_IDS"), ",") {
+		if len(ids) == maxVideoReadNodes {
+			break
+		}
+		id := strings.TrimSpace(part)
+		if videoReadNodeIDPattern.MatchString(id) && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return local, ids
+}
+
+// AllowsLocalNode is a prerequisite even for the member allowlist. An
+// unidentified process can participate only when the policy is unrestricted.
+func (p VideoReadPolicy) AllowsLocalNode() bool {
+	if len(p.AllowedNodeIDs) == 0 {
+		return true
+	}
+	id := localVideoReadNodeID()
+	return id != "" && slices.Contains(p.AllowedNodeIDs, id)
 }
 
 func (p VideoReadPolicy) validate() error {
+	if len(p.AllowedNodeIDs) > maxVideoReadNodes {
+		return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "Video node allowlist supports up to 64 nodes")
+	}
+	for _, id := range p.AllowedNodeIDs {
+		if !videoReadNodeIDPattern.MatchString(id) {
+			return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "Invalid video node ID")
+		}
+	}
 	if len(p.AllowedUserIDs) > 1000 {
 		return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "Video allowlist supports up to 1000 user IDs")
 	}
@@ -52,6 +107,7 @@ func (p *VideoReadPolicy) UnmarshalJSON(data []byte) error {
 		UserConcurrency  int             `json:"user_concurrency"`
 		APIKeyFallback   *bool           `json:"api_key_fallback"`
 		AllowedUserIDs   json.RawMessage `json:"allowed_user_ids"`
+		AllowedNodeIDs   json.RawMessage `json:"allowed_node_ids"`
 	}
 	if err := json.Unmarshal(data, &input); err != nil {
 		return err
@@ -72,9 +128,16 @@ func (p *VideoReadPolicy) UnmarshalJSON(data []byte) error {
 		slices.Sort(policy.AllowedUserIDs)
 		policy.AllowedUserIDs = slices.Compact(policy.AllowedUserIDs)
 	}
+	if input.AllowedNodeIDs != nil {
+		if err := json.Unmarshal(input.AllowedNodeIDs, &policy.AllowedNodeIDs); err != nil || policy.AllowedNodeIDs == nil {
+			return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "allowed_node_ids must be an array of node IDs")
+		}
+	}
 	if err := policy.validate(); err != nil {
 		return err
 	}
+	slices.Sort(policy.AllowedNodeIDs)
+	policy.AllowedNodeIDs = slices.Compact(policy.AllowedNodeIDs)
 	*p = policy
 	return nil
 }
@@ -90,6 +153,9 @@ func (s *SettingService) parseVideoReadPolicy(values map[string]string) VideoRea
 	}
 	if policy.AllowedUserIDs == nil {
 		policy.AllowedUserIDs = []int64{}
+	}
+	if policy.AllowedNodeIDs == nil {
+		policy.AllowedNodeIDs = []string{}
 	}
 	return policy
 }

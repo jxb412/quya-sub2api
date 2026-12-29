@@ -425,6 +425,7 @@ export function deriveWeChatConnectStoredMode(
 export interface VideoReadPolicy {
   enabled: boolean;
   allowed_user_ids?: number[];
+  allowed_node_ids?: string[];
   oauth_concurrency: number;
   user_rpm: number;
   user_concurrency: number;
@@ -676,6 +677,8 @@ export interface SystemSettings {
   openai_api_key_zstd_concurrency?: number;
   model_request_limits?: ModelRequestLimit[];
   video_read_policy?: VideoReadPolicy;
+  video_read_node_id?: string;
+  video_read_node_ids?: string[];
   openai_ttft_mode: string;
   enable_fingerprint_unification: boolean;
   enable_metadata_passthrough: boolean;

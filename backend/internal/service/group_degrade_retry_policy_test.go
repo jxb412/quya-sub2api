@@ -6,6 +6,48 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGroupDegradeKnowledgeDateSettings(t *testing.T) {
+	ctx := t.Context()
+	f := &degradeFakeDB{}
+	s := newDegradeTestService(t, f)
+	for _, tc := range []struct {
+		key     string
+		retries int
+	}{
+		{"knowledge_date", -1}, {"knowledge_date", 4}, {"quick", 1}, {"answer", 1}, {"dingdong", 1},
+	} {
+		checks := []string{tc.key}
+		_, err := s.Update(ctx, 8, GroupDegradePolicy{Mode: "custom", Checks: checks, ConfirmRounds: 1, KnowledgeDateRetries: tc.retries})
+		require.ErrorIs(t, err, errDegradeInvalid)
+		_, err = s.UpdateRecovery(ctx, 8, GroupDegradeRecoveryPolicy{Checks: checks, KnowledgeDateRetries: tc.retries})
+		require.ErrorIs(t, err, errRecoveryPolicy)
+	}
+	require.Empty(t, f.raw)
+	p := GroupDegradePolicy{Mode: "custom", Checks: []string{"knowledge_date"}, KnowledgeDateRetries: 3,
+		Enabled: true, AutoPause: true, RecheckMinutes: 10, ConfirmRounds: 2}
+	_, err := s.Update(ctx, 8, p)
+	require.NoError(t, err)
+	doc, prev, err := s.load(ctx, 8)
+	require.NoError(t, err)
+	require.Equal(t, 3, doc.Policy.KnowledgeDateRetries)
+	doc.Streaks = map[int64]degradeStreak{7: {Count: 1}}
+	require.NoError(t, s.save(ctx, 8, prev, doc))
+	_, err = s.UpdateRecovery(ctx, 8, GroupDegradeRecoveryPolicy{Checks: p.Checks, KnowledgeDateRetries: 1})
+	require.NoError(t, err)
+	// Editing the timer alone preserves the streak, but changing the date rule
+	// simultaneously must reset the streak without dropping any owned pauses.
+	changed := doc.Policy
+	changed.RecheckMinutes, changed.KnowledgeDateRetries = 15, 0
+	_, err = s.Update(ctx, 8, changed)
+	require.NoError(t, err)
+	after, _, err := s.load(ctx, 8)
+	require.NoError(t, err)
+	require.Equal(t, doc.RecheckEpoch, after.RecheckEpoch)
+	require.Empty(t, after.Streaks)
+	require.Zero(t, after.Policy.KnowledgeDateRetries)
+	require.Equal(t, 1, after.Recovery.Policy.KnowledgeDateRetries)
+}
+
 func TestGroupDegradeAnswerRetrySelection(t *testing.T) {
 	ctx := t.Context()
 	profiles := map[string]GroupDegradeProfile{"answer": {Model: GroupDegradeAnswerModel, Effort: "xhigh"}}

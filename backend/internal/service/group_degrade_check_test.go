@@ -324,7 +324,7 @@ func TestGroupDegradeCustomRound(t *testing.T) {
 		calls = append(calls, key)
 		return groupDegradeOutcome{verdict: groupDegradeNormal}
 	}
-	s.textProbe = func(_ context.Context, _ *Account, key string, _ GroupDegradeProfile) groupDegradeOutcome {
+	s.textProbe = func(_ context.Context, _ *Account, key string, _ GroupDegradeProfile, _ int) groupDegradeOutcome {
 		calls = append(calls, key)
 		return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: key, message: "异常"}
 	}

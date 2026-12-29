@@ -25,6 +25,9 @@
               {{ questionText }}
               <span v-if="policy.answer_retry_once"> · {{ t('admin.groups.degradeCheck.answerRetryOnce') }} (max)</span>
             </p>
+            <p v-if="policy.knowledge_date_retries" class="text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.groups.degradeCheck.knowledgeDateRetrySummary', { count: policy.knowledge_date_retries }) }}
+            </p>
           </template>
         </div>
         <fieldset v-else class="space-y-4" :disabled="locked">
@@ -126,7 +129,7 @@ const groups = ref<AdminGroup[]>([])
 const groupNames = computed(() => new Map(groups.value.map(g => [g.id, g.name])))
 const state = ref<GroupDegradeRecoveryState>()
 const draft = ref(editableMethods(['quick']))
-const { validMode, validProfiles, hasAnswer, answerSettings, profileText, activeProfiles } = useDegradeMethods(draft)
+const { validMode, validProfiles, hasAnswer, methodOptions, profileText, activeProfiles } = useDegradeMethods(draft)
 const legacy = ref<number[]>([])
 const selected = ref<number[]>([])
 const saved = ref(false)
@@ -152,7 +155,7 @@ const policy = computed<GroupDegradeRecoveryPolicy>(() => ({
   revision: state.value?.policy.revision ?? 0,
   checks: checkOrder.filter(method => draft.value.checks.includes(method)),
   check_profiles: Object.fromEntries(activeProfiles.value.map(method => [method, { ...draft.value.check_profiles[method] }])),
-  ...answerSettings.value,
+  ...methodOptions.value,
   legacy_group_ids: [...legacy.value]
 }))
 const dirty = computed(() => !!state.value && baseline.value !== JSON.stringify(policy.value))

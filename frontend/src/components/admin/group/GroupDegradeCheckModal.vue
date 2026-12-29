@@ -294,6 +294,7 @@ function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
     ...editableMethods(checks, {
       answer_question: policy?.answer_question,
       answer_retry_once: policy?.answer_retry_once,
+      knowledge_date_retries: policy?.knowledge_date_retries,
       check_profiles: mode === 'profiled' ? policy?.check_profiles : undefined
     }),
     interval_minutes: policy?.interval_minutes ?? 0,
@@ -361,20 +362,22 @@ watch(() => state.value && draft.value.action === 'reassign' ? props.group.id : 
   })
 })
 
-const { validMode, quickOnly, hasAnswer, answerSettings, activeProfiles, validProfiles, matchesProfile, isDefaultProfile } = useDegradeMethods(draft)
+const {
+  validMode, quickOnly, hasAnswer, hasKnowledgeDate, methodOptions, activeProfiles, validProfiles, matchesProfile, isDefaultProfile
+} = useDegradeMethods(draft)
 
 // Keep the old wire format whenever it can express the selection.
 function methodSettings(): Pick<GroupDegradeCheckPolicy, 'mode' | keyof MethodDraft> {
   const checks = checkOrder.filter(method => draft.value.checks.includes(method))
-  const answer = answerSettings.value
+  const options = methodOptions.value
   const verify_answer = quickOnly.value && draft.value.verify_answer
   const overrides = activeProfiles.value.filter(method => !isDefaultProfile(method))
-  if (overrides.length || answer.answer_question || answer.answer_retry_once || checks.includes('knowledge_date') || checks.includes('dingdong')) {
+  if (overrides.length || options.answer_question || options.answer_retry_once || hasKnowledgeDate.value || checks.includes('dingdong')) {
     const check_profiles = Object.fromEntries(overrides.map(method => [method, { ...draft.value.check_profiles[method] }]))
     return {
       mode: overrides.length ? 'profiled' : 'custom', checks, verify_answer,
       ...(overrides.length ? { check_profiles } : {}),
-      ...answer
+      ...options
     }
   }
   return {
@@ -407,6 +410,7 @@ const dirty = computed(() => {
     if (key === 'checks') return policy.checks.length !== draft.value.checks.length || policy.checks.some(check => !draft.value.checks.includes(check))
     if (key === 'check_profiles') return activeProfiles.value.some(method => !matchesProfile(method, policy.check_profiles[method]))
     if ((key === 'answer_question' || key === 'answer_retry_once') && !hasAnswer.value) return false
+    if (key === 'knowledge_date_retries' && !hasKnowledgeDate.value) return false
     if (key === 'verify_answer' && !quickOnly.value) return false
     return policy[key] !== draft.value[key]
   })

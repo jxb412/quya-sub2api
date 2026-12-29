@@ -19,12 +19,13 @@ const recoveryTrigger = "recovery"
 // Manual recovery uses the owning group's lease but has no automatic action,
 // threshold, or schedule. Both entry points pass the same saved revision.
 type GroupDegradeRecoveryPolicy struct {
-	Revision        int64                          `json:"revision"`
-	Checks          []string                       `json:"checks"`
-	AnswerQuestion  string                         `json:"answer_question,omitempty"`
-	AnswerRetryOnce bool                           `json:"answer_retry_once,omitempty"`
-	CheckProfiles   map[string]GroupDegradeProfile `json:"check_profiles,omitempty"`
-	LegacyGroupIDs  []int64                        `json:"legacy_group_ids,omitempty"`
+	Revision             int64                          `json:"revision"`
+	Checks               []string                       `json:"checks"`
+	AnswerQuestion       string                         `json:"answer_question,omitempty"`
+	AnswerRetryOnce      bool                           `json:"answer_retry_once,omitempty"`
+	KnowledgeDateRetries int                            `json:"knowledge_date_retries,omitempty"`
+	CheckProfiles        map[string]GroupDegradeProfile `json:"check_profiles,omitempty"`
+	LegacyGroupIDs       []int64                        `json:"legacy_group_ids,omitempty"`
 }
 
 type GroupDegradeRecoveryRequest struct {
@@ -81,7 +82,7 @@ type GroupDegradeRecoveryState struct {
 // reference account. An explicit save (including clearing it) always wins.
 const recoveryDefaultPrefix = "quya_degrade_recovery_defaults:"
 
-var errRecoveryPolicy = infraerrors.BadRequest("GROUP_RECOVERY_INVALID", "请检查恢复检测项、题型、模型和推理档位。旧账号恢复组须包含来源组，且不超过 50 个有效 OpenAI 分组")
+var errRecoveryPolicy = infraerrors.BadRequest("GROUP_RECOVERY_INVALID", "请检查恢复检测项、题型、知识库日期复核次数（0–3）、模型和推理档位。旧账号恢复组须包含来源组，且不超过 50 个有效 OpenAI 分组")
 
 func (p GroupDegradeRecoveryPolicy) probes(id int64) (GroupDegradePolicy, error) {
 	if p.Revision < 0 || p.Revision > maxDegradeRevision || !validRecoveryGroups(id, p.LegacyGroupIDs) || len(p.Checks) == 0 || len(p.Checks) > 4 {
@@ -90,6 +91,7 @@ func (p GroupDegradeRecoveryPolicy) probes(id int64) (GroupDegradePolicy, error)
 	q := GroupDegradePolicy{
 		Mode: "profiled", Checks: p.Checks, CheckProfiles: p.CheckProfiles,
 		AnswerQuestion: p.AnswerQuestion, AnswerRetryOnce: p.AnswerRetryOnce,
+		KnowledgeDateRetries: p.KnowledgeDateRetries,
 	}
 	if len(q.CheckProfiles) == 0 {
 		// Normalize to the existing representations without accepting a

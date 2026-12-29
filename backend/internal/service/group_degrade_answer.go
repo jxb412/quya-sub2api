@@ -130,8 +130,11 @@ func (s *OpenAIGatewayService) verifyGroupDegrade(ctx context.Context, account *
 	return groupDegradeOutcome{verdict: groupDegradeDegraded, reason: "answer_wrong_twice", message: "连续两道题回答错误", method: method}
 }
 
-func (s *OpenAIGatewayService) probeGroupText(ctx context.Context, account *Account, check string, profile GroupDegradeProfile) groupDegradeOutcome {
+func (s *OpenAIGatewayService) probeGroupText(ctx context.Context, account *Account, check string, profile GroupDegradeProfile, retries int) groupDegradeOutcome {
 	out := groupDegradeOutcome{verdict: groupDegradeInconclusive, reason: "text_uncertain", message: "文本检测未获得明确结果"}
+	if retries < 0 || retries > maxKnowledgeDateRetries || (retries > 0 && check != groupCheckKnowledgeDate) {
+		return out
+	}
 	q := groupCheckQuestion{timeout: groupTextTimeout}
 	switch check {
 	case groupCheckKnowledgeDate:
@@ -142,35 +145,47 @@ func (s *OpenAIGatewayService) probeGroupText(ctx context.Context, account *Acco
 		return out
 	}
 	out.method = "oauth_" + profile.Effort + "_" + check
-	ctx, cancel := context.WithTimeout(ctx, q.timeout+3*time.Second)
+	// Bind the proxy and credentials once. Each independent request still has
+	// its own timeout, and losing the group lease cancels the whole sequence.
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(retries+1)*q.timeout+3*time.Second)
 	defer cancel()
 	account, token, reason := s.prepareGroupProbe(ctx, account)
 	if reason != "" {
 		out.reason = reason
 		return out
 	}
-	text, ok := s.groupDegradeAnswer(ctx, account, token, q, profile)
-	if !ok || ctx.Err() != nil {
-		return out
-	}
-	// Only the fixed verdict is persisted. Never include the reply or
-	// provider error in account markers, logs or status summaries.
-	if check == groupCheckKnowledgeDate {
+	var hits []string
+	for range retries + 1 {
+		text, ok := s.groupDegradeAnswer(ctx, account, token, q, profile)
+		if !ok || ctx.Err() != nil {
+			return out
+		}
+		if check == groupCheckDingdong {
+			if strings.Contains(text, "狗") {
+				out.verdict, out.reason, out.message = groupDegradeNormal, "dingdong_ok", "叮咚鸡检测通过"
+			} else {
+				out.verdict, out.reason, out.message = groupDegradeDegraded, "dingdong_missing", "叮咚鸡检测未命中“狗”字"
+			}
+			return out
+		}
+		// Retain only the matched constants. Never put the actual reply into
+		// another request or persist it in markers, logs or summaries.
 		var matched []string
 		for _, year := range []string{"2024", "2025"} {
 			if strings.Contains(text, year) {
 				matched = append(matched, year)
 			}
 		}
-		if len(matched) > 0 {
-			out.verdict, out.reason, out.message = groupDegradeDegraded, "knowledge_date_old", "知识库日期命中 "+strings.Join(matched, "、")
-		} else {
+		if len(matched) == 0 {
 			out.verdict, out.reason, out.message = groupDegradeNormal, "knowledge_date_ok", "知识库日期检测通过"
+			return out
 		}
-	} else if !strings.Contains(text, "狗") {
-		out.verdict, out.reason, out.message = groupDegradeDegraded, "dingdong_missing", "叮咚鸡检测未命中“狗”字"
-	} else {
-		out.verdict, out.reason, out.message = groupDegradeNormal, "dingdong_ok", "叮咚鸡检测通过"
+		hits = append(hits, strings.Join(matched, "、"))
+	}
+	out.verdict, out.reason = groupDegradeDegraded, "knowledge_date_old"
+	out.message = "知识库日期命中 " + hits[0]
+	if retries > 0 {
+		out.message = fmt.Sprintf("知识库日期连续 %d 次命中：%s", len(hits), strings.Join(hits, " → "))
 	}
 	return out
 }

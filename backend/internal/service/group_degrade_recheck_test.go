@@ -105,7 +105,7 @@ func TestGroupDegradeCustomRecheck(t *testing.T) {
 		return groupDegradeOutcome{verdict: groupDegradeNormal}
 	}
 	for _, verdict := range []string{groupDegradeInconclusive, groupDegradeDegraded, groupDegradeNormal} {
-		s.textProbe = func(context.Context, *Account, string, GroupDegradeProfile) groupDegradeOutcome {
+		s.textProbe = func(context.Context, *Account, string, GroupDegradeProfile, int) groupDegradeOutcome {
 			return groupDegradeOutcome{verdict: verdict}
 		}
 		out, asked := s.checkAccount(t.Context(), &Account{}, old.Policy, old.Policy.selectedChecks())

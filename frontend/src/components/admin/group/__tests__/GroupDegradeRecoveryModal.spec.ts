@@ -102,6 +102,40 @@ describe('manual recovery', () => {
     expect(groups.setGroupDegradeRecovery.mock.calls[1][1]).toStrictEqual(quick)
   })
 
+  it('saves date retries alongside answer retries and previews the saved count on the single-account page', async () => {
+    const dateRetry = '[data-testid="degrade-date-retry"]'
+    const dateRetries = '[data-testid="degrade-date-retries"]'
+    const wrapper = mountModal()
+    await flushPromises()
+    await wrapper.get('input[name="recover-account"][value="11"]').setValue(true)
+    await wrapper.get(retryOnce).setValue(true)
+    await wrapper.get(check('knowledge_date')).setValue(true)
+    await wrapper.get(dateRetry).setValue(true)
+    await wrapper.get(dateRetries).setValue('2')
+    await wrapper.get('[data-testid="degrade-effort-knowledge_date"]').setValue('max')
+    const expected = {
+      ...policy, checks: [...policy.checks, 'knowledge_date'], answer_retry_once: true, knowledge_date_retries: 2,
+      check_profiles: { ...policy.check_profiles, knowledge_date: { model: 'gpt-6.3-astra', effort: 'max' } }
+    }
+    const saved = { ...state, policy: { ...expected, revision: 5 } }
+    groups.setGroupDegradeRecovery.mockResolvedValueOnce(saved)
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeRecovery.mock.calls[0][1]).toStrictEqual(expected)
+    expect(wrapper.get<HTMLSelectElement>(dateRetries).element.value).toBe('2')
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(dateRetries).setValue('1')
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    groups.getGroupDegradeRecovery.mockResolvedValueOnce(saved)
+    const single = mountModal(11)
+    await flushPromises()
+    expect(single.find(dateRetry).exists()).toBe(false)
+    expect(single.text()).toContain('gpt-6.3-astra · max')
+    expect(single.text()).toContain('knowledgeDateRetrySummary{"count":2}')
+    await single.get(run).trigger('click')
+    expect(groups.runGroupDegradeRecovery).toHaveBeenCalledWith(1, { revision: 5, account_ids: [11] })
+  })
+
   it('uses the saved settings read-only for just the requested legacy account and refreshes after completion', async () => {
     groups.getGroupDegradeRecovery.mockResolvedValueOnce({ ...state, policy: { ...policy, answer_retry_once: true } })
     const wrapper = mountModal(12)

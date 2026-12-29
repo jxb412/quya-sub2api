@@ -556,6 +556,13 @@ export default {
       },
       videoReadPolicy: {
         title: 'Video analysis (video_read)',
+        servers: 'Servers for video analysis',
+        serversHint: 'Select one or more servers. This restriction also applies to allowlisted members. Choose All servers to remove it.',
+        allServers: 'All servers',
+        currentServer: 'Current server',
+        unlisted: 'Not in current list',
+        noIdentity: 'This server has no configured ID. It cannot process videos when server restrictions are active.',
+        routeHint: 'Route video requests to the selected servers. Upload and analyze each video on the same server. Requests are not forwarded automatically.',
         description: 'Once you edit and save this card, the switch controls video analysis for the entire site. Each analysis counts once across all of a member’s keys.',
         allowlist: 'Video analysis member allowlist',
         allowlistHint: 'When the switch is off, only listed members can use video analysis. Turning it on extends access to other members. Account and channel restrictions, concurrency and rate limits, and billing still apply.',

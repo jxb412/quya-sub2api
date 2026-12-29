@@ -1502,6 +1502,35 @@ describe("admin SettingsView payment visible method controls", () => {
     }
   });
 
+  it("limits video to selected servers even when only allowlisted members have access", async () => {
+    const initial = { enabled: false, oauth_concurrency: 1, user_rpm: 1, user_concurrency: 1, api_key_fallback: false,
+      allowed_user_ids: [73], allowed_node_ids: ["old"] };
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_read_policy: initial,
+      video_read_node_id: "edge-a", video_read_node_ids: ["edge-a", "edge-b"] });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const section = wrapper.get('[data-testid="video-read-nodes"]');
+    const node = (id: string) => section.get<HTMLInputElement>(`input[value="${id}"]`);
+    expect(section.text()).toContain("admin.settings.videoReadPolicy.currentServer");
+    expect(section.text()).toContain("admin.settings.videoReadPolicy.unlisted");
+    expect(node("old").element.checked).toBe(true);
+    expect(node("old").element.disabled).toBe(true);
+    await node("edge-a").setValue(true);
+    await node("old").setValue(false);
+    await node("edge-b").setValue(true);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings.mock.calls[0][0].video_read_policy).toEqual({ ...initial, allowed_node_ids: ["edge-a", "edge-b"] });
+    expect(updateSettings.mock.calls[0][0]).not.toHaveProperty("video_read_node_ids");
+    await node("edge-a").setValue(false);
+    expect(node("edge-b").element.disabled).toBe(true);
+    await section.get("button").trigger("click");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings.mock.calls[1][0].video_read_policy).toEqual({ ...initial, allowed_node_ids: [] });
+  });
+
   it("rejects invalid video limits before saving", async () => {
     getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_read_policy: {
       enabled: true, oauth_concurrency: 1, user_rpm: 1, user_concurrency: 1, api_key_fallback: false,

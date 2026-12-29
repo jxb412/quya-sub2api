@@ -65,6 +65,21 @@
         <p v-if="!validModel(method)" :id="`degrade-model-error-${method}`" role="alert" class="text-xs text-red-600 dark:text-red-400">
           {{ t('admin.groups.degradeCheck.profileInvalidModel') }}
         </p>
+        <div v-if="method === 'knowledge_date'" class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <label class="flex items-center gap-2">
+            <input type="checkbox" data-testid="degrade-date-retry" :checked="draft.knowledge_date_retries > 0"
+              aria-describedby="degrade-date-rules" class="h-4 w-4 shrink-0 rounded text-primary-600"
+              @change="draft.knowledge_date_retries = ($event.target as HTMLInputElement).checked ? 1 : 0" />
+            {{ t('admin.groups.degradeCheck.knowledgeDateRetry') }}
+          </label>
+          <label v-if="draft.knowledge_date_retries > 0" class="flex items-center gap-2 text-xs">
+            {{ t('admin.groups.degradeCheck.knowledgeDateRetryCount') }}
+            <select v-model.number="draft.knowledge_date_retries" data-testid="degrade-date-retries"
+              aria-describedby="degrade-date-rules" class="input w-20 px-2.5 py-1.5">
+              <option v-for="n in 3" :key="n" :value="n">{{ n }}</option>
+            </select>
+          </label>
+        </div>
       </fieldset>
       <p id="degrade-profile-hint" class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
         {{ t('admin.groups.degradeCheck.profileHint') }}
@@ -90,7 +105,11 @@
       <p v-else-if="hasAnswer || quickOnly" id="degrade-answer-rules">
         {{ t(hasAnswer && draft.answer_question !== 'random' ? 'admin.groups.degradeCheck.fixedQuestionRules' : 'admin.groups.degradeCheck.questionRules') }}
       </p>
-      <p v-if="draft.checks.includes('knowledge_date')">{{ t('admin.groups.degradeCheck.knowledgeDateHint') }}</p>
+      <p v-if="hasKnowledgeDate" id="degrade-date-rules">
+        {{ draft.knowledge_date_retries > 0
+          ? t('admin.groups.degradeCheck.knowledgeDateRetryRules', { total: draft.knowledge_date_retries + 1 })
+          : t('admin.groups.degradeCheck.knowledgeDateHint') }}
+      </p>
       <p v-if="draft.checks.includes('dingdong')">{{ t('admin.groups.degradeCheck.dingdongHint') }}</p>
       <p class="text-gray-500 dark:text-gray-400">{{ t('admin.groups.degradeCheck.usageHint') }}</p>
     </div>
@@ -106,5 +125,5 @@ defineProps<{ recovery?: boolean }>()
 const draft = defineModel<MethodDraft>({ required: true })
 const { t } = useI18n()
 const suggestedModels = getModelsByPlatform('openai').filter(model => /^gpt-[56]/.test(model))
-const { validMode, quickOnly, hasAnswer, activeProfiles, profileText, validModel, isDefaultProfile } = useDegradeMethods(draft)
+const { validMode, quickOnly, hasAnswer, hasKnowledgeDate, activeProfiles, profileText, validModel, isDefaultProfile } = useDegradeMethods(draft)
 </script>

@@ -48,7 +48,8 @@ func TestGroupDegradeRecoveryBatchAndSingle(t *testing.T) {
 	before, _, err := s.load(ctx, 8)
 	require.NoError(t, err)
 	p := GroupDegradeRecoveryPolicy{Checks: []string{"answer", "dingdong", "quick", "knowledge_date"}, AnswerQuestion: "bag", AnswerRetryOnce: true,
-		CheckProfiles: map[string]GroupDegradeProfile{"answer": {Model: "my-model", Effort: "high"}, "dingdong": {Model: "my-new-model", Effort: "xhigh"}}}
+		KnowledgeDateRetries: 2,
+		CheckProfiles:        map[string]GroupDegradeProfile{"answer": {Model: "my-model", Effort: "high"}, "dingdong": {Model: "my-new-model", Effort: "xhigh"}}}
 	saved, err := s.UpdateRecovery(ctx, 8, p)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), saved.Policy.Revision)
@@ -64,9 +65,10 @@ func TestGroupDegradeRecoveryBatchAndSingle(t *testing.T) {
 		}
 		return normal
 	}
-	peer.textProbe = func(_ context.Context, a *Account, k string, profile GroupDegradeProfile) groupDegradeOutcome {
+	peer.textProbe = func(_ context.Context, a *Account, k string, profile GroupDegradeProfile, retries int) groupDegradeOutcome {
 		calls.Add(1)
-		if k == "dingdong" && profile != p.CheckProfiles["dingdong"] || k == "knowledge_date" && (profile.Effort != "xhigh" || a.ID == 3) {
+		if k == "dingdong" && (profile != p.CheckProfiles["dingdong"] || retries != 0) ||
+			k == "knowledge_date" && (profile.Effort != "xhigh" || retries != 2 || a.ID == 3) {
 			return groupProbeUnknown("timed_out")
 		}
 		return normal

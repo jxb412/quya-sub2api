@@ -39,3 +39,31 @@ func TestVideoReadPolicySnapshot(t *testing.T) {
 	cold.videoReadPolicyCache.expires = time.Now()
 	require.Equal(t, off, cold.GetVideoReadPolicy(ctx))
 }
+
+func TestVideoReadPolicyLocalNode(t *testing.T) {
+	t.Setenv("QUYA_NODE_IDS", "node-a,node-b")
+	ctx := t.Context()
+	repo := &timeoutTestRepo{values: map[string]string{
+		SettingKeyVideoReadPolicy: `{"enabled":true,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":true,"allowed_node_ids":["node-a","node-b"]}`,
+	}}
+	store := &SettingService{settingRepo: repo}
+	s := &OpenAIGatewayService{settingService: store}
+	acc := newOAuthVideoAccount(17, map[string]any{CodexVideoReadBridgeExtraKey: true})
+	for _, id := range []string{"", "BAD NODE", "node-c"} {
+		t.Setenv("QUYA_NODE_ID", id)
+		p := s.VideoReadPolicy(ctx)
+		require.False(t, p.Enabled)
+		require.False(t, p.APIKeyFallback)
+		require.True(t, store.GetVideoReadPolicy(ctx).Enabled, "the shared policy must not be overwritten by a local decision")
+		require.False(t, s.IsCodexVideoReadBridgeEnabled(ctx, acc, nil))
+		require.Equal(t, "video_read_bridge_disabled", openAIVideoReadAccountBridgeVetoReason(ctx, s, nil, acc))
+	}
+	for _, id := range []string{"node-a", "node-b"} {
+		t.Setenv("QUYA_NODE_ID", id)
+		p := s.VideoReadPolicy(ctx)
+		require.True(t, p.Enabled)
+		require.True(t, p.APIKeyFallback)
+		require.True(t, s.IsCodexVideoReadBridgeEnabled(ctx, acc, nil))
+	}
+	require.Equal(t, 1, repo.reads)
+}

@@ -27,6 +27,8 @@ import (
 )
 
 func TestAPIContracts(t *testing.T) {
+	t.Setenv("QUYA_NODE_ID", "")
+	t.Setenv("QUYA_NODE_IDS", "")
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
@@ -930,7 +932,9 @@ func TestAPIContracts(t *testing.T) {
 					"openai_low_upstream_rate_priority_enabled": true,
 					"openai_oauth_scheduling_rate_multiplier": 0.05,
 					"model_request_limits": [{"id":"luna","enabled":true,"models":["gpt-6-luna","gpt-5.6-luna"],"window_seconds":60,"max_requests":10}],
-					"video_read_policy": {"enabled":false,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":false,"allowed_user_ids":[]},
+					"video_read_node_id": "",
+					"video_read_node_ids": [],
+					"video_read_policy": {"enabled":false,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":false,"allowed_user_ids":[],"allowed_node_ids":[]},
 					"downstream_write_timeout_seconds": 0,
 					"image_downstream_write_timeout_seconds": 600,
 					"openai_ttft_mode": "semantic",
@@ -1261,7 +1265,9 @@ func TestAPIContracts(t *testing.T) {
 					"openai_low_upstream_rate_priority_enabled": false,
 					"openai_oauth_scheduling_rate_multiplier": 1,
 					"model_request_limits": [{"id":"luna","enabled":true,"models":["gpt-6-luna","gpt-5.6-luna"],"window_seconds":60,"max_requests":10}],
-					"video_read_policy": {"enabled":false,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":false,"allowed_user_ids":[]},
+					"video_read_node_id": "",
+					"video_read_node_ids": [],
+					"video_read_policy": {"enabled":false,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":false,"allowed_user_ids":[],"allowed_node_ids":[]},
 					"downstream_write_timeout_seconds": 0,
 					"image_downstream_write_timeout_seconds": 600,
 					"openai_ttft_mode": "semantic",
