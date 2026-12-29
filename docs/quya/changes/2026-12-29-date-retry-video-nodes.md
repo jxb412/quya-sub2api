@@ -17,3 +17,11 @@
 - 实现及测试：`backend/internal/service/{setting_video_read_policy,codex_video_read_bridge,openai_video_api_fallback}.go`、`handler/admin/setting*`、`handler/{openai_video_files,openai_gateway_handler,gateway_handler_responses}.go`、`pkg/openaivideo/turn.go`、`server/routes/gateway_video_read_test.go` 和 `frontend/src/components/admin/settings/VideoReadPolicyEditor.vue`、`views/admin/SettingsView.vue` 及测试。覆盖白名单、非本机、HTTP 上传及分析、WS 首轮及后续视频引用和普通文本。
 
 旧节点不能执行这两条新增规则，全部应用升级并确认编号后再开启；回退旧版前关闭日期复核并在入口处维持视频访问范围。
+
+## 交付与验收
+
+[应用 b1ab0f3c5f19](https://github.com/jxb412/quya-sub2api/commit/b1ab0f3c5f1925757ac2a20f129e42f54d612052) 已推送。[CI](https://github.com/jxb412/quya-sub2api/actions/runs/52432411752) 的 Linux 单元与集成、macOS 脚本、前端、Go 静态检查、发布工具及[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/52432411663)均通过。本地 3,661 个前端测试、类型、ESLint、构建、浏览器合成数据回读、日期及视频专项和 21 项隔离 PostgreSQL 巡检测试通过。更新管理设置响应契约测试，并在含 Git Bash 的环境复跑备份测试通过。
+
+[镜像](https://github.com/jxb412/quya-sub2api/actions/runs/52432415833)：`0.4.62-quya.1-ctxpool.b1ab0f3c5f19`，`sha256:950e74f8a072bf9edc388aeed87aefb1940dba2f1d53286e1a8397d1e8af3e26`。测试服已升级、健康、重启次数 0。隔离验证日期复核 1–3 次、清空、旧版本冲突、无效组合，视频限制优先于白名单、允许节点进入文件检查、旧客户端保留名单，未向真实上游发送视频。测试资源已清理，原设置摘要与迁移记录一致。
+
+三台正式服已预拉取相同摘要，逐台验证仅更新镜像与两个应用环境变量的配置预演和回滚条件。运行版本仍为 0.4.61，运行配置、主备迁移记录和巡检及视频设置未变。
