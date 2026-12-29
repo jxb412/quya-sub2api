@@ -8,3 +8,10 @@ OpenAI 分组可单独限制视频分析成本。分组管理 → 视频识别�
 - `backend/internal/service/{openai_gateway_usage,billing_inflight_reservation}.go`：利润判断、预留、异步扣费使用同一基础倍率。OAuth 多轮照原规则汇总，API Key 中继及兜底沿用实际上报用量。
 
 本地通过：真实隔离 PostgreSQL 设置读写与冲突、Go 后台/处理器/服务/路由单测（含网关模拟、倍率、订阅与余额、巡检回归）、前端组件交互、类型检查和 ESLint。未使用真实客户或上游计费请求。发布凭据按应用提交和镜像记录。
+
+## 交付
+
+- 已推送应用提交 `250257f4b6fb128f7d5b3ac3c810a6e3c523cbf9`。版本 `0.4.64-quya.1-ctxpool.250257f4b6fb`。本地 Vite 构建、浏览器模拟保存回显、[CI](https://github.com/jxb412/quya-sub2api/actions/runs/52475717534)（含重跑的 macOS 项）、[扫描](https://github.com/jxb412/quya-sub2api/actions/runs/52475717547)与[镜像](https://github.com/jxb412/quya-sub2api/actions/runs/52475756031)通过。
+- `ghcr.io/jxb412/sub2api:ctx-pool-250257f4b6fb128f7d5b3ac3c810a6e3c523cbf9`，Linux amd64 固定摘要 `sha256:94833d908fa6fb2aba3f5e4daffd500e78923d45e9eddea2cfb6a7cb6a0fa351`。
+- 测试服从 0.4.63 升级，健康、无重启，316 条迁移记录、原策略与配套容器保持一致。隔离验收通过分组权限、跨组隔离、复制删除、版本冲突、非法输入、倍率写入与恢复；没有调用真实视频上游。结算金额由本地模拟用量核验。Q32 四档并发、恢复检测、GPT 用量、Luna、Zstd、TEAM 与余额提醒回归通过，临时资源已清理。
+- 三台正式节点均已核对回滚条件并预拉上述摘要。预拉前后运行 0.4.62，配置、主备迁移记录及策略未变，未切换正式服务。
