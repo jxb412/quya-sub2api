@@ -461,13 +461,15 @@ type videoRouteStickyCache struct {
 }
 
 type videoRouteLimits struct {
-	users, accounts, held int
-	busyID                int64
-	userErr               error
+	users, accounts, held    int
+	userConcurrency, userRPM int
+	busyID                   int64
+	userErr                  error
 }
 
 func (l *videoRouteLimits) AcquireVideoReadUser(_ context.Context, _ int64, concurrency, rpm int) (func(), error) {
 	l.users++
+	l.userConcurrency, l.userRPM = concurrency, rpm
 	if l.userErr != nil {
 		return nil, l.userErr
 	}

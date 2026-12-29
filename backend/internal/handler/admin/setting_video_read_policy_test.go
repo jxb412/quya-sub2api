@@ -46,6 +46,7 @@ func TestVideoReadPolicySettings(t *testing.T) {
 
 	custom := service.VideoReadPolicy{
 		Configured: true, Enabled: true, OAuthConcurrency: 2, UserRPM: 1000, UserConcurrency: 3, APIKeyFallback: true,
+		MaxVideos: 1, UserLimitOverrides: []service.VideoReadUserLimit{{UserID: 903, Concurrency: 1, RPM: 1000}},
 		AllowedUserIDs: []int64{901, 902}, AllowedNodeIDs: []string{"gateway-1", "gateway-3"},
 	}
 	check(doUpdateSettings(t, h, map[string]any{key: custom}, nil), custom)
@@ -59,6 +60,30 @@ func TestVideoReadPolicySettings(t *testing.T) {
 	check(doUpdateSettings(t, h, map[string]any{key: fields}, nil), custom)
 	fields["allowed_node_ids"] = []string{"gateway-3", "gateway-1", "gateway-3"}
 	check(doUpdateSettings(t, h, map[string]any{key: fields, "video_read_node_id": "gateway-3", "video_read_node_ids": []string{"gateway-3"}}, nil), custom)
+	for _, invalid := range []any{nil, 0, -1, 4, 1.5, "2"} {
+		fields["max_videos"] = invalid
+		rec := doUpdateSettings(t, h, map[string]any{key: fields}, nil)
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	delete(fields, "max_videos")
+	tooMany := make([]service.VideoReadUserLimit, 1001)
+	for i := range tooMany {
+		tooMany[i] = service.VideoReadUserLimit{UserID: int64(i + 1), Concurrency: 1, RPM: 1}
+	}
+	for _, invalid := range []any{
+		nil, "none", []any{nil}, tooMany,
+		[]service.VideoReadUserLimit{custom.UserLimitOverrides[0], custom.UserLimitOverrides[0]},
+		[]service.VideoReadUserLimit{{UserID: 0, Concurrency: 1, RPM: 1}},
+		[]service.VideoReadUserLimit{{UserID: 1 << 53, Concurrency: 1, RPM: 1}},
+		[]service.VideoReadUserLimit{{UserID: 1, Concurrency: 0, RPM: 1}},
+		[]service.VideoReadUserLimit{{UserID: 1, Concurrency: 1, RPM: 1001}},
+		[]any{map[string]any{"user_id": 1, "rpm": 3.5, "concurrency": 1}},
+	} {
+		fields["user_limits"] = invalid
+		rec := doUpdateSettings(t, h, map[string]any{key: fields}, nil)
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	delete(fields, "user_limits")
 	for _, invalid := range []any{
 		nil, 1, "gateway-1", []any{nil}, []any{1}, []string{""}, []string{"gateway-1 "}, []string{"GATEWAY-1"},
 		[]string{"-gateway"}, []string{"gateway/1"}, []string{strings.Repeat("a", 65)}, strings.Split(strings.Repeat("x,", 64)+"x", ","),
@@ -85,6 +110,12 @@ func TestVideoReadPolicySettings(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	}
 	check(get(), custom)
+	custom.MaxVideos = 2
+	custom.UserLimitOverrides = []service.VideoReadUserLimit{}
+	delete(fields, "allowed_user_ids")
+	fields["max_videos"] = 2
+	fields["user_limits"] = []any{}
+	check(doUpdateSettings(t, h, map[string]any{key: fields}, nil), custom)
 	defaults.Configured = true
 	check(doUpdateSettings(t, h, map[string]any{key: defaults}, nil), defaults)
 	check(get(), defaults)

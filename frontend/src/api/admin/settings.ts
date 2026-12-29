@@ -422,6 +422,12 @@ export function deriveWeChatConnectStoredMode(
   return normalizeWeChatConnectMode(legacyMode);
 }
 
+export interface VideoReadUserLimit {
+  user_id: number;
+  concurrency: number;
+  rpm: number;
+}
+
 export interface VideoReadPolicy {
   enabled: boolean;
   allowed_user_ids?: number[];
@@ -429,6 +435,8 @@ export interface VideoReadPolicy {
   oauth_concurrency: number;
   user_rpm: number;
   user_concurrency: number;
+  max_videos?: number;
+  user_limits?: VideoReadUserLimit[];
   api_key_fallback: boolean;
 }
 

@@ -675,6 +675,22 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	setOpsRequestContext(c, reqModel, reqStream)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeFromLegacy(reqStream, false)))
 	service.EnableOpenAICodexRestrictionFailover(c)
+	// Resolve staged reference images before moderation, mapping and in-flight
+	// reservation. All three must inspect the exact image sent to inference.
+	requestPlatform := openAICompatibleRequestPlatform(c.Request.Context(), apiKey)
+
+	videoBody, videoRelease, videoHandled := h.prepareResponsesVideoRead(c, reqLog, apiKey, subject, body, reqModel, legacyCompact, nativeV2, requestPlatform)
+	if videoRelease != nil {
+		defer videoRelease()
+	}
+	if videoHandled {
+		return
+	}
+
+	videoRead := videoBody != nil
+	if videoRead {
+		body = videoBody
+	}
 	h.bindOpenAIInboundRequestPolicy(c, service.OpenAIInboundProtocolResponses, body, clientRequestType)
 
 	if decision := h.checkSecurityAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIResponses, reqModel, body); decision != nil && !decision.AllowNextStage {
@@ -732,16 +748,6 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 
 	// Get subscription info (may be nil)
 	subscription, _ := middleware2.GetSubscriptionFromContext(c)
-	requestPlatform := openAICompatibleRequestPlatform(c.Request.Context(), apiKey)
-
-	videoRead, videoRelease, videoHandled := h.prepareResponsesVideoRead(c, reqLog, apiKey, subject, body, reqModel, legacyCompact, nativeV2, requestPlatform)
-	if videoRelease != nil {
-		defer videoRelease()
-	}
-	if videoHandled {
-		return
-	}
-
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 	routingStart := time.Now()
 

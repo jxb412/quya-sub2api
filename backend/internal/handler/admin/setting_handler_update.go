@@ -534,11 +534,22 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	if req.VideoReadPolicy.Configured && req.VideoReadPolicy.AllowedUserIDs == nil {
-		req.VideoReadPolicy.AllowedUserIDs = previousSettings.VideoReadPolicy.AllowedUserIDs
-	}
-	if req.VideoReadPolicy.Configured && req.VideoReadPolicy.AllowedNodeIDs == nil {
-		req.VideoReadPolicy.AllowedNodeIDs = previousSettings.VideoReadPolicy.AllowedNodeIDs
+	if p := &req.VideoReadPolicy; p.Configured {
+		// Older admin clients send only the fields they know. Explicit empty
+		// lists still remove all entries; an omitted field inherits its value.
+		previous := previousSettings.VideoReadPolicy
+		if p.AllowedUserIDs == nil {
+			p.AllowedUserIDs = previous.AllowedUserIDs
+		}
+		if p.AllowedNodeIDs == nil {
+			p.AllowedNodeIDs = previous.AllowedNodeIDs
+		}
+		if p.MaxVideos == 0 {
+			p.MaxVideos = previous.MaxVideos
+		}
+		if p.UserLimitOverrides == nil {
+			p.UserLimitOverrides = previous.UserLimitOverrides
+		}
 	}
 	previousAuthSourceDefaults, err := h.settingService.GetAuthSourceDefaultSettings(c.Request.Context())
 	if err != nil {

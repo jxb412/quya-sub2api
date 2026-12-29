@@ -31,10 +31,11 @@ func (s *OpenAIGatewayService) videoReadLimitStore() VideoReadLimitStore {
 // and retries. Returning a slot does not refund a minute-window admission.
 func (s *OpenAIGatewayService) AcquireVideoReadUser(ctx context.Context, userID int64, p VideoReadPolicy) (func(), error) {
 	store := s.videoReadLimitStore()
-	if store == nil || userID <= 0 || p.UserConcurrency < 1 || p.UserRPM < 1 {
+	concurrency, rpm := p.UserLimits(userID)
+	if store == nil || userID <= 0 || concurrency < 1 || rpm < 1 {
 		return nil, ErrVideoReadLimitsUnavailable
 	}
-	return store.AcquireVideoReadUser(ctx, userID, p.UserConcurrency, p.UserRPM)
+	return store.AcquireVideoReadUser(ctx, userID, concurrency, rpm)
 }
 
 // AcquireVideoReadAccount holds a slot through upload, frame extraction and

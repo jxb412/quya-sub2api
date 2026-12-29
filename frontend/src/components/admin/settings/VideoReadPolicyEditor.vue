@@ -79,7 +79,18 @@
           @update:model-value="policy = { ...policy, allowed_user_ids: $event }"
         />
       </div>
-      <div class="grid gap-4 md:grid-cols-3">
+      <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <label>
+          <span class="input-label">{{ t("admin.settings.videoReadPolicy.maxVideos") }}</span>
+          <select
+            name="max_videos"
+            :value="policy.max_videos ?? 3"
+            class="input"
+            @change="policy = { ...policy, max_videos: Number(($event.target as HTMLSelectElement).value) }"
+          >
+            <option v-for="n in 3" :key="n" :value="n">{{ n }}</option>
+          </select>
+        </label>
         <label v-for="field in limits" :key="field">
           <span class="input-label">{{ t(`admin.settings.videoReadPolicy.${field}`) }}</span>
           <input
@@ -94,6 +105,61 @@
             @input="policy = { ...policy, [field]: ($event.target as HTMLInputElement).valueAsNumber }"
           />
         </label>
+      </div>
+      <div data-testid="video-read-member-limits">
+        <div class="mb-1 flex items-center justify-between gap-2">
+          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            {{ t("admin.settings.videoReadPolicy.memberLimits") }}
+          </h3>
+          <span class="text-xs text-gray-500 dark:text-gray-400">{{ userLimitIds.length }} / 1,000</span>
+        </div>
+        <p class="mb-2 text-xs text-gray-500 dark:text-gray-400">
+          {{ t("admin.settings.videoReadPolicy.memberLimitsHint") }}
+        </p>
+        <OpenAIFastPolicyUserSelector
+          :model-value="userLimitIds"
+          :max-selected="1000"
+          :search-placeholder="t('admin.settings.videoReadPolicy.addMemberLimit')"
+          search-by-id
+          active-only
+          @update:model-value="setLimitMembers"
+        >
+          <template #selected="{ users, remove }">
+            <div v-if="userLimitIds.length" class="mb-3 max-h-80 space-y-2 overflow-y-auto">
+              <div
+                v-for="limit in policy.user_limits"
+                :key="limit.user_id"
+                class="grid grid-cols-2 items-center gap-3 rounded-lg bg-gray-50 p-3 sm:grid-cols-[minmax(0,1fr)_7rem_7rem_auto] dark:bg-dark-800"
+              >
+                <div class="col-span-2 min-w-0 text-sm text-gray-700 sm:col-span-1 dark:text-gray-300">
+                  <div class="truncate font-medium" :title="users[limit.user_id]?.email">{{ users[limit.user_id]?.email }}</div>
+                  <span class="text-xs text-gray-500 dark:text-gray-400">#{{ limit.user_id }}</span>
+                </div>
+                <label v-for="field in memberFields" :key="field">
+                  <span class="input-label">{{ t(`admin.settings.videoReadPolicy.${field}`) }}</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="1000"
+                    step="1"
+                    class="input input-sm"
+                    required
+                    :name="`video-${field}-${limit.user_id}`"
+                    :value="limit[field]"
+                    @input="setMemberLimit(limit.user_id, field, ($event.target as HTMLInputElement).valueAsNumber)"
+                  />
+                </label>
+                <button
+                  type="button"
+                  class="col-span-2 text-sm text-red-600 hover:underline sm:col-span-1 dark:text-red-400"
+                  @click="remove(limit.user_id)"
+                >
+                  {{ t("admin.settings.videoReadPolicy.resetLimit") }}
+                </button>
+              </div>
+            </div>
+          </template>
+        </OpenAIFastPolicyUserSelector>
       </div>
       <div class="flex items-center justify-between gap-4 border-t border-gray-100 pt-5 dark:border-dark-700">
         <div>
@@ -139,4 +205,25 @@ function toggleNode(node: string) {
   if (ids.length) policy.value = { ...policy.value, allowed_node_ids: ids };
 }
 const limits = ["oauth_concurrency", "user_rpm", "user_concurrency"] as const;
+const memberFields = ["rpm", "concurrency"] as const;
+const userLimitIds = computed(() => (policy.value.user_limits ?? []).map((item) => item.user_id));
+
+function setLimitMembers(ids: number[]) {
+  const current = policy.value;
+  const existing = new Map(current.user_limits?.map((item) => [item.user_id, item]));
+  policy.value = {
+    ...current,
+    user_limits: ids.map((user_id) => existing.get(user_id) ?? {
+      user_id, rpm: current.user_rpm, concurrency: current.user_concurrency,
+    }),
+  };
+}
+
+function setMemberLimit(userId: number, field: typeof memberFields[number], value: number) {
+  policy.value = {
+    ...policy.value,
+    user_limits: policy.value.user_limits?.map((item) =>
+      item.user_id === userId ? { ...item, [field]: value } : item),
+  };
+}
 </script>

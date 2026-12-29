@@ -208,6 +208,7 @@ func (s *OpenAIGatewayService) uploadOpenAIAPIKeyVideoFile(
 	filename string,
 	videoData []byte,
 	upstreamModel string,
+	firstFile bool,
 ) (string, error) {
 	uploadCtx, cancelUpload := context.WithTimeout(ctx, openAIVideoAPIKeyUploadTimeout)
 	defer cancelUpload()
@@ -321,6 +322,10 @@ func (s *OpenAIGatewayService) uploadOpenAIAPIKeyVideoFile(
 			)
 		}
 
+		kind := "failover"
+		if !firstFile {
+			kind = "error"
+		}
 		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 			ProxyID:            opsUpstreamProxyID(account),
 			ProxyName:          opsUpstreamProxyName(account),
@@ -329,7 +334,7 @@ func (s *OpenAIGatewayService) uploadOpenAIAPIKeyVideoFile(
 			AccountName:        account.Name,
 			UpstreamStatusCode: resp.StatusCode,
 			UpstreamRequestID:  resp.Header.Get("x-request-id"),
-			Kind:               "failover",
+			Kind:               kind,
 			Message:            upstreamMsg,
 		})
 
@@ -339,6 +344,9 @@ func (s *OpenAIGatewayService) uploadOpenAIAPIKeyVideoFile(
 			(resp.StatusCode == http.StatusTooManyRequests && upstreamCode == "video_storage_quota_exceeded") ||
 			(resp.StatusCode == http.StatusServiceUnavailable && upstreamCode == "video_storage_full")
 		if isFilesCompatOrStoragePressure {
+			if !firstFile {
+				return "", s.writeOpenAIVideoPostUploadFailure(c, openaivideo.NewPostUploadStatusError(resp.StatusCode))
+			}
 			return "", &UpstreamFailoverError{
 				StatusCode:      resp.StatusCode,
 				ResponseHeaders: resp.Header.Clone(),
@@ -353,17 +361,21 @@ func (s *OpenAIGatewayService) uploadOpenAIAPIKeyVideoFile(
 			Body:       io.NopCloser(bytes.NewReader(errBody)),
 		}
 		shouldDisable := s.handleFailoverSideEffects(ctx, synthResp, account, errBody, upstreamModel)
+		if !firstFile {
+			return "", s.writeOpenAIVideoPostUploadFailure(c, openaivideo.NewPostUploadStatusError(resp.StatusCode))
+		}
 		return "", s.newOpenAIAccountFailoverError(account, resp.StatusCode, resp.Header, errBody, upstreamMsg, shouldDisable, false)
 	}
 
-	if !gjson.ValidBytes(respBody) || !gjson.ParseBytes(respBody).IsObject() {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !gjson.ValidBytes(respBody) {
 		return "", s.writeOpenAIVideoPostUploadFailure(c, openaivideo.NewPostUploadStatusError(http.StatusBadGateway))
 	}
-	upstreamFileID := strings.TrimSpace(gjson.GetBytes(respBody, "id").String())
-	if !isValidUpstreamVideoFileID(upstreamFileID) {
+	doc := gjson.ParseBytes(respBody)
+	id := doc.Get("id")
+	if !doc.IsObject() || hasDuplicateJSONObjectKeys(doc) || doc.Get("error").IsObject() || id.Type != gjson.String || !isValidUpstreamVideoFileID(id.Str) {
 		return "", s.writeOpenAIVideoPostUploadFailure(c, openaivideo.NewPostUploadStatusError(http.StatusBadGateway))
 	}
-	return upstreamFileID, nil
+	return id.Str, nil
 }
 
 func (s *OpenAIGatewayService) deleteOpenAIAPIKeyVideoFile(
@@ -411,10 +423,6 @@ func (s *OpenAIGatewayService) deleteOpenAIAPIKeyVideoFile(
 	_ = resp.Body.Close()
 }
 
-func validateOpenAIAPIKeyVideoResponsePayload(payload []byte) bool {
-	return gjson.ValidBytes(payload) && gjson.ParseBytes(payload).IsObject() && videoAPIAnalysisCompleted(payload)
-}
-
 func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 	ctx context.Context,
 	c *gin.Context,
@@ -422,10 +430,8 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 	body []byte,
 	startTime time.Time,
 ) (*OpenAIForwardResult, error) {
-	videoData := openaivideo.File(ctx)
-	localFileID := openaivideo.FileID(ctx)
-	videoFilename := openaivideo.FileName(ctx)
-	if refID, matched, refErr := openaivideo.Reference(body); !matched || refErr != nil || len(videoData) == 0 || refID != localFileID {
+	refs := newVideoAPIReferences(ctx, body)
+	if refs == nil {
 		err := openaivideo.NewTurnError("invalid hosted video request")
 		return nil, s.writeOpenAIVideoLocalError(c, http.StatusUnprocessableEntity, "invalid_request_error", err.Error(), err)
 	}
@@ -509,16 +515,20 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 		isCodexCLI = true
 	}
 
-	upstreamFileID, uploadErr := s.uploadOpenAIAPIKeyVideoFile(
-		ctx, c, account, filesURL, token, proxyURL, videoFilename, videoData, finalModel,
-	)
-	if uploadErr != nil {
-		return nil, uploadErr
-	}
-	defer s.deleteOpenAIAPIKeyVideoFile(ctx, account, filesURL, upstreamFileID, token, proxyURL)
-
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	for i, file := range refs.files {
+		id, uploadErr := s.uploadOpenAIAPIKeyVideoFile(
+			ctx, c, account, filesURL, token, proxyURL, file.Filename, file.Data, finalModel, i == 0,
+		)
+		if uploadErr != nil {
+			return nil, uploadErr
+		}
+		if !refs.bind(file.ID, id) {
+			return nil, s.writeOpenAIVideoPostUploadFailure(c, openaivideo.NewPostUploadStatusError(http.StatusBadGateway))
+		}
+		defer s.deleteOpenAIAPIKeyVideoFile(ctx, account, filesURL, id, token, proxyURL)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 
 	if workingLease != nil {
@@ -526,7 +536,7 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 			return nil, s.writeOpenAIVideoPostUploadFailure(c, err)
 		}
 	}
-	rewrittenBody, rewriteErr := openaivideo.RewriteReferenceFileID(preparedTemplateBody, localFileID, upstreamFileID)
+	rewrittenBody, rewriteErr := refs.request(preparedTemplateBody)
 	if rewriteErr != nil {
 		return nil, s.writeOpenAIVideoPostUploadFailure(c, rewriteErr)
 	}
@@ -543,6 +553,13 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 		upstreamReq *http.Request
 		buildErr    error
 	)
+	// Hosted video_read requires a synchronous request even when ordinary
+	// Responses calls on this account are converted to upstream SSE.
+	if c != nil && account.IsOpenAISyncUpstreamStreamEnabled() {
+		previousEligibility, _ := c.Get(openAISyncUpstreamStreamEligibilityKey)
+		c.Set(openAISyncUpstreamStreamEligibilityKey, false)
+		defer c.Set(openAISyncUpstreamStreamEligibilityKey, previousEligibility)
+	}
 	if account.IsOpenAIPassthroughEnabled() {
 		upstreamReq, buildErr = s.buildUpstreamRequestOpenAIPassthrough(ctx, c, account, rewrittenBody, token)
 	} else {
@@ -737,7 +754,8 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 		}
 		return billableResult(false), s.writeOpenAIVideoPostUploadFailure(c, parseErr)
 	}
-	if !validateOpenAIAPIKeyVideoResponsePayload(finalPayload) {
+	restored, verified := refs.response(finalPayload, resolveOpenAIVideoTurnResponseReadLimit(s.cfg))
+	if !verified {
 		if hit, code, cyberMsg := detectOpenAICyberPolicy(finalPayload); hit {
 			MarkOpsCyberPolicy(c, CyberPolicyMark{
 				Code:           code,
@@ -772,6 +790,7 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 		return billableResult(false), s.writeOpenAIVideoPostUploadFailure(c, openaivideo.NewPostUploadStatusError(http.StatusBadGateway))
 	}
 
+	finalPayload = restored
 	if ctx.Err() != nil {
 		return billableResult(true), ctx.Err()
 	}

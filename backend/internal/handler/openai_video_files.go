@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openaivideo"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -81,13 +81,13 @@ func videoCallerOwner(subject middleware2.AuthSubject, apiKey *service.APIKey) (
 	return openaivideo.DeriveOwnerHash(subject.UserID, apiKey.ID, secret)
 }
 
-// IsVideoReadBridgeEnabledForAPIKey reports whether temporary MP4 staging and
+// IsVideoReadBridgeEnabledForAPIKey reports whether temporary media staging and
 // server-side video_read bridging are enabled for apiKey's group.
 func (h *OpenAIGatewayHandler) IsVideoReadBridgeEnabledForAPIKey(ctx context.Context, apiKey *service.APIKey) bool {
 	return h != nil && h.gatewayService != nil && h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, apiKey)
 }
 
-// UploadVideoFile handles POST /v1/files for temporary in-memory MP4 staging.
+// UploadVideoFile handles POST /v1/files for temporary in-memory MP4 and image staging.
 func (h *OpenAIGatewayHandler) UploadVideoFile(c *gin.Context) {
 	apiKey, hasAPIKey := middleware2.GetAPIKeyFromContext(c)
 	subject, hasSubject := middleware2.GetAuthSubjectFromContext(c)
@@ -170,67 +170,72 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 	legacyCompact bool,
 	nativeV2 bool,
 	requestPlatform string,
-) (videoRead bool, release func(), handled bool) {
+) (prepared []byte, release func(), handled bool) {
 	if h == nil || h.gatewayService == nil || !openaivideo.MayContainVideoReference(body) {
-		return false, nil, false
+		return nil, nil, false
 	}
-	fileID, matched, refErr := openaivideo.Reference(body)
+	videoIDs, imageIDs, matched, refErr := openaivideo.References(body)
 	if !matched && !openaivideo.HasVideoInputReference(body) {
-		return false, nil, false
+		return nil, nil, false
 	}
 	group, rejection := videoReadAccess(c, h.gatewayService, apiKey)
 	if rejection != nil {
 		h.errorResponse(c, rejection.status, rejection.code, rejection.message)
-		return true, nil, true
+		return nil, nil, true
 	}
 	ctx := service.WithVideoReadGroupPolicy(c.Request.Context(), apiKey, group)
 	if !matched || !h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, apiKey) {
 		if group.RateMultiplier != nil {
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read requires an enabled server video bridge and a staged video file for this group")
-			return true, nil, true
+			return nil, nil, true
 		}
-		return false, nil, false
+		return nil, nil, false
 	}
 	if legacyCompact || nativeV2 {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read is not supported on compaction requests")
-		return true, nil, true
+		return nil, nil, true
 	}
 	if !isBareOpenAIResponsesPath(c) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read is only supported on the root /v1/responses endpoint")
-		return true, nil, true
+		return nil, nil, true
 	}
 	if refErr != nil {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", refErr.Error())
-		return true, nil, true
-	}
-	owner, ownerOK := videoCallerOwner(subject, apiKey)
-	store := h.gatewayService.VideoStore()
-	videoBytes, videoFilename, releaseFileLease, found := store.AcquireWithFilename(owner, ownerOK, fileID)
-	if !found {
-		h.errorResponse(c, http.StatusNotFound, "invalid_request_error", "Video file not found")
-		return true, nil, true
+		return nil, nil, true
 	}
 	if requestPlatform != service.PlatformOpenAI {
-		if releaseFileLease != nil {
-			releaseFileLease()
-		}
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read requires an OpenAI OAuth or video_read-enabled API key model")
-		return true, nil, true
+		return nil, nil, true
 	}
-	releaseAll := sync.OnceFunc(func() {
-		if releaseFileLease != nil {
-			releaseFileLease()
+	if limit := h.gatewayService.VideoReadPolicy(ctx).VideoLimit(); len(videoIDs) > limit {
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", fmt.Sprintf("video_read accepts at most %d distinct videos per request", limit))
+		return nil, nil, true
+	}
+	owner, ownerOK := videoCallerOwner(subject, apiKey)
+	files, resolved, releaseAll, err := h.gatewayService.VideoStore().AcquireMedia(owner, ownerOK, body, videoIDs, imageIDs)
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case errors.Is(err, openaivideo.ErrMediaNotFound), errors.Is(err, openaivideo.ErrImageNotFound):
+			status = http.StatusNotFound
+		case errors.Is(err, openaivideo.ErrImageBodyTooLarge):
+			status = http.StatusRequestEntityTooLarge
+		case errors.As(err, new(openaivideo.MemoryLimitError)):
+			h.errorResponse(c, http.StatusServiceUnavailable, "server_error", "Video analysis memory limit reached")
+			return nil, nil, true
 		}
-	})
+		h.errorResponse(c, status, "invalid_request_error", err.Error())
+		return nil, nil, true
+	}
 	ctx = service.WithVideoReadGroupRate(ctx, group.RateMultiplier)
-	ctx = openaivideo.WithFileWithName(ctx, fileID, videoFilename, videoBytes)
+	ctx = openaivideo.WithFiles(ctx, files)
 	ctx = openaivideo.WithClientModel(ctx, clientRequestedModel(c, reqModel))
 	if h.securityAuditCoordinator != nil || h.contentModerationService != nil {
 		ctx = openaivideo.WithFrameModerator(ctx, h.buildVideoFrameModerator(c, reqLog, apiKey, subject, reqModel))
 	}
 	c.Request = c.Request.WithContext(ctx)
-	return true, releaseAll, false
+	return resolved, releaseAll, false
 }
 
 func (h *OpenAIGatewayHandler) rejectVideoReadLimit(c *gin.Context, err error) {

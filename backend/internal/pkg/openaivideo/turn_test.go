@@ -582,7 +582,7 @@ func TestVideoTerminalValidationAndOverlappingReplayWorkingLease(t *testing.T) {
 		for _, badReq := range []string{
 			`{"model":"gpt-5.4","tools":{"type":"video_read","execution":"server"},"input":[{"role":"user","content":[{"type":"input_video_reference","execution":"server","file_id":"file-control"},{"type":"input_text","text":"hi"}]}]}`,
 			`{"model":"gpt-5.4","tools":[{"type":"video_read","execution":"server"}],"input":{"role":"user","content":[{"type":"input_video_reference","execution":"server","file_id":"file-control"},{"type":"input_text","text":"hi"}]}}`,
-			strings.Replace(requestBody, "What changed?", strings.Repeat("a", maxVideoRequestBodyBytes), 1),
+			strings.Replace(requestBody, "What changed?", strings.Repeat("a", MaxVideoRequestBodyBytes), 1),
 		} {
 			if _, matched, errRef := Reference([]byte(badReq)); !matched || errRef == nil {
 				t.Fatalf("Reference(badReq len=%d) = (matched=%v, err=%v), want matched=true err!=nil", len(badReq), matched, errRef)

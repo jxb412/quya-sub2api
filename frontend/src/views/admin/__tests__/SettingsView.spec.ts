@@ -1531,6 +1531,53 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(updateSettings.mock.calls[1][0].video_read_policy).toEqual({ ...initial, allowed_node_ids: [] });
   });
 
+  it("sets the video count and member limits without granting allowlist access", async () => {
+    const initial = { enabled: false, oauth_concurrency: 1, user_rpm: 6, user_concurrency: 2,
+      api_key_fallback: false, allowed_user_ids: [] };
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_read_policy: initial });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const policy = wrapper.get('[data-testid="video-read-policy"]');
+    const section = policy.get('[data-testid="video-read-member-limits"]');
+    const count = policy.get<HTMLSelectElement>('select[name="max_videos"]');
+    expect(count.element.value).toBe("3");
+    await count.setValue("2");
+    const save = async () => {
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+    };
+    const search = vi.spyOn(adminAPI.usage, "searchUsers").mockResolvedValue([
+      { id: 73, email: "member@example.com", deleted: false },
+    ]);
+    try {
+      await section.get('input[type="text"]').setValue("member@");
+      await vi.waitFor(() => expect(section.text()).toContain("member@example.com"));
+      await section.get("button").trigger("click");
+      expect(section.text()).toContain("#73");
+      const rpm = section.get<HTMLInputElement>('input[name="video-rpm-73"]');
+      const concurrency = section.get<HTMLInputElement>('input[name="video-concurrency-73"]');
+      expect([rpm.element.value, concurrency.element.value]).toEqual(["6", "2"]);
+      await rpm.setValue(0);
+      await save();
+      expect(showError).toHaveBeenLastCalledWith("admin.settings.videoReadPolicy.invalidLimit");
+      expect(updateSettings).not.toHaveBeenCalled();
+      await rpm.setValue(1000);
+      await concurrency.setValue(8);
+      await save();
+      expect(updateSettings.mock.calls[0][0].video_read_policy).toEqual({
+        ...initial, max_videos: 2, user_limits: [{ user_id: 73, rpm: 1000, concurrency: 8 }],
+      });
+      await section.get("button").trigger("click");
+      await save();
+      expect(updateSettings.mock.calls[1][0].video_read_policy).toEqual({
+        ...initial, max_videos: 2, user_limits: [],
+      });
+    } finally {
+      search.mockRestore();
+    }
+  });
+
   it("rejects invalid video limits before saving", async () => {
     getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, video_read_policy: {
       enabled: true, oauth_concurrency: 1, user_rpm: 1, user_concurrency: 1, api_key_fallback: false,

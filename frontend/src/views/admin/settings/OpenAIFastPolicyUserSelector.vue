@@ -1,7 +1,13 @@
 <template>
   <div ref="containerRef" class="relative">
+    <slot
+      v-if="$slots.selected"
+      name="selected"
+      :users="selectedUsers"
+      :remove="removeUser"
+    />
     <div
-      v-if="selectedUserIds.length > 0"
+      v-else-if="selectedUserIds.length > 0"
       class="mb-2 flex flex-wrap gap-2"
       :class="{ 'max-h-48 overflow-auto': maxSelected }"
     >

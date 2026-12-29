@@ -15,18 +15,48 @@ import (
 // Configured distinguishes an explicit master switch from the original
 // account/channel/config precedence on installations without a gateway policy.
 type VideoReadPolicy struct {
-	Enabled          bool     `json:"enabled"`
-	OAuthConcurrency int      `json:"oauth_concurrency"`
-	UserRPM          int      `json:"user_rpm"`
-	UserConcurrency  int      `json:"user_concurrency"`
-	APIKeyFallback   bool     `json:"api_key_fallback"`
-	AllowedUserIDs   []int64  `json:"allowed_user_ids"`
-	AllowedNodeIDs   []string `json:"allowed_node_ids,omitzero"`
-	Configured       bool     `json:"-"`
+	Enabled            bool                 `json:"enabled"`
+	OAuthConcurrency   int                  `json:"oauth_concurrency"`
+	UserRPM            int                  `json:"user_rpm"`
+	UserConcurrency    int                  `json:"user_concurrency"`
+	MaxVideos          int                  `json:"max_videos"`
+	UserLimitOverrides []VideoReadUserLimit `json:"user_limits,omitzero"`
+	APIKeyFallback     bool                 `json:"api_key_fallback"`
+	AllowedUserIDs     []int64              `json:"allowed_user_ids"`
+	AllowedNodeIDs     []string             `json:"allowed_node_ids,omitzero"`
+	Configured         bool                 `json:"-"`
 }
 
+// A limit override changes admission budgets only. It does not grant access.
+type VideoReadUserLimit struct {
+	UserID      int64 `json:"user_id"`
+	Concurrency int   `json:"concurrency"`
+	RPM         int   `json:"rpm"`
+}
+
+const maxVideosPerRequest = 3
+
 func DefaultVideoReadPolicy() VideoReadPolicy {
-	return VideoReadPolicy{OAuthConcurrency: 1, UserRPM: 1, UserConcurrency: 1, AllowedUserIDs: []int64{}, AllowedNodeIDs: []string{}}
+	return VideoReadPolicy{
+		OAuthConcurrency: 1, UserRPM: 1, UserConcurrency: 1, MaxVideos: maxVideosPerRequest,
+		UserLimitOverrides: []VideoReadUserLimit{}, AllowedUserIDs: []int64{}, AllowedNodeIDs: []string{},
+	}
+}
+
+func (p VideoReadPolicy) VideoLimit() int {
+	if p.MaxVideos < 1 || p.MaxVideos > maxVideosPerRequest {
+		return maxVideosPerRequest
+	}
+	return p.MaxVideos
+}
+
+func (p VideoReadPolicy) UserLimits(userID int64) (concurrency, rpm int) {
+	for _, limit := range p.UserLimitOverrides {
+		if limit.UserID == userID {
+			return limit.Concurrency, limit.RPM
+		}
+	}
+	return p.UserConcurrency, p.UserRPM
 }
 
 const maxVideoReadNodes = 64
@@ -73,6 +103,23 @@ func (p VideoReadPolicy) AllowsLocalNode() bool {
 }
 
 func (p VideoReadPolicy) validate() error {
+	if p.MaxVideos < 1 || p.MaxVideos > maxVideosPerRequest {
+		return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "max_videos must be an integer between 1 and 3")
+	}
+	if len(p.UserLimitOverrides) > 1000 {
+		return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "Video limits support up to 1000 members")
+	}
+	seen := make(map[int64]struct{}, len(p.UserLimitOverrides))
+	for _, limit := range p.UserLimitOverrides {
+		_, duplicate := seen[limit.UserID]
+		if limit.UserID <= 0 || limit.UserID > 1<<53-1 || duplicate {
+			return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "Video limits require unique positive safe integer user IDs")
+		}
+		seen[limit.UserID] = struct{}{}
+		if limit.Concurrency < 1 || limit.Concurrency > 1000 || limit.RPM < 1 || limit.RPM > 1000 {
+			return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "Member video limits must be integers between 1 and 1000")
+		}
+	}
 	if len(p.AllowedNodeIDs) > maxVideoReadNodes {
 		return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "Video node allowlist supports up to 64 nodes")
 	}
@@ -105,6 +152,8 @@ func (p *VideoReadPolicy) UnmarshalJSON(data []byte) error {
 		OAuthConcurrency int             `json:"oauth_concurrency"`
 		UserRPM          int             `json:"user_rpm"`
 		UserConcurrency  int             `json:"user_concurrency"`
+		MaxVideos        json.RawMessage `json:"max_videos"`
+		UserLimits       json.RawMessage `json:"user_limits"`
 		APIKeyFallback   *bool           `json:"api_key_fallback"`
 		AllowedUserIDs   json.RawMessage `json:"allowed_user_ids"`
 		AllowedNodeIDs   json.RawMessage `json:"allowed_node_ids"`
@@ -118,6 +167,16 @@ func (p *VideoReadPolicy) UnmarshalJSON(data []byte) error {
 	policy := VideoReadPolicy{
 		Enabled: *input.Enabled, APIKeyFallback: *input.APIKeyFallback, Configured: true,
 		OAuthConcurrency: input.OAuthConcurrency, UserRPM: input.UserRPM, UserConcurrency: input.UserConcurrency,
+	}
+	if input.MaxVideos == nil {
+		policy.MaxVideos = maxVideosPerRequest
+	} else if err := json.Unmarshal(input.MaxVideos, &policy.MaxVideos); err != nil {
+		return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "max_videos must be an integer between 1 and 3")
+	}
+	if input.UserLimits != nil {
+		if err := json.Unmarshal(input.UserLimits, &policy.UserLimitOverrides); err != nil || policy.UserLimitOverrides == nil {
+			return infraerrors.BadRequest("INVALID_VIDEO_READ_POLICY", "user_limits must be an array of member video limits")
+		}
 	}
 	// Preserve nil only for older clients that omit this field. An explicit
 	// empty list clears membership. Never coerce malformed IDs or null to [].
@@ -135,6 +194,11 @@ func (p *VideoReadPolicy) UnmarshalJSON(data []byte) error {
 	}
 	if err := policy.validate(); err != nil {
 		return err
+	}
+	// Preserve omission for updates from old clients. Stored policies are
+	// normalized below; explicit zero or null fails validation above.
+	if input.MaxVideos == nil {
+		policy.MaxVideos = 0
 	}
 	slices.Sort(policy.AllowedNodeIDs)
 	policy.AllowedNodeIDs = slices.Compact(policy.AllowedNodeIDs)
@@ -156,6 +220,10 @@ func (s *SettingService) parseVideoReadPolicy(values map[string]string) VideoRea
 	}
 	if policy.AllowedNodeIDs == nil {
 		policy.AllowedNodeIDs = []string{}
+	}
+	policy.MaxVideos = policy.VideoLimit()
+	if policy.UserLimitOverrides == nil {
+		policy.UserLimitOverrides = []VideoReadUserLimit{}
 	}
 	return policy
 }

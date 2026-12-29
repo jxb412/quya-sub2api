@@ -11477,11 +11477,24 @@ async function saveSettings() {
       appStore.showError(t("admin.settings.videoReadPolicy.invalidUsers"));
       return;
     }
-    if (videoPolicyEdited.value && video &&
-      [video.oauth_concurrency, video.user_rpm, video.user_concurrency]
-        .some((n) => !Number.isInteger(n) || n < 1 || n > 1000)) {
-      appStore.showError(t("admin.settings.videoReadPolicy.invalidLimit"));
-      return;
+    if (videoPolicyEdited.value && video) {
+      const overrides = video.user_limits ?? [];
+      if (!Array.isArray(overrides) || overrides.length > 1000 ||
+        overrides.some((item) => !Number.isSafeInteger(item?.user_id) || item.user_id <= 0) ||
+        new Set(overrides.map((item) => item.user_id)).size !== overrides.length) {
+        appStore.showError(t("admin.settings.videoReadPolicy.invalidMembers"));
+        return;
+      }
+      if (video.max_videos !== undefined && ![1, 2, 3].includes(video.max_videos)) {
+        appStore.showError(t("admin.settings.videoReadPolicy.invalidVideos"));
+        return;
+      }
+      const invalidLimit = (n: number) => !Number.isInteger(n) || n < 1 || n > 1000;
+      if ([video.oauth_concurrency, video.user_rpm, video.user_concurrency].some(invalidLimit) ||
+        overrides.some((item) => invalidLimit(item.rpm) || invalidLimit(item.concurrency))) {
+        appStore.showError(t("admin.settings.videoReadPolicy.invalidLimit"));
+        return;
+      }
     }
     if ("error" in limits) {
       appStore.showError(t(`admin.settings.modelRequestLimits.${limits.error}`, limits.params));

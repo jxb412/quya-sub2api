@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -131,48 +130,6 @@ func (ch *videoAPIChannel) remove(ctx context.Context, id string) {
 	}
 }
 
-// Text-only upstreams can return a perfectly valid answer even if they
-// ignored the video. Require evidence the hosted tool actually ran.
-func videoAPIAnalysisCompleted(payload []byte) bool {
-	if !openAIVideoTurnPayloadIsUsable(payload) {
-		return false
-	}
-	read, answer := false, false
-	for _, item := range gjson.GetBytes(payload, "output").Array() {
-		switch item.Get("type").String() {
-		case "video_read_call":
-			read = read || item.Get("status").String() == "completed"
-		case "message":
-			answer = answer || openAIResponsesMessageItemHasVisibleText(item)
-		}
-	}
-	return read && (answer || gjson.GetBytes(payload, "status").String() == "incomplete")
-}
-
-func videoAPIFilePath(body []byte) string {
-	// The next gateway can use a decoder with different duplicate-key
-	// semantics. Reject ambiguous tool and file references before upload.
-	root := gjson.ParseBytes(body)
-	if hasDuplicateJSONObjectKeys(root) || hasDuplicateJSONObjectKeys(root.Get("tools.0")) {
-		return ""
-	}
-	var path string
-	for i, msg := range root.Get("input").Array() {
-		if hasDuplicateJSONObjectKeys(msg) {
-			return ""
-		}
-		for j, part := range msg.Get("content").Array() {
-			if hasDuplicateJSONObjectKeys(part) {
-				return ""
-			}
-			if part.Get("type").String() == "input_video_reference" {
-				path = fmt.Sprintf("input.%d.content.%d.file_id", i, j)
-			}
-		}
-	}
-	return path
-}
-
 func (s *OpenAIGatewayService) prepareVideoAPIRequest(ctx context.Context, account *Account, model string, body []byte) ([]byte, error) {
 	updated, err := sjson.SetBytes(body, "model", model)
 	if err != nil {
@@ -210,9 +167,8 @@ func (s *OpenAIGatewayService) ForwardVideoReadAPIKey(ctx context.Context, c *gi
 		return nil, s.writeOpenAIVideoLocalError(c, http.StatusUnprocessableEntity, "invalid_request_error", "Video API fallback is unavailable", openaivideo.ErrUnsupported)
 	}
 	started := time.Now()
-	localID, matched, refErr := openaivideo.Reference(body)
-	video := openaivideo.File(ctx)
-	if refErr != nil || !matched || localID != openaivideo.FileID(ctx) || len(video) == 0 || int64(len(video)) > openaivideo.DefaultMaxFileBytes {
+	refs := newVideoAPIReferences(ctx, body)
+	if refs == nil {
 		return nil, s.writeOpenAIVideoLocalError(c, http.StatusBadRequest, "invalid_request_error", "Invalid video reference", openaivideo.ErrUnsupported)
 	}
 	ch, err := s.videoAPIChannel(ctx, account)
@@ -252,25 +208,26 @@ func (s *OpenAIGatewayService) ForwardVideoReadAPIKey(ctx context.Context, c *gi
 		MarkResponseCommitted(c)
 		return nil, err
 	}
-	path := videoAPIFilePath(prepared)
-	if path == "" || gjson.GetBytes(prepared, path).String() != localID {
-		return nil, s.writeOpenAIVideoLocalError(c, http.StatusBadRequest, "invalid_request_error", "Invalid video reference", openaivideo.ErrUnsupported)
-	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	beginUpstreamResponseModelObservation(c)
 	SetOpsUpstreamModel(c, upstream)
 	SetActualOpenAIUpstreamEndpoint(c, "/v1/files")
-	id, err := ch.upload(ctx, video)
-	if err != nil {
-		return nil, s.writeOpenAIVideoPostUploadFailure(c, err)
+	for _, file := range refs.files {
+		id, uploadErr := ch.upload(ctx, file.Data)
+		if uploadErr != nil {
+			return nil, s.writeOpenAIVideoPostUploadFailure(c, uploadErr)
+		}
+		if !refs.bind(file.ID, id) {
+			return nil, s.writeOpenAIVideoPostUploadFailure(c, openaivideo.NewPostUploadStatusError(http.StatusBadGateway))
+		}
+		defer ch.remove(ctx, id)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 	}
-	defer ch.remove(ctx, id)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	prepared, err = sjson.SetBytes(prepared, path, id)
+	prepared, err = refs.request(prepared)
 	if err != nil {
 		return nil, s.writeOpenAIVideoPostUploadFailure(c, err)
 	}
@@ -301,8 +258,12 @@ func (s *OpenAIGatewayService) ForwardVideoReadAPIKey(ctx context.Context, c *gi
 		err = openaivideo.NewPostUploadStatusError(resp.StatusCode)
 	default:
 		payload, usage, _, _, err = s.extractOpenAIVideoTurnResponseJSON(c, resp, account, raw, upstream, nil, true)
-		if err == nil && !videoAPIAnalysisCompleted(payload) {
-			err = openaivideo.NewPostUploadStatusError(http.StatusBadGateway)
+		if err == nil {
+			if restored, ok := refs.response(payload, resolveOpenAIVideoTurnResponseReadLimit(s.cfg)); ok {
+				payload = restored
+			} else {
+				err = openaivideo.NewPostUploadStatusError(http.StatusBadGateway)
+			}
 		}
 	}
 	view := newOpenAIRequestView(prepared)
