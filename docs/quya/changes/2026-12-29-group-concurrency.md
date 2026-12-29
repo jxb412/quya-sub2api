@@ -8,3 +8,11 @@
 - 沿用现有分组 settings、任务互斥和每进程两组任务上限，无迁移。三台应用均升级后再调整设置，旧版回写会忽略新字段。回滚前应保存配置并切回默认。
 
 实现及验证入口：`backend/internal/{handler/admin,service}/group_degrade*.go`、`frontend/src/api/admin/groups.ts`、`frontend/src/components/admin/group/` 及中英文分组文案。并发回归见 `group_degrade_concurrency_test.go`，覆盖并发上限、默认串行、乱序结果、复核、取消及跨实例回读；前端覆盖两个入口的保存与回显。
+
+## 交付记录
+
+[应用 f01e0b847cba](https://github.com/jxb412/quya-sub2api/commit/f01e0b847cbad68d4114fc25dff45e0a449a7abc) 已推送。本地巡检服务、管理接口、仓储专项和 21 项隔离 PostgreSQL 回归通过。64 个模拟账号、4 个独立项目，四档分别验证串行及并行，最高档并行同时在跑 128 项，各组合均只形成 64 个账号结果。仅验证调度行为，不代表真实上游吞吐。前端 47 项测试、类型、相关文件 ESLint、构建和浏览器保存刷新回读通过。
+
+[CI](https://github.com/jxb412/quya-sub2api/actions/runs/52470299259) Linux 单元及集成、前端、静态检查、发布工具以及[安全扫描](https://github.com/jxb412/quya-sub2api/actions/runs/52470299172)通过。macOS 任务首轮因执行机不足取消，已单独重试；本地 Git Bash 通过语法和四项跨平台检查，未替代 macOS 专用测试。
+
+[镜像](https://github.com/jxb412/quya-sub2api/actions/runs/52470321658) `0.4.63-quya.1-ctxpool.f01e0b847cba`，`sha256:17e3c2373ec60760d7fde8489f3fd2b47b7519155286cd466217a4660ce706f8`。测试服升级并核验镜像、服务健康、重启 0 次、原设置及迁移记录。隔离验收覆盖四档保存回读、并行切换、18 组非法输入、版本冲突、巡检和恢复分开保存，以及用量、限流、转组、复检、视频节点与余额提醒。临时资源已清理。三台正式服均完成同摘要预拉、配置预演及回滚检查，仍运行 0.4.62。
