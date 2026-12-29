@@ -215,17 +215,19 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 	owner, ownerOK := videoCallerOwner(subject, apiKey)
 	files, resolved, releaseAll, err := h.gatewayService.VideoStore().AcquireMedia(owner, ownerOK, body, videoIDs, imageIDs)
 	if err != nil {
-		status := http.StatusBadRequest
+		status, message := http.StatusBadRequest, err.Error()
 		switch {
-		case errors.Is(err, openaivideo.ErrMediaNotFound), errors.Is(err, openaivideo.ErrImageNotFound):
-			status = http.StatusNotFound
+		case errors.Is(err, openaivideo.ErrMediaNotFound):
+			status, message = http.StatusNotFound, "Video file not found"
+		case errors.Is(err, openaivideo.ErrImageNotFound):
+			status, message = http.StatusNotFound, "Image file not found"
 		case errors.Is(err, openaivideo.ErrImageBodyTooLarge):
 			status = http.StatusRequestEntityTooLarge
 		case errors.As(err, new(openaivideo.MemoryLimitError)):
 			h.errorResponse(c, http.StatusServiceUnavailable, "server_error", "Video analysis memory limit reached")
 			return nil, nil, true
 		}
-		h.errorResponse(c, status, "invalid_request_error", err.Error())
+		h.errorResponse(c, status, "invalid_request_error", message)
 		return nil, nil, true
 	}
 	ctx = service.WithVideoReadGroupRate(ctx, group.RateMultiplier)

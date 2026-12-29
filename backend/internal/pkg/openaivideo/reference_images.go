@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	ErrMediaNotFound     = errors.New("Video file not found")
-	ErrImageNotFound     = errors.New("Image file not found")
+	ErrMediaNotFound     = errors.New("video file not found")
+	ErrImageNotFound     = errors.New("image file not found")
 	ErrImageBodyTooLarge = errors.New("video_read JSON with inline images must fit in 4 MiB; resize the images or use image URLs")
 	errInvalidImage      = errors.New("expected a valid JPEG, PNG or WebP image matching its media type")
 )
