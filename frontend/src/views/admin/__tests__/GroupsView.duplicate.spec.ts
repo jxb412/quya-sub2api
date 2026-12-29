@@ -171,6 +171,7 @@ function mountView() {
         GroupRateMultipliersModal: true,
         GroupRPMOverridesModal: true,
         GroupDegradeCheckModal: true,
+        GroupVideoReadModal: true,
         VueDraggable: true
       }
     }
@@ -233,20 +234,23 @@ describe('GroupsView duplicate action', () => {
     wrapper.unmount()
   })
 
-  it('offers the downgrade check for OpenAI groups only', async () => {
+  it.each([
+    ['group-degrade-check', 'GroupDegradeCheckModal'],
+    ['group-video-read', 'GroupVideoReadModal']
+  ])('offers %s for OpenAI groups only', async (action, component) => {
     listGroups.mockResolvedValueOnce({
       items: [{ ...sourceGroup, id: 43, platform: 'gemini' }, sourceGroup], total: 2, page: 1, page_size: 20, pages: 1
     })
     const wrapper = mountView()
     await flushPromises()
-    const actions = wrapper.findAll('[data-testid="group-degrade-check"]')
+    const actions = wrapper.findAll(`[data-testid="${action}"]`)
     expect(actions).toHaveLength(1)
     await actions[0].trigger('click')
-    const modal = wrapper.getComponent({ name: 'GroupDegradeCheckModal' })
+    const modal = wrapper.getComponent({ name: component })
     expect(modal.props('group').id).toBe(sourceGroup.id)
     modal.vm.$emit('close')
     await flushPromises()
-    expect(wrapper.findComponent({ name: 'GroupDegradeCheckModal' }).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: component }).exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -262,6 +266,7 @@ describe('GroupsView duplicate action', () => {
     expect(wrapper.find('[data-testid="group-rate-multipliers"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="group-rpm-overrides"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="group-degrade-check"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="group-video-read"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

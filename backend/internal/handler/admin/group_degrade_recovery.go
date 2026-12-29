@@ -7,7 +7,7 @@ import (
 )
 
 func (h *GroupHandler) GetDegradeRecovery(c *gin.Context) {
-	id, ok := h.degradeID(c)
+	id, ok := h.advancedGroupID(c)
 	if !ok {
 		return
 	}
@@ -20,7 +20,7 @@ func (h *GroupHandler) GetDegradeRecovery(c *gin.Context) {
 }
 
 func (h *GroupHandler) UpdateDegradeRecovery(c *gin.Context) {
-	id, ok := h.degradeID(c)
+	id, ok := h.advancedGroupID(c)
 	if !ok {
 		return
 	}
@@ -28,7 +28,7 @@ func (h *GroupHandler) UpdateDegradeRecovery(c *gin.Context) {
 		service.GroupDegradeRecoveryPolicy
 		Revision *int64 `json:"revision"`
 	}
-	if !decodeDegradeInput(c, &input) || input.Revision == nil {
+	if !decodeGroupPolicy(c, &input) || input.Revision == nil {
 		response.BadRequest(c, "请提交完整的恢复检测设置")
 		return
 	}
@@ -43,13 +43,13 @@ func (h *GroupHandler) UpdateDegradeRecovery(c *gin.Context) {
 }
 
 func (h *GroupHandler) RunDegradeRecovery(c *gin.Context) {
-	id, ok := h.degradeID(c)
+	id, ok := h.advancedGroupID(c)
 	if !ok {
 		return
 	}
 	var input service.GroupDegradeRecoveryRequest
 	// Legacy candidates include the memberships shown at confirmation.
-	if !decodeDegradeBounded(c, &input, 512<<10) || input.Revision <= 0 {
+	if !decodeGroupPolicyBounded(c, &input, 512<<10) || input.Revision <= 0 {
 		response.BadRequest(c, "请先保存恢复检测设置，再选择要恢复的账号")
 		return
 	}

@@ -126,8 +126,13 @@ func (s *OpenAIGatewayService) RecordCyberPolicyUsageLog(ctx context.Context, in
 	}
 }
 
-// ResolveUserGroupRateMultiplier resolves the same cached multiplier used by OpenAI usage billing.
+// ResolveUserGroupRateMultiplier is shared by the profit gate, inflight reservation
+// and settlement. A verified video_read override replaces the base rate for this
+// request only; never put it in the shared user/group cache. Peak pricing follows.
 func (s *OpenAIGatewayService) ResolveUserGroupRateMultiplier(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
+	if rate := VideoReadGroupRate(ctx); rate != nil {
+		return *rate
+	}
 	if s == nil {
 		return groupDefaultMultiplier
 	}

@@ -382,7 +382,7 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center gap-1">
+            <div class="flex flex-wrap items-center gap-1 md:flex-nowrap">
               <button
                 @click="handleEdit(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
@@ -454,6 +454,17 @@
               >
                 <Icon name="beaker" size="sm" />
                 <span class="text-xs">{{ t("admin.groups.degradeCheck.action") }}</span>
+              </button>
+              <button
+                v-if="!authStore.isSimpleMode && row.platform === 'openai'"
+                type="button"
+                data-testid="group-video-read"
+                :title="t('admin.groups.videoRead.title')"
+                @click="videoReadGroup = row"
+                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-sky-600 dark:hover:bg-dark-700 dark:hover:text-sky-400"
+              >
+                <Icon name="play" size="sm" />
+                <span class="text-xs">{{ t("admin.groups.videoRead.action") }}</span>
               </button>
               <button
                 @click="handleDelete(row)"
@@ -4274,6 +4285,12 @@
       @close="degradeCheckGroup = null"
       @completed="loadGroups"
     />
+    <GroupVideoReadModal
+      v-if="videoReadGroup"
+      :key="videoReadGroup.id"
+      :group="videoReadGroup"
+      @close="videoReadGroup = null"
+    />
   </AppLayout>
 </template>
 
@@ -4318,6 +4335,7 @@ import GroupI18nField from "@/components/admin/group/GroupI18nField.vue";
 import GroupRateMultipliersModal from "@/components/admin/group/GroupRateMultipliersModal.vue";
 import GroupRPMOverridesModal from "@/components/admin/group/GroupRPMOverridesModal.vue";
 import GroupDegradeCheckModal from "@/components/admin/group/GroupDegradeCheckModal.vue";
+import GroupVideoReadModal from "@/components/admin/group/GroupVideoReadModal.vue";
 import GroupCapacityBadge from "@/components/common/GroupCapacityBadge.vue";
 import ReasoningEffortPolicyFields from "@/components/admin/group/ReasoningEffortPolicyFields.vue";
 import CodexManifestAccountsField from "@/components/admin/group/CodexManifestAccountsField.vue";
@@ -4865,6 +4883,7 @@ const rateMultipliersGroup = ref<AdminGroup | null>(null);
 const showRPMOverridesModal = ref(false);
 const rpmOverridesGroup = ref<AdminGroup | null>(null);
 const degradeCheckGroup = ref<AdminGroup | null>(null);
+const videoReadGroup = ref<AdminGroup | null>(null);
 const sortableGroups = ref<AdminGroup[]>([]);
 type ConcreteGroupPlatform = Exclude<GroupPlatform, "composite">;
 type CompositeRouteFormState = {

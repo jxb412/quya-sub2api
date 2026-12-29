@@ -21,6 +21,23 @@ export interface LiveCapability {
   reason?: string
 }
 
+export interface GroupVideoReadPolicy {
+  enabled: boolean
+  revision: number
+  // null follows the group's effective rate; zero is an explicit free rate.
+  rate_multiplier: number | null
+}
+
+export async function getGroupVideoRead(id: number): Promise<GroupVideoReadPolicy> {
+  const { data } = await apiClient.get<GroupVideoReadPolicy>(`/admin/groups/${id}/video-read`)
+  return data
+}
+
+export async function setGroupVideoRead(id: number, policy: GroupVideoReadPolicy): Promise<GroupVideoReadPolicy> {
+  const { data } = await apiClient.put<GroupVideoReadPolicy>(`/admin/groups/${id}/video-read`, policy)
+  return data
+}
+
 export type GroupDegradeCheckMethod = 'quick' | 'answer' | 'knowledge_date' | 'dingdong'
 export type GroupDegradeProfileMethod = Exclude<GroupDegradeCheckMethod, 'quick'>
 
@@ -629,6 +646,8 @@ export async function getCapacitySummary(): Promise<
 
 export const groupsAPI = {
   list,
+  getGroupVideoRead,
+  setGroupVideoRead,
   getGroupDegradeCheck,
   setGroupDegradeCheck,
   runGroupDegradeCheck,

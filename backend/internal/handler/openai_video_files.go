@@ -16,16 +16,58 @@ import (
 	"go.uber.org/zap"
 )
 
-const videoNodeDisabledMessage = "Video analysis is not enabled on this server"
+const (
+	videoNodeDisabledMessage  = "Video analysis is not enabled on this server"
+	videoGroupDisabledMessage = "Video analysis is not enabled for this group"
+	videoHTTPRequiredMessage  = "video_read requires a non-streaming HTTP POST to /v1/responses for this group"
+)
 
-// WebSocket ingress does not stage local media. Check real file references
-// before a native connection can pass a video request directly upstream.
-func (h *OpenAIGatewayHandler) rejectWSVideoNode(c *gin.Context, payload []byte) bool {
-	if !openaivideo.HasVideoInputReference(payload) || h.gatewayService.VideoReadPolicy(c.Request.Context()).AllowsLocalNode() {
-		return false
+type videoReadRejection struct {
+	status  int
+	code    string
+	message string
+}
+
+// Check hard denials before looking for account opt-ins. A disabled bridge
+// alone can otherwise fall through to native Responses forwarding.
+func videoReadAccess(c *gin.Context, gateway *service.OpenAIGatewayService, key *service.APIKey) (service.GroupVideoReadPolicy, *videoReadRejection) {
+	ctx := c.Request.Context()
+	p := gateway.VideoReadPolicy(ctx)
+	denied := func(message string) (service.GroupVideoReadPolicy, *videoReadRejection) {
+		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
+		return service.GroupVideoReadPolicy{}, &videoReadRejection{http.StatusBadRequest, "invalid_request_error", message}
 	}
-	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-	return true
+	if !p.AllowsLocalNode() {
+		return denied(videoNodeDisabledMessage)
+	}
+	if p.Configured && !p.Enabled {
+		return denied("Video analysis is disabled")
+	}
+	group, err := gateway.VideoReadGroupPolicy(ctx, key)
+	if err != nil {
+		return group, &videoReadRejection{http.StatusServiceUnavailable, "server_error", "Video analysis is temporarily unavailable"}
+	}
+	if !group.Enabled {
+		return denied(videoGroupDisabledMessage)
+	}
+	return group, nil
+}
+
+// WS turns share a connection but must evaluate the current group independently.
+// They do not stage files, so they cannot use the verified HTTP billing path.
+func (h *OpenAIGatewayHandler) wsVideoRejection(c *gin.Context, key *service.APIKey, payload []byte) string {
+	if !openaivideo.HasVideoInputReference(payload) {
+		return ""
+	}
+	group, rejection := videoReadAccess(c, h.gatewayService, key)
+	if rejection != nil {
+		return rejection.message
+	}
+	if group.RateMultiplier != nil {
+		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
+		return videoHTTPRequiredMessage
+	}
+	return ""
 }
 
 func videoCallerOwner(subject middleware2.AuthSubject, apiKey *service.APIKey) (openaivideo.OwnerHash, bool) {
@@ -54,13 +96,24 @@ func (h *OpenAIGatewayHandler) UploadVideoFile(c *gin.Context) {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
-	if h == nil || h.gatewayService == nil || !h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey) {
+	enabled := false
+	message := "Files API is not enabled"
+	if h != nil && h.gatewayService != nil {
+		group, rejection := videoReadAccess(c, h.gatewayService, apiKey)
+		if rejection == nil {
+			ctx := service.WithVideoReadGroupPolicy(c.Request.Context(), apiKey, group)
+			enabled = h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, apiKey)
+		} else if rejection.status == http.StatusServiceUnavailable {
+			openaivideo.RejectUnread(c)
+			h.errorResponse(c, rejection.status, rejection.code, rejection.message)
+			return
+		} else {
+			message = rejection.message
+		}
+	}
+	if !enabled {
 		openaivideo.RejectUnread(c)
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-		message := "Files API is not enabled"
-		if h != nil && h.gatewayService != nil && !h.gatewayService.VideoReadPolicy(c.Request.Context()).AllowsLocalNode() {
-			message = videoNodeDisabledMessage
-		}
 		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
 			"error": gin.H{
 				"type":    "not_found_error",
@@ -122,17 +175,19 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 		return false, nil, false
 	}
 	fileID, matched, refErr := openaivideo.Reference(body)
-	if !matched {
+	if !matched && !openaivideo.HasVideoInputReference(body) {
 		return false, nil, false
 	}
-	if !h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey) {
-		if p := h.gatewayService.VideoReadPolicy(c.Request.Context()); p.Configured && !p.Enabled {
+	group, rejection := videoReadAccess(c, h.gatewayService, apiKey)
+	if rejection != nil {
+		h.errorResponse(c, rejection.status, rejection.code, rejection.message)
+		return true, nil, true
+	}
+	ctx := service.WithVideoReadGroupPolicy(c.Request.Context(), apiKey, group)
+	if !matched || !h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, apiKey) {
+		if group.RateMultiplier != nil {
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-			message := "Video analysis is disabled"
-			if !p.AllowsLocalNode() {
-				message = videoNodeDisabledMessage
-			}
-			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", message)
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read requires an enabled server video bridge and a staged video file for this group")
 			return true, nil, true
 		}
 		return false, nil, false
@@ -168,7 +223,8 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 			releaseFileLease()
 		}
 	})
-	ctx := openaivideo.WithFileWithName(c.Request.Context(), fileID, videoFilename, videoBytes)
+	ctx = service.WithVideoReadGroupRate(ctx, group.RateMultiplier)
+	ctx = openaivideo.WithFileWithName(ctx, fileID, videoFilename, videoBytes)
 	ctx = openaivideo.WithClientModel(ctx, clientRequestedModel(c, reqModel))
 	if h.securityAuditCoordinator != nil || h.contentModerationService != nil {
 		ctx = openaivideo.WithFrameModerator(ctx, h.buildVideoFrameModerator(c, reqLog, apiKey, subject, reqModel))

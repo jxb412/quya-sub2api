@@ -485,11 +485,27 @@ func (l *videoRouteLimits) AcquireVideoReadAccount(_ context.Context, id int64, 
 
 type videoRouteSettings struct {
 	service.SettingRepository
-	raw string
+	raw         string
+	groupPolicy func() string
 }
 
-func (v *videoRouteSettings) GetMultiple(context.Context, []string) (map[string]string, error) {
-	return map[string]string{service.SettingKeyVideoReadPolicy: v.raw}, nil
+func (v *videoRouteSettings) GetMultiple(_ context.Context, keys []string) (map[string]string, error) {
+	values := make(map[string]string)
+	for _, key := range keys {
+		switch key {
+		case service.SettingKeyVideoReadPolicy:
+			if v.raw != "" {
+				values[key] = v.raw
+			}
+		case service.GroupVideoReadSettingKey(7100):
+			if v.groupPolicy != nil {
+				if raw := v.groupPolicy(); raw != "" {
+					values[key] = raw
+				}
+			}
+		}
+	}
+	return values, nil
 }
 
 func (v *videoRouteSettings) GetValue(context.Context, string) (string, error) {
@@ -708,6 +724,7 @@ type videoRouteOptions struct {
 	channelSvc    *service.ChannelService
 	limits        *videoRouteLimits
 	policy        string
+	groupPolicy   func() string
 }
 
 func newVideoRouteHarness(t *testing.T, bridgeEnabled bool, groupPlatform string, accounts []service.Account, opts ...videoRouteOptions) *videoRouteHarness {
@@ -790,8 +807,8 @@ func newVideoRouteHarness(t *testing.T, bridgeEnabled bool, groupPlatform string
 		opt.limits = &videoRouteLimits{}
 	}
 	var settings *service.SettingService
-	if opt.policy != "" {
-		settings = service.NewSettingService(&videoRouteSettings{raw: opt.policy}, cfg)
+	if opt.policy != "" || opt.groupPolicy != nil {
+		settings = service.NewSettingService(&videoRouteSettings{raw: opt.policy, groupPolicy: opt.groupPolicy}, cfg)
 	}
 	openAIGateway := service.NewOpenAIGatewayService(
 		accountRepo, nil, nil, &videoRouteUserRepo{}, nil, rateRepo, &videoRouteStickyCache{VideoReadLimitStore: opt.limits},
@@ -1206,15 +1223,102 @@ func TestGatewayVideoReadNodeAllowlist(t *testing.T) {
 	require.Equal(t, http.StatusOK, cleanup.Code, cleanup.Body.String())
 }
 
+func TestGatewayVideoReadGroupAuthorizationAndReservation(t *testing.T) {
+	const policy = `{"enabled":false,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":true,"allowed_user_ids":[901]}`
+	const disabled = `{"enabled":false,"rate_multiplier":null,"revision":1}`
+	account := newOAuthVideoTestAccount(301, 1, nil)
+	account.Extra = map[string]any{service.CodexVideoReadBridgeExtraKey: true}
+	limits := &videoRouteLimits{}
+	var group string
+	reads := 0
+	h := newVideoRouteHarness(t, true, service.PlatformOpenAI, []service.Account{account}, videoRouteOptions{
+		policy: policy, limits: limits, groupPolicy: func() string { reads++; return group },
+	})
+	h.cfg.Billing.InflightReservation.Enabled = true
+	h.cfg.Billing.InflightReservation.DefaultMaxTokens = 8192
+	h.cfg.Billing.InflightReservation.MaxInputTokens = 200000
+	h.cfg.Billing.InflightReservation.MaxOutputTokens = 128000
+	send := func(req *http.Request, want int) string {
+		t.Helper()
+		req.Header.Set("Authorization", "Bearer sk-video-alice")
+		rec := httptest.NewRecorder()
+		h.router.ServeHTTP(rec, req)
+		require.Equal(t, want, rec.Code, rec.Body.String())
+		return rec.Body.String()
+	}
+	post := func(body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		return send(req, want)
+	}
+	upload := func(want int) string {
+		t.Helper()
+		return send(buildMultipartMP4Request(t, "/v1/files", "sk-video-alice", routeTestMP4Bytes()), want)
+	}
+	id := gjson.Get(upload(http.StatusOK), "id").String()
+	require.NotEmpty(t, id)
+	require.Equal(t, 1, reads)
+	body := `{"model":"gpt-5.4","tools":[{"type":"video_read","execution":"server"}],"input":[{"role":"user","content":[{"type":"input_text","text":"Verify frames."},{"type":"input_video_reference","execution":"server","file_id":"` + id + `"}]}]}`
+
+	// An existing file, the member allowlist and an explicit account opt-in
+	// cannot override group denial, including a direct native reference.
+	group = disabled
+	require.Contains(t, upload(http.StatusNotFound), "not enabled for this group")
+	require.Contains(t, post(body, http.StatusBadRequest), "not enabled for this group")
+	require.Contains(t, post(`{"model":"gpt-5.4","input":[{"type":"input_video_reference","file_id":"file-native"}]}`, http.StatusBadRequest), "not enabled for this group")
+	group = `{"enabled":true,"revision":2}` // corrupt or incomplete billing settings fail closed
+	upload(http.StatusServiceUnavailable)
+	post(body, http.StatusServiceUnavailable)
+	require.Empty(t, h.upstream.snapshot())
+	require.Zero(t, limits.users)
+	require.Zero(t, limits.accounts)
+	before := reads
+	post(`{"model":"gpt-5.4","tools":[{"type":"function","name":"video_read"}],"input":"explain input_video_reference"}`, http.StatusOK)
+	require.Equal(t, before, reads, "plain text and client function names must not query group policy")
+
+	reserve := func(raw string) float64 {
+		t.Helper()
+		group = raw
+		before := reads
+		require.Contains(t, post(body, http.StatusOK), "video_read_call")
+		require.Equal(t, before+1, reads, "admission, scheduling and dispatch share a policy snapshot")
+		h.billingRaw.mu.Lock()
+		defer h.billingRaw.mu.Unlock()
+		return h.billingRaw.lastReserved
+	}
+	base := reserve(`{"enabled":true,"rate_multiplier":null,"revision":3}`)
+	require.Positive(t, base)
+	require.InDelta(t, 2*base, reserve(`{"enabled":true,"rate_multiplier":2,"revision":4}`), 1e-8)
+	group = disabled
+	before = reads
+	require.Contains(t, send(httptest.NewRequest(http.MethodDelete, "/v1/files/"+id, nil), http.StatusOK), "deleted")
+	require.Equal(t, before, reads, "owner cleanup must not depend on a policy lookup")
+}
+
 func TestGatewayVideoReadNodeWSIngress(t *testing.T) {
 	t.Setenv("QUYA_NODE_ID", "denied")
 	const policy = `{"enabled":true,"oauth_concurrency":1,"user_rpm":1,"user_concurrency":1,"api_key_fallback":true,"allowed_node_ids":["gateway-a"]}`
+	checkVideoReadWSRejection(t, videoRouteOptions{policy: policy}, "not enabled on this server")
+}
+
+func TestGatewayVideoReadGroupWSIngress(t *testing.T) {
+	checkVideoReadWSRejection(t, videoRouteOptions{groupPolicy: func() string {
+		return `{"enabled":false,"rate_multiplier":null,"revision":1}`
+	}}, "not enabled for this group")
+	checkVideoReadWSRejection(t, videoRouteOptions{groupPolicy: func() string {
+		return `{"enabled":true,"rate_multiplier":0,"revision":2}`
+	}}, "non-streaming HTTP POST")
+}
+
+func checkVideoReadWSRejection(t *testing.T, options videoRouteOptions, message string) {
+	t.Helper()
 	acc := newOAuthVideoTestAccount(301, 1, nil)
 	acc.Extra = map[string]any{
 		"openai_oauth_responses_websockets_v2_enabled": true,
 		"openai_oauth_responses_websockets_v2_mode":    service.OpenAIWSIngressModeHTTPBridge,
 	}
-	h := newVideoRouteHarness(t, true, service.PlatformOpenAI, []service.Account{acc}, videoRouteOptions{policy: policy})
+	h := newVideoRouteHarness(t, true, service.PlatformOpenAI, []service.Account{acc}, options)
 	h.cfg.Gateway.OpenAIWS.Enabled = true
 	h.cfg.Gateway.OpenAIWS.OAuthEnabled = true
 	h.cfg.Gateway.OpenAIWS.ResponsesWebsocketsV2 = true
@@ -1239,7 +1343,7 @@ func TestGatewayVideoReadNodeWSIngress(t *testing.T) {
 		require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.4","tools":[{"type":"video_read","execution":"server"}],"input":[{"role":"user","content":[{"type":"input_video_reference","execution":"server","file_id":"file-control"}]}]}`)))
 		_, event, err := conn.Read(ctx)
 		require.Equal(t, coderws.StatusPolicyViolation, coderws.CloseStatus(err), "%s %v", event, err)
-		require.ErrorContains(t, err, "not enabled on this server")
+		require.ErrorContains(t, err, message)
 		require.Len(t, h.upstream.snapshot(), before)
 	}
 }

@@ -761,8 +761,8 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 	}
 	pricingAt := inflightPricingAt(ctx)
 	textRate, imageRate := d.rates(ctx, apiKey, pricingAt)
-	if textRate <= 0 && imageRate <= 0 {
-		// 免费分组：不计费，也无需预留。
+	if textRate <= 0 && (imageRate <= 0 || (req.Kind == InflightEstimateToken && VideoReadGroupRate(ctx) != nil)) {
+		// 免费分组无需预留。video_read 只按推理计费，独立生图倍率不能让零费率识别被误判为无价。
 		return 0, true
 	}
 	composite := apiKey.Group != nil && apiKey.Group.Platform == PlatformComposite

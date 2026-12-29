@@ -1045,6 +1045,24 @@ export default {
         save: 'Save settings',
         run: 'Check and restore ({count})'
       },
+      videoRead: {
+        action: 'Video analysis',
+        title: 'Group video analysis (video_read)',
+        enable: 'Allow video analysis in this group',
+        accessHint: 'Gateway, server and upstream account restrictions still apply. When disabled, even allowlisted members cannot upload or analyze videos through this group.',
+        rate: 'Video analysis rate multiplier',
+        follow: 'Use group rate (currently {rate}×)',
+        followHint: 'Tracks group rate changes. Member-specific rates take precedence when set.',
+        custom: 'Set a custom multiplier',
+        customHint: 'Replaces group and member rates for video analysis requests only. Use up to 4 decimal places. Set to 0 for free access.',
+        customRequest: 'With a custom rate, video analysis requires a non-streaming HTTP POST to /v1/responses.',
+        peakHint: 'Both options retain group peak pricing. Neither affects regular chats or video generation.',
+        invalid: 'Enter a multiplier between 0 and 10000 with up to 4 decimal places.',
+        loadFailed: 'Could not load video analysis settings. Refresh to retry.',
+        saveFailed: 'Could not save video analysis settings.',
+        conflict: 'Someone else changed these settings. Refresh and review the latest values.',
+        saved: 'Video analysis settings saved for this group'
+      },
       degradeCheck: {
         action: 'Check model',
         title: 'Group downgrade checks',

@@ -1063,6 +1063,24 @@ export default {
         save: '保存恢复设置',
         run: '检测并恢复（{count}）'
       },
+      videoRead: {
+        action: '视频识别',
+        title: '分组视频识别（video_read）',
+        enable: '允许本分组使用视频识别',
+        accessHint: '开启后仍受网关、服务器和上游账号限制。关闭后，白名单会员也不能通过本分组上传或识别视频。',
+        rate: '视频识别计费倍率',
+        follow: '跟随分组费率倍数（当前 {rate}×）',
+        followHint: '分组费率变更时自动跟随。会员有专属倍率时，优先使用专属倍率。',
+        custom: '单独设置倍率',
+        customHint: '仅在视频识别请求中替代分组和会员专属倍率。最多 4 位小数，设为 0 表示免费。',
+        customRequest: '使用独立倍率时，视频识别仅支持非流式 HTTP POST /v1/responses。',
+        peakHint: '两种方式均沿用分组高峰时段设置，不影响普通对话或视频生成。',
+        invalid: '请输入 0 至 10000 之间的倍率，最多 4 位小数。',
+        loadFailed: '无法读取视频识别设置，请刷新后重试。',
+        saveFailed: '保存视频识别设置失败。',
+        conflict: '视频识别设置已被其他人修改。请刷新并核对最新设置。',
+        saved: '已保存本分组的视频识别设置'
+      },
       degradeCheck: {
         action: '降智检测',
         title: '分组降智检测',

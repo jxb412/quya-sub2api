@@ -333,6 +333,10 @@ func usageRecordContext(parent context.Context, base context.Context) context.Co
 	if requestID, _ := parent.Value(ctxkey.RequestID).(string); strings.TrimSpace(requestID) != "" {
 		base = context.WithValue(base, ctxkey.RequestID, strings.TrimSpace(requestID))
 	}
+	// Copy only the verified rate, not the staged video or request lifetime.
+	if rate := service.VideoReadGroupRate(parent); rate != nil {
+		base = service.WithVideoReadGroupRate(base, rate)
+	}
 	return base
 }
 
@@ -3482,8 +3486,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, fmt.Sprintf("response.create payload declares field %.64q more than once", field))
 		return
 	}
-	if h.rejectWSVideoNode(c, firstMessage) {
-		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, videoNodeDisabledMessage)
+	if message := h.wsVideoRejection(c, apiKey, firstMessage); message != "" {
+		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, message)
 		return
 	}
 	// Keep the client model in the frame for admission, response identity and usage.
@@ -4091,8 +4095,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					middleware2.MarkIngressRejected(c, middleware2.IngressRejectConflictingRequestFields)
 					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, fmt.Sprintf("websocket request payload declares field %.64q more than once", field), nil)
 				}
-				if h.rejectWSVideoNode(c, payload) {
-					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, videoNodeDisabledMessage, nil)
+				if message := h.wsVideoRejection(c, apiKey, payload); message != "" {
+					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, message, nil)
 				}
 				if decision := h.checkSecurityAuditStage(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIResponses, model, payload, "subsequent_turn"); decision != nil && !decision.AllowNextStage {
 					writeSecurityAuditWSError(ctx, wsConn, decision)
@@ -5829,6 +5833,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	nativeCompactionV2 := service.IsOpenAINativeCompactionV2(c)
 	upstreamModel := strings.TrimSpace(c.GetString(service.OpsUpstreamModelKey))
 	pricingAt := service.RequestPricingAtFromContext(requestCtx)
+	videoReadRate := service.VideoReadGroupRate(requestCtx)
 	apiKeyPrefix := ""
 	if apiKey != nil {
 		apiKeyPrefix = keyPrefix(apiKey.Key, 8)
@@ -5896,7 +5901,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 			})
 		}
 		if recordPolicyUsage && gwSvc != nil {
-			gwSvc.RecordCyberPolicyUsageLog(ctx, service.CyberPolicyUsageInput{
+			gwSvc.RecordCyberPolicyUsageLog(service.WithVideoReadGroupRate(ctx, videoReadRate), service.CyberPolicyUsageInput{
 				APIKey:             apiKey,
 				Account:            account,
 				Subscription:       subscription,

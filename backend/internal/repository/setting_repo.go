@@ -42,6 +42,28 @@ type settingRepository struct {
 	client *ent.Client
 }
 
+// Lock the live OpenAI group before its setting, in the same order as
+// DeleteCascade. A stale editor cannot overwrite another admin's changes.
+func (r *settingRepository) CompareAndSwapGroupVideoRead(ctx context.Context, id int64, previous *string, next string) (bool, error) {
+	const live = `WITH live AS (
+		SELECT id FROM groups WHERE id=$1 AND platform='openai' AND deleted_at IS NULL FOR SHARE
+	) `
+	query := live + `INSERT INTO settings(key,value,updated_at)
+		SELECT $2,$3,NOW() FROM live ON CONFLICT (key) DO NOTHING`
+	args := []any{id, service.GroupVideoReadSettingKey(id), next}
+	if previous != nil {
+		query = live + `UPDATE settings SET value=$3, updated_at=NOW()
+			FROM live WHERE key=$2 AND value=$4`
+		args = append(args, *previous)
+	}
+	result, err := clientFromContext(ctx, r.client).ExecContext(ctx, query, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
 func NewSettingRepository(client *ent.Client) service.SettingRepository {
 	return &settingRepository{client: client}
 }

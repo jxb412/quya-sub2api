@@ -13,13 +13,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func ProvideGroupHandler(admin service.AdminService, dashboard *service.DashboardService, capacity *service.GroupCapacityService, cfg *config.Config, degrade *service.GroupDegradeService) *GroupHandler {
+func ProvideGroupHandler(admin service.AdminService, dashboard *service.DashboardService, capacity *service.GroupCapacityService, cfg *config.Config, degrade *service.GroupDegradeService, settings *service.SettingService) *GroupHandler {
 	h := NewGroupHandlerWithConfig(admin, dashboard, capacity, cfg)
 	h.degrade = degrade
+	h.settings = settings
 	return h
 }
 
-func (h *GroupHandler) degradeID(c *gin.Context) (int64, bool) {
+func (h *GroupHandler) advancedGroupID(c *gin.Context) (int64, bool) {
 	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
 		response.Error(c, 403, "需要完整管理员权限")
 		return 0, false
@@ -36,18 +37,18 @@ func (h *GroupHandler) degradeID(c *gin.Context) (int64, bool) {
 	return id, true
 }
 
-func decodeDegradeInput(c *gin.Context, v any) bool {
-	return decodeDegradeBounded(c, v, 4096)
+func decodeGroupPolicy(c *gin.Context, v any) bool {
+	return decodeGroupPolicyBounded(c, v, 4096)
 }
 
-func decodeDegradeBounded(c *gin.Context, v any, limit int64) bool {
+func decodeGroupPolicyBounded(c *gin.Context, v any, limit int64) bool {
 	// A policy may include 50 target IDs and up to three model overrides.
 	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 	dec.DisallowUnknownFields()
 	return dec.Decode(v) == nil && dec.Decode(&struct{}{}) == io.EOF
 }
 func (h *GroupHandler) GetDegradeCheck(c *gin.Context) {
-	id, ok := h.degradeID(c)
+	id, ok := h.advancedGroupID(c)
 	if !ok {
 		return
 	}
@@ -59,7 +60,7 @@ func (h *GroupHandler) GetDegradeCheck(c *gin.Context) {
 	response.Success(c, data)
 }
 func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
-	id, ok := h.degradeID(c)
+	id, ok := h.advancedGroupID(c)
 	if !ok {
 		return
 	}
@@ -82,7 +83,7 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		ReassignGroupIDs     []int64                                `json:"reassign_group_ids"`
 		Revision             *int64                                 `json:"revision"`
 	}
-	if !decodeDegradeInput(c, &input) || input.Enabled == nil || input.Interval == nil || input.VerifyAnswer == nil || input.AutoPause == nil || input.Revision == nil {
+	if !decodeGroupPolicy(c, &input) || input.Enabled == nil || input.Interval == nil || input.VerifyAnswer == nil || input.AutoPause == nil || input.Revision == nil {
 		response.BadRequest(c, "请提交完整的分组检测策略")
 		return
 	}
@@ -106,7 +107,7 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 	response.Success(c, data)
 }
 func (h *GroupHandler) RunDegradeCheck(c *gin.Context) {
-	id, ok := h.degradeID(c)
+	id, ok := h.advancedGroupID(c)
 	if !ok {
 		return
 	}
@@ -114,7 +115,7 @@ func (h *GroupHandler) RunDegradeCheck(c *gin.Context) {
 		IncludePaused bool   `json:"include_paused"`
 		Revision      *int64 `json:"revision"`
 	}
-	if !decodeDegradeInput(c, &input) || input.Revision == nil || *input.Revision <= 0 {
+	if !decodeGroupPolicy(c, &input) || input.Revision == nil || *input.Revision <= 0 {
 		response.BadRequest(c, "请保存检测设置后再执行")
 		return
 	}

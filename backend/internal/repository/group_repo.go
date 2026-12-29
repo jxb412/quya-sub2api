@@ -226,6 +226,13 @@ func (r *groupRepository) CreateFromSource(ctx context.Context, groupIn *service
 	if err := createGroupRecord(ctx, txClient, groupIn); err != nil {
 		return err
 	}
+	if groupIn.Platform == service.PlatformOpenAI {
+		if _, err := txClient.ExecContext(ctx, `INSERT INTO settings(key,value,updated_at)
+			SELECT $2,value,NOW() FROM settings WHERE key=$1`,
+			service.GroupVideoReadSettingKey(sourceGroupID), service.GroupVideoReadSettingKey(groupIn.ID)); err != nil {
+			return fmt.Errorf("copy video_read group policy: %w", err)
+		}
+	}
 	result, err := txClient.ExecContext(
 		ctx,
 		`INSERT INTO account_groups (account_id, group_id, priority, created_at)
@@ -978,6 +985,9 @@ func (r *groupRepository) deleteCascade(ctx context.Context, id int64, requireEm
 
 	// 5. Soft-delete group itself.
 	if _, err := txClient.Group.Delete().Where(group.IDEQ(id)).Exec(ctx); err != nil {
+		return nil, err
+	}
+	if _, err := exec.ExecContext(ctx, `DELETE FROM settings WHERE key=$1`, service.GroupVideoReadSettingKey(id)); err != nil {
 		return nil, err
 	}
 	// Lock and validate the text value before using JSONB operators. A legacy

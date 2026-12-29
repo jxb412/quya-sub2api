@@ -537,6 +537,17 @@ func (s *OpenAIGatewayService) isCodexVideoReadBridgeEnabledForGroupID(ctx conte
 	return p.Enabled
 }
 
+// The node, master switch and group are prerequisites, independent of account
+// overrides and the shared pool opt-in cache. Reuse the HTTP request snapshot
+// for scheduling, retries and dispatch, including the API key fallback.
+func (s *OpenAIGatewayService) videoReadAllowedForCaller(ctx context.Context, apiKey *APIKey) bool {
+	if p := s.VideoReadPolicy(ctx); p.Configured && !p.Enabled {
+		return false
+	}
+	p, err := s.VideoReadGroupPolicy(ctx, apiKey)
+	return err == nil && p.Enabled
+}
+
 // IsCodexVideoReadBridgeEnabled evaluates account -> channel -> global precedence
 // for OpenAI server-side video_read bridging. Direct OAuth accounts inherit
 // channel/global policy when unset; API key accounts require an explicit
@@ -544,7 +555,7 @@ func (s *OpenAIGatewayService) isCodexVideoReadBridgeEnabledForGroupID(ctx conte
 // separately enabled, group-pinned pre-upload OAuth 429 fallback keeps its
 // own policy when no override is set. Explicit account vetoes win in both.
 func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabled(ctx context.Context, account *Account, apiKey *APIKey) bool {
-	if p := s.VideoReadPolicy(ctx); p.Configured && !p.Enabled {
+	if !s.videoReadAllowedForCaller(ctx, apiKey) {
 		return false
 	}
 	if account != nil {
@@ -600,10 +611,10 @@ func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabledForAPIKey(ctx contex
 	if ctx != nil && ctx.Err() != nil {
 		return false
 	}
-	if p := s.VideoReadPolicy(ctx); p.Configured && !p.Enabled {
+	if !s.videoReadAllowedForCaller(ctx, apiKey) {
 		return false
 	}
-	if s.IsCodexVideoReadBridgeEnabled(ctx, nil, apiKey) {
+	if s.isCodexVideoReadBridgeEnabledForGroupID(ctx, apiKey.GroupID) {
 		return true
 	}
 	cacheKey := openAIVideoOptInCacheKey{
@@ -686,10 +697,8 @@ func openAIVideoReadAccountBridgeVetoReason(
 	if groupID == nil && hasScope {
 		groupID = scope.groupID
 	}
-	if svc != nil {
-		if p := svc.VideoReadPolicy(ctx); p.Configured && !p.Enabled {
-			return "video_read_bridge_disabled"
-		}
+	if svc != nil && !svc.videoReadAllowedForCaller(ctx, &APIKey{GroupID: groupID}) {
+		return "video_read_bridge_disabled"
 	}
 	if svc != nil && svc.IsOpenAIOAuthRoutedToPlugin(account) {
 		return "video_read_plugin_routed"

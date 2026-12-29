@@ -350,6 +350,8 @@ func registerGroupRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		groups.POST("/:id/duplicate", h.Admin.Group.Duplicate)
 		groups.PUT("/:id", h.Admin.Group.Update)
 		groups.DELETE("/:id", h.Admin.Group.Delete)
+		groups.GET("/:id/video-read", h.Admin.Group.GetVideoRead)
+		groups.PUT("/:id/video-read", h.Admin.Group.UpdateVideoRead)
 		groups.GET("/:id/degrade-check", h.Admin.Group.GetDegradeCheck)
 		groups.PUT("/:id/degrade-check", h.Admin.Group.UpdateDegradeCheck)
 		groups.POST("/:id/degrade-check/run", h.Admin.Group.RunDegradeCheck)

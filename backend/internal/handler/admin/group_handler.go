@@ -22,6 +22,7 @@ import (
 
 // GroupHandler handles admin group management
 type GroupHandler struct {
+	settings             *service.SettingService
 	degrade              *service.GroupDegradeService
 	adminService         service.AdminService
 	dashboardService     *service.DashboardService

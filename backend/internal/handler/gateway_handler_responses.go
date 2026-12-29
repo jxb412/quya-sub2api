@@ -70,14 +70,15 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 	if h.openAIGatewayService != nil && openaivideo.MayContainVideoReference(body) {
-		if _, matched, _ := openaivideo.Reference(body); matched {
-			if !h.openAIGatewayService.VideoReadPolicy(c.Request.Context()).AllowsLocalNode() {
-				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-				h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", videoNodeDisabledMessage)
+		if _, matched, _ := openaivideo.Reference(body); matched || openaivideo.HasVideoInputReference(body) {
+			group, rejection := videoReadAccess(c, h.openAIGatewayService, apiKey)
+			if rejection != nil {
+				h.responsesErrorResponse(c, rejection.status, rejection.code, rejection.message)
 				return
 			}
-			if h.openAIGatewayService.IsCodexVideoReadBridgeEnabled(c.Request.Context(), nil, apiKey) ||
-				h.openAIGatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey) {
+			ctx := service.WithVideoReadGroupPolicy(c.Request.Context(), apiKey, group)
+			if group.RateMultiplier != nil || h.openAIGatewayService.IsCodexVideoReadBridgeEnabled(ctx, nil, apiKey) ||
+				h.openAIGatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, apiKey) {
 				h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read requires an OpenAI OAuth or video_read-enabled API key group")
 				return
 			}
