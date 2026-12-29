@@ -47,10 +47,13 @@ func (p GroupDegradePolicy) sameProbes(prev GroupDegradePolicy) bool {
 // interval preserves owned pauses; disabling and re-enabling never adopts them.
 func (d *degradeDocument) configureRecheck(old degradeDocument, now time.Time) {
 	d.LastRecheck = old.LastRecheck
-	// Editing just the pause timer must not restart the regular schedule or
-	// drop another account's pending confirmation.
+	// Changing only the pause timer or execution limits must not restart the
+	// regular schedule or drop another account's pending confirmation.
 	p, prev := d.Policy, old.Policy
-	if p.RecheckMinutes != prev.RecheckMinutes && p.Enabled && prev.Enabled && p.AutoPause && prev.AutoPause &&
+	executionChanged := p.AccountConcurrency != prev.AccountConcurrency || p.ParallelChecks != prev.ParallelChecks
+	if (p.RecheckMinutes != prev.RecheckMinutes || executionChanged) && p.Enabled && prev.Enabled &&
+		p.AutoPause == prev.AutoPause && p.EnableSyncOnReassign == prev.EnableSyncOnReassign &&
+		slices.Equal(p.ReassignGroupIDs, prev.ReassignGroupIDs) &&
 		p.IntervalMinutes == prev.IntervalMinutes && p.ConfirmRounds == prev.ConfirmRounds &&
 		p.sameProbes(prev) &&
 		(old.RunID == "" || old.Trigger == groupDegradeRecheck) {

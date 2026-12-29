@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -35,7 +36,7 @@ var (
 	ErrGroupDegradeUnavailable = infraerrors.New(503, "GROUP_DEGRADE_UNAVAILABLE", "分组检测暂不可用")
 	ErrGroupDegradeTargets     = infraerrors.BadRequest("GROUP_DEGRADE_TARGETS", "转组请勾选 1–50 个其他启用的 OpenAI 分组，不能同时自动暂停")
 	errDegradeRunning          = infraerrors.New(409, "GROUP_DEGRADE_RUNNING", "该分组正在执行检测")
-	errDegradeInvalid          = infraerrors.BadRequest("GROUP_DEGRADE_INVALID", "请检查检测模式、知识库日期复核次数（0–3）、连续失败轮次（1–10）、间隔（0–1440 分钟）与版本")
+	errDegradeInvalid          = infraerrors.BadRequest("GROUP_DEGRADE_INVALID", "请检查检测模式、账号并发数（4、8、16、32）、知识库日期复核次数（0–3）、连续失败轮次（1–10）、间隔（0–1440 分钟）与版本")
 )
 
 type GroupDegradeGuard struct {
@@ -69,6 +70,8 @@ type GroupDegradePolicy struct {
 	AnswerQuestion       string                         `json:"answer_question,omitempty"`
 	AnswerRetryOnce      bool                           `json:"answer_retry_once,omitempty"`
 	KnowledgeDateRetries int                            `json:"knowledge_date_retries,omitempty"`
+	AccountConcurrency   int                            `json:"account_concurrency,omitempty"`
+	ParallelChecks       bool                           `json:"parallel_checks,omitempty"`
 	ConfirmRounds        int                            `json:"confirm_rounds"`
 	Enabled              bool                           `json:"enabled"`
 	IntervalMinutes      int                            `json:"interval_minutes"`
@@ -296,10 +299,22 @@ func (s *GroupDegradeService) load(ctx context.Context, id int64) (degradeDocume
 	return d, &raw, nil
 }
 
+// Missing on older policies. An unsupported value must never size a worker pool.
+func (p GroupDegradePolicy) accountLimit() int {
+	switch p.AccountConcurrency {
+	case 0, 4:
+		return 4
+	case 8, 16, 32:
+		return p.AccountConcurrency
+	default:
+		return 0
+	}
+}
+
 // Keep the old wire representation for existing policies. An older server
 // must reject a new selection rather than silently run only part of it.
 func (p GroupDegradePolicy) selectedChecks() []string {
-	if !p.validProfiles() {
+	if p.accountLimit() == 0 || !p.validProfiles() {
 		return nil
 	}
 	// A conditional follow-up to a quick check is not an independent answer check.
@@ -645,44 +660,69 @@ func degradeEligible(a *Account, includePaused bool) bool {
 	return candidate.IsSchedulable()
 }
 
-// Run in sequence to respect the per-account concurrency limit. A group
-// always records one result per account, regardless of the number of checks.
+// Conditional retries remain inside their check, even in parallel mode.
+func (s *GroupDegradeService) runCheck(ctx context.Context, a *Account, p GroupDegradePolicy, key string) (groupDegradeOutcome, bool) {
+	if ctx.Err() != nil {
+		return groupProbeUnknown("cancelled"), false
+	}
+	switch key {
+	case groupCheckQuick:
+		out := s.probe(ctx, a)
+		if p.VerifyAnswer && out.verdict == groupDegradeDegraded && ctx.Err() == nil {
+			// Legacy confirmation replaces the quick verdict.
+			answer := s.verify(ctx, a, "", p.CheckProfile(groupCheckAnswer), false)
+			answer.usedWS = out.usedWS
+			return answer, true
+		}
+		return out, false
+	case groupCheckAnswer:
+		return s.verify(ctx, a, p.AnswerQuestion, p.CheckProfile(key), p.AnswerRetryOnce), true
+	case groupCheckKnowledgeDate:
+		return s.textProbe(ctx, a, key, p.CheckProfile(key), p.KnowledgeDateRetries), true
+	case groupCheckDingdong:
+		return s.textProbe(ctx, a, key, p.CheckProfile(key), 0), true
+	default:
+		return groupProbeUnknown("unknown_check"), false
+	}
+}
+
+// One account occupies one worker until every selected check has finished.
+// Keep the policy order for the verdict and messages, not completion order.
 func (s *GroupDegradeService) checkAccount(ctx context.Context, a *Account, p GroupDegradePolicy, checks []string) (groupDegradeOutcome, bool) {
-	var results []groupDegradeOutcome
-	asked := false
-	for _, key := range checks {
-		if ctx.Err() != nil {
-			return groupProbeUnknown("cancelled"), asked
+	if a == nil || len(checks) == 0 {
+		return groupProbeUnknown("invalid_check"), false
+	}
+	results := make([]groupDegradeOutcome, len(checks))
+	asked := make([]bool, len(checks))
+	if p.ParallelChecks && len(checks) > 1 {
+		ctx = context.WithValue(ctx, groupProbeBatchKey{}, &groupProbeBatch{accountID: a.ID})
+		var wg sync.WaitGroup
+		for i, key := range checks {
+			wg.Go(func() {
+				// Keep mutable account caches and top-level maps request-local.
+				local := *a
+				local.Credentials = maps.Clone(a.Credentials)
+				local.Extra = maps.Clone(a.Extra)
+				results[i], asked[i] = s.runCheck(ctx, &local, p, key)
+			})
 		}
-		var out groupDegradeOutcome
-		switch key {
-		case groupCheckQuick:
-			out = s.probe(ctx, a)
-			if p.VerifyAnswer && out.verdict == groupDegradeDegraded && ctx.Err() == nil {
-				// Legacy confirmation replaces the quick verdict.
-				answer := s.verify(ctx, a, "", p.CheckProfile(groupCheckAnswer), false)
-				answer.usedWS = out.usedWS
-				return answer, true
+		wg.Wait()
+	} else {
+		for i, key := range checks {
+			results[i], asked[i] = s.runCheck(ctx, a, p, key)
+			if ctx.Err() != nil {
+				break
 			}
-		case groupCheckAnswer:
-			asked = true
-			out = s.verify(ctx, a, p.AnswerQuestion, p.CheckProfile(key), p.AnswerRetryOnce)
-		case groupCheckKnowledgeDate, groupCheckDingdong:
-			asked = true
-			retries := 0
-			if key == groupCheckKnowledgeDate {
-				retries = p.KnowledgeDateRetries
-			}
-			out = s.textProbe(ctx, a, key, p.CheckProfile(key), retries)
-		default:
-			return groupProbeUnknown("unknown_check"), asked
 		}
-		results = append(results, out)
+	}
+	anyAsked := slices.Contains(asked, true)
+	if ctx.Err() != nil {
+		return groupProbeUnknown("cancelled"), anyAsked
 	}
 	if len(results) == 1 {
-		return results[0], asked
+		return results[0], anyAsked
 	}
-	return combinedGroupDegradeOutcome(checks, results), asked
+	return combinedGroupDegradeOutcome(checks, results), anyAsked
 }
 
 func combinedGroupDegradeOutcome(checks []string, results []groupDegradeOutcome) groupDegradeOutcome {
@@ -738,7 +778,7 @@ func (s *GroupDegradeService) check(ctx context.Context, id int64, d degradeDocu
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	workers := make(chan struct{}, 4)
+	workers := make(chan struct{}, d.Policy.accountLimit())
 loop:
 	for i := range accounts {
 		a := &accounts[i]

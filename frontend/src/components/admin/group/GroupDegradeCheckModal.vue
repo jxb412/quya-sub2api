@@ -292,9 +292,7 @@ function editablePolicy(policy?: GroupDegradeCheckPolicy): Draft {
   return {
     enabled: policy?.enabled ?? false,
     ...editableMethods(checks, {
-      answer_question: policy?.answer_question,
-      answer_retry_once: policy?.answer_retry_once,
-      knowledge_date_retries: policy?.knowledge_date_retries,
+      ...policy,
       check_profiles: mode === 'profiled' ? policy?.check_profiles : undefined
     }),
     interval_minutes: policy?.interval_minutes ?? 0,
@@ -363,7 +361,7 @@ watch(() => state.value && draft.value.action === 'reassign' ? props.group.id : 
 })
 
 const {
-  validMode, quickOnly, hasAnswer, hasKnowledgeDate, methodOptions, activeProfiles, validProfiles, matchesProfile, isDefaultProfile
+  validMode, multipleChecks, quickOnly, hasAnswer, hasKnowledgeDate, methodOptions, activeProfiles, validProfiles, matchesProfile, isDefaultProfile
 } = useDegradeMethods(draft)
 
 // Keep the old wire format whenever it can express the selection.
@@ -382,7 +380,8 @@ function methodSettings(): Pick<GroupDegradeCheckPolicy, 'mode' | keyof MethodDr
   }
   return {
     mode: quickOnly.value ? 'quick' : checks.length === 1 ? 'answer' : 'both',
-    verify_answer
+    verify_answer,
+    ...options
   }
 }
 const last = computed(() => state.value?.status.last_run)
@@ -411,6 +410,7 @@ const dirty = computed(() => {
     if (key === 'check_profiles') return activeProfiles.value.some(method => !matchesProfile(method, policy.check_profiles[method]))
     if ((key === 'answer_question' || key === 'answer_retry_once') && !hasAnswer.value) return false
     if (key === 'knowledge_date_retries' && !hasKnowledgeDate.value) return false
+    if (key === 'parallel_checks' && !multipleChecks.value) return false
     if (key === 'verify_answer' && !quickOnly.value) return false
     return policy[key] !== draft.value[key]
   })

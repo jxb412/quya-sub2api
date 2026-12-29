@@ -28,6 +28,10 @@
             <p v-if="policy.knowledge_date_retries" class="text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.groups.degradeCheck.knowledgeDateRetrySummary', { count: policy.knowledge_date_retries }) }}
             </p>
+            <p v-if="policy.checks.length > 1" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ policy.parallel_checks ? t('admin.groups.degradeCheck.parallelHint', { count: policy.checks.length })
+                : t('admin.groups.degradeCheck.serialHint') }}
+            </p>
           </template>
         </div>
         <fieldset v-else class="space-y-4" :disabled="locked">

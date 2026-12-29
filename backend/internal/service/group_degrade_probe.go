@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,7 +38,41 @@ func groupProbeUnknown(reason string) groupDegradeOutcome {
 	return groupDegradeOutcome{verdict: groupDegradeInconclusive, reason: reason, message: "本次探测结果不确定，未暂停账号", method: groupDegradeHTTP}
 }
 
+type groupProbeBatchKey struct{}
+
+// Shared only by the parallel checks of one account in one run. A failed
+// preparation is shared too: never race OAuth refreshes or proxy selection.
+type groupProbeBatch struct {
+	once          sync.Once
+	accountID     int64
+	proxy         *quyaConversationProxy
+	token, reason string
+}
+
 func (s *OpenAIGatewayService) prepareGroupProbe(ctx context.Context, account *Account) (*Account, string, string) {
+	batch, _ := ctx.Value(groupProbeBatchKey{}).(*groupProbeBatch)
+	if batch == nil || account == nil || account.ID != batch.accountID {
+		return s.resolveGroupProbe(ctx, account)
+	}
+	batch.once.Do(func() {
+		prepared, token, reason := s.resolveGroupProbe(ctx, account)
+		batch.token, batch.reason = token, reason
+		if prepared != nil {
+			batch.proxy = prepared.conversationProxy
+		}
+	})
+	if ctx.Err() != nil {
+		return nil, "", "cancelled"
+	}
+	if batch.reason != "" {
+		return nil, "", batch.reason
+	}
+	local := *account
+	local.conversationProxy = batch.proxy
+	return &local, batch.token, ""
+}
+
+func (s *OpenAIGatewayService) resolveGroupProbe(ctx context.Context, account *Account) (*Account, string, string) {
 	if s == nil || s.httpUpstream == nil || account == nil || !account.IsOpenAIOAuth() ||
 		account.IsCredentialShadow() || account.IsOpenAIAgentIdentity() || account.IsOpenAIPersonalAccessToken() {
 		return nil, "", "unsupported_account"

@@ -72,6 +72,8 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		AnswerQuestion       string                                 `json:"answer_question"`
 		AnswerRetryOnce      bool                                   `json:"answer_retry_once"`
 		KnowledgeDateRetries int                                    `json:"knowledge_date_retries"`
+		AccountConcurrency   int                                    `json:"account_concurrency"`
+		ParallelChecks       bool                                   `json:"parallel_checks"`
 		ConfirmRounds        int                                    `json:"confirm_rounds"`
 		Enabled              *bool                                  `json:"enabled"`
 		Interval             *int                                   `json:"interval_minutes"`
@@ -93,6 +95,8 @@ func (h *GroupHandler) UpdateDegradeCheck(c *gin.Context) {
 		AnswerQuestion:       input.AnswerQuestion,
 		AnswerRetryOnce:      input.AnswerRetryOnce,
 		KnowledgeDateRetries: input.KnowledgeDateRetries,
+		AccountConcurrency:   input.AccountConcurrency,
+		ParallelChecks:       input.ParallelChecks,
 		Mode:                 input.Mode, ConfirmRounds: input.ConfirmRounds, Enabled: *input.Enabled, VerifyAnswer: *input.VerifyAnswer, IntervalMinutes: *input.Interval, AutoPause: *input.AutoPause, Revision: *input.Revision,
 	})
 	if err != nil {

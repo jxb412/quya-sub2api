@@ -29,6 +29,28 @@
         {{ t('admin.groups.degradeCheck.verifyAnswer', { model: profileText('answer') }) }}
       </span>
     </label>
+    <div class="space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-900">
+      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <label class="flex items-center gap-2 font-medium">
+          {{ t('admin.groups.degradeCheck.accountConcurrency') }}
+          <select v-model.number="draft.account_concurrency" data-testid="degrade-account-concurrency"
+            class="input w-20 px-2.5 py-1.5">
+            <option v-for="n in accountConcurrencyOptions" :key="n" :value="n">{{ n }}</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-2" :class="{ 'text-gray-500 dark:text-gray-400': !multipleChecks }">
+          <input type="checkbox" data-testid="degrade-parallel-checks" class="h-4 w-4 shrink-0 rounded text-primary-600"
+            :disabled="!multipleChecks" :checked="multipleChecks && draft.parallel_checks" aria-describedby="degrade-parallel-hint"
+            @change="draft.parallel_checks = ($event.target as HTMLInputElement).checked" />
+          {{ t('admin.groups.degradeCheck.parallelChecks') }}
+        </label>
+      </div>
+      <p id="degrade-parallel-hint" class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+        {{ !multipleChecks ? t('admin.groups.degradeCheck.parallelRequiresMultiple')
+          : draft.parallel_checks ? t('admin.groups.degradeCheck.parallelHint', { count: draft.checks.length })
+          : t('admin.groups.degradeCheck.serialHint') }}
+      </p>
+    </div>
     <div v-if="activeProfiles.length" data-testid="degrade-check-profiles"
       class="space-y-3 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
       <datalist id="degrade-model-options" hidden>
@@ -119,11 +141,13 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { getModelsByPlatform } from '@/composables/useModelWhitelist'
-import { checkOrder, defaultProfiles, efforts, useDegradeMethods, type MethodDraft } from './groupDegradeMethods'
+import { accountConcurrencyOptions, checkOrder, defaultProfiles, efforts, useDegradeMethods, type MethodDraft } from './groupDegradeMethods'
 
 defineProps<{ recovery?: boolean }>()
 const draft = defineModel<MethodDraft>({ required: true })
 const { t } = useI18n()
 const suggestedModels = getModelsByPlatform('openai').filter(model => /^gpt-[56]/.test(model))
-const { validMode, quickOnly, hasAnswer, hasKnowledgeDate, activeProfiles, profileText, validModel, isDefaultProfile } = useDegradeMethods(draft)
+const {
+  validMode, multipleChecks, quickOnly, hasAnswer, hasKnowledgeDate, activeProfiles, profileText, validModel, isDefaultProfile
+} = useDegradeMethods(draft)
 </script>

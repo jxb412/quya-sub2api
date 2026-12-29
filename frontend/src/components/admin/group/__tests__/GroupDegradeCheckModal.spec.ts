@@ -20,6 +20,7 @@ vi.mock('vue-i18n', () => ({
 
 const policy = {
   enabled: true, mode: 'quick', confirm_rounds: 2,
+  account_concurrency: 4, parallel_checks: false,
   interval_minutes: 0, auto_pause: false, recheck_minutes: 0, verify_answer: false, revision: 5,
   enable_sync_on_reassign: false
 }
@@ -35,6 +36,8 @@ const minutes = '#degrade-recheck-minutes'
 const picker = '[data-testid="degrade-targets"]'
 const question = '#degrade-answer-question'
 const method = (name: string) => `input[name="degrade-mode"][value="${name}"]`
+const accountConcurrency = '[data-testid="degrade-account-concurrency"]'
+const parallelChecks = '[data-testid="degrade-parallel-checks"]'
 const verifyAnswer = '[data-testid="degrade-verify-answer"]'
 const retryOnce = '[data-testid="degrade-answer-retry-once"]'
 const dateRetry = '[data-testid="degrade-date-retry"]'
@@ -63,6 +66,58 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers() })
 
 describe('group downgrade checks', () => {
+  it('defaults legacy checks to four accounts and only runs a changed limit after saving', async () => {
+    const legacy = { ...policy, account_concurrency: undefined, parallel_checks: undefined, verify_answer: true }
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: legacy })
+    const wrapper = open()
+    await flushPromises()
+    const limit = wrapper.get<HTMLSelectElement>(accountConcurrency)
+    expect(limit.element.value).toBe('4')
+    expect(limit.findAll('option').map(option => option.text())).toEqual(['4', '8', '16', '32'])
+    expect(wrapper.get<HTMLInputElement>(parallelChecks).element.checked).toBe(false)
+    expect(wrapper.get(parallelChecks).attributes('disabled')).toBeDefined()
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await limit.setValue('8')
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    const expected = { ...policy, account_concurrency: 8, verify_answer: true }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...expected, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck).toHaveBeenCalledWith(1, expected)
+    expect(limit.element.value).toBe('8')
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+  })
+
+  it('persists parallel checks for multiple methods and clears the switch on saving just one', async () => {
+    groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, mode: 'both', account_concurrency: 0 } })
+    const wrapper = open()
+    await flushPromises()
+    const toggle = wrapper.get<HTMLInputElement>(parallelChecks)
+    expect(wrapper.get<HTMLSelectElement>(accountConcurrency).element.value).toBe('4')
+    expect(toggle.element.checked).toBe(false)
+    await toggle.setValue(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#degrade-parallel-hint').text()).toContain('parallelHint{"count":2}')
+    await wrapper.get(accountConcurrency).setValue('32')
+    const enabled = { ...policy, mode: 'both', account_concurrency: 32, parallel_checks: true }
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...enabled, revision: 6 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck).toHaveBeenCalledWith(1, enabled)
+    expect(toggle.element.checked).toBe(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(method('answer')).setValue(false)
+    expect(toggle.element.checked).toBe(false)
+    expect(toggle.attributes('disabled')).toBeDefined()
+    await wrapper.get(accountConcurrency).setValue('4')
+    groups.setGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: { ...policy, revision: 7 } })
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeCheck).toHaveBeenLastCalledWith(1, { ...policy, revision: 6 })
+    await wrapper.get(method('answer')).setValue(true)
+    expect(toggle.element.checked).toBe(false)
+  })
+
   it('keeps rechecks opt-in for legacy policies and validates separate minutes even with manual-only checks', async () => {
     const legacy = { ...policy, auto_pause: true, recheck_minutes: undefined }
     groups.getGroupDegradeCheck.mockResolvedValueOnce({ ...idle, policy: legacy })

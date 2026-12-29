@@ -29,7 +29,12 @@ export interface GroupDegradeCheckProfile {
   effort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 }
 
-export interface GroupDegradeCheckPolicy {
+interface GroupDegradeConcurrency {
+  account_concurrency?: number
+  parallel_checks?: boolean
+}
+
+export interface GroupDegradeCheckPolicy extends GroupDegradeConcurrency {
   enabled: boolean
   mode: 'quick' | 'answer' | 'both' | 'custom' | 'profiled'
   checks?: GroupDegradeCheckMethod[]
@@ -47,7 +52,7 @@ export interface GroupDegradeCheckPolicy {
   revision: number
 }
 
-export interface GroupDegradeRecoveryPolicy {
+export interface GroupDegradeRecoveryPolicy extends GroupDegradeConcurrency {
   revision: number
   checks: GroupDegradeCheckMethod[]
   answer_question?: GroupDegradeCheckPolicy['answer_question']

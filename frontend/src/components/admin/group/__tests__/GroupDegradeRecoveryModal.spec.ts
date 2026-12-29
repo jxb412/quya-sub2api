@@ -14,6 +14,7 @@ vi.mock('vue-i18n', () => ({
 
 const policy = {
   revision: 4, checks: ['quick', 'answer'], answer_question: 'bag',
+  account_concurrency: 4, parallel_checks: false,
   check_profiles: { answer: { model: 'gpt-6.3-astra', effort: 'high' } }, legacy_group_ids: [1, 3]
 }
 const old = { account_id: 12, account_name: 'legacy-user', current_group_ids: [8, 9], restore_group_ids: [1, 3], legacy: true }
@@ -45,6 +46,40 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers() })
 
 describe('manual recovery', () => {
+  it('saves batch concurrency separately and previews the selected execution mode for single-account recovery', async () => {
+    groups.getGroupDegradeRecovery.mockResolvedValueOnce({
+      ...state, policy: { ...policy, account_concurrency: undefined, parallel_checks: undefined }
+    })
+    const limit = '[data-testid="degrade-account-concurrency"]'
+    const toggle = '[data-testid="degrade-parallel-checks"]'
+    const wrapper = mountModal()
+    await flushPromises()
+    await wrapper.get('input[name="recover-account"][value="11"]').setValue(true)
+    expect(wrapper.get<HTMLSelectElement>(limit).element.value).toBe('4')
+    expect(wrapper.get<HTMLInputElement>(toggle).element.checked).toBe(false)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    await wrapper.get(limit).setValue('16')
+    await wrapper.get(toggle).setValue(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeDefined()
+    const expected = { ...policy, account_concurrency: 16, parallel_checks: true }
+    const saved = { ...state, policy: { ...expected, revision: 5 } }
+    groups.setGroupDegradeRecovery.mockResolvedValueOnce(saved)
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(groups.setGroupDegradeRecovery).toHaveBeenCalledWith(1, expected)
+    expect(wrapper.get<HTMLSelectElement>(limit).element.value).toBe('16')
+    expect(wrapper.get<HTMLInputElement>(toggle).element.checked).toBe(true)
+    expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
+    groups.getGroupDegradeRecovery.mockResolvedValueOnce(saved)
+    const single = mountModal(11)
+    await flushPromises()
+    expect(single.text()).toContain('parallelHint{"count":2}')
+    expect(single.find(limit).exists()).toBe(false)
+    expect(single.find(toggle).exists()).toBe(false)
+    await single.get(run).trigger('click')
+    expect(groups.runGroupDegradeRecovery).toHaveBeenCalledWith(1, { revision: 5, account_ids: [11] })
+  })
+
   it('saves the recovery methods separately and sends only the selected accounts with their previewed legacy memberships', async () => {
     groups.getGroupDegradeRecovery.mockResolvedValueOnce({ ...state, policy: { revision: 0, checks: ['quick'], legacy_group_ids: [1, 3] } })
     const wrapper = mountModal()
@@ -95,7 +130,10 @@ describe('manual recovery', () => {
     expect(wrapper.get(run).attributes('disabled')).toBeUndefined()
     await wrapper.get(check('answer')).setValue(false)
     expect(wrapper.find(retryOnce).exists()).toBe(false)
-    const quick = { revision: 5, checks: ['quick'], check_profiles: {}, legacy_group_ids: [1, 3] }
+    const quick = {
+      revision: 5, checks: ['quick'], check_profiles: {}, legacy_group_ids: [1, 3],
+      account_concurrency: 4, parallel_checks: false
+    }
     groups.setGroupDegradeRecovery.mockResolvedValueOnce({ ...state, policy: { ...quick, revision: 6 } })
     await wrapper.get(save).trigger('click')
     await flushPromises()
