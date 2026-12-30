@@ -21,3 +21,10 @@
 ## 验证与回退
 
 复用 settings 和现有审核配置 JSON，不新增表、迁移或缓存服务。回滚旧镜像会停止识别新策略，保留升级前配置备份；旧版编辑风控配置可能丢弃新字段。回归入口：openai_empty_response*_test.go、openai_nonstream_empty_response_test.go、openai_ws_empty_response_test.go、setting_openai_empty_response_test.go、content_moderation_quya_exclusion_scope_test.go、SettingsView.spec.ts、RiskControlView.spec.ts。旧版成功测试样本若只有空终帧则补齐文本，保留原有协议和计量断言。
+
+## 发布验证
+
+- 已推送应用 `d994b2ef65b2` 和仅含 WS 客户端成功测试样本的 `454f3ccfedc2`。运行代码与应用提交一致。[镜像构建](https://github.com/jxb412/quya-sub2api/actions/runs/52754951722) 成功，linux/amd64 `0.4.66-quya.1-ctxpool.d994b2ef65b2`，镜像摘要 `sha256:9f662a40a75f85ad8a29f19c2dec208589a67e43ff581244f7867f9a76f34798`。
+- 本机 Go unit 标签 service、handler、handler/admin、server 四包通过；管理端和语言键 82 项、vue-tsc、Vite 构建通过。覆盖 4-token 短答和空回复、拒答、工具、搜索、图片、长推理、心跳、重放限制、计费开关及 WS 多轮。
+- 测试服升级、静态界面和健康检查通过。以同一镜像在隔离网络、临时数据库和 Redis 中执行 6 次合成上游请求：带实际用量的空回复报 502 且上游只调用一次，免费与收费模式的余额和成本均符合预期；白名单内／普通／移出后审核调用为 0／1／1。风控总开关须启用，跨进程配置更新受原有异步快照刷新影响。临时容器和网络已清理，测试服复验通过。未回放客户数据。
+- 三台正式服健康、配置、数据库迁移账本和回滚镜像复核通过，已预拉并核对同一摘要。仍运行 0.4.65，未正式切换。
