@@ -33,7 +33,7 @@ func TestQuyaWSHTTPBridgeEncryptedFailurePreservesUsageAndScope(t *testing.T) {
 		{"sse bare error", sse(bare), 200, 0, 0, true},
 		{"sse measured failed", sse(bare, fmt.Sprintf(failed, `,"usage":{"input_tokens":20,"output_tokens":3}`)), 200, 20, 0, true},
 		{"sse failed image", sse(fmt.Sprintf(failed, `,"output":[{"type":"image_generation_call","id":"img_ready","status":"completed","result":"aW1hZ2U="}]`)), 200, 0, 1, true},
-		{"superseded bare error", sse(bare, `{"type":"response.completed","response":{"id":"resp_ok","status":"completed","model":"gpt-5","usage":{"input_tokens":10,"output_tokens":2},"output":[]}}`), 200, 10, 0, false},
+		{"superseded bare error", sse(bare, `{"type":"response.completed","response":{"id":"resp_ok","status":"completed","model":"gpt-5","usage":{"input_tokens":10,"output_tokens":2},"output":`+openAIWSTestTextOutput+`}}`), 200, 10, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gin.SetMode(gin.TestMode)

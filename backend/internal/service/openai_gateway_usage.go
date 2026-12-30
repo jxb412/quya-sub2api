@@ -431,10 +431,16 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 	}
 
-	// Free Fast changes only the customer charge. Keep priority TotalCost and
-	// service_tier for upstream accounting, but evaluate ActualCost once more at
-	// the Standard tier using the same channel, peak, and long-context policy.
-	if resultBillsOpenAIFastAtStandard(apiKey, billingAccount, result, serviceTier) {
+	if result.EmptyResponse && result.EmptyResponseFree {
+		// Waive only the customer charge. Keep real tokens, upstream costs,
+		// account quota and the normal request deduplication path.
+		if cost != nil {
+			cost.ActualCost = 0
+		}
+	} else if resultBillsOpenAIFastAtStandard(apiKey, billingAccount, result, serviceTier) {
+		// Free Fast changes only the customer charge. Keep priority TotalCost and
+		// service_tier for upstream accounting, but evaluate ActualCost once more at
+		// the Standard tier using the same channel, peak, and long-context policy.
 		standardCost, standardErr := s.calculateOpenAIRecordUsageCost(
 			withCapOpenAIFastTurnTierToStandard(ctx),
 			result,

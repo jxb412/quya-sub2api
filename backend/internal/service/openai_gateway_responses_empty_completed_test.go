@@ -84,8 +84,8 @@ func TestOpenAIResponsesEmptyCompletedWithOutputSucceeds(t *testing.T) {
 }
 
 // TestOpenAIResponsesEmptyCompletedWithUsageSucceeds ensures a completed event
-// carrying usage is not mistaken for a silent refusal even without output.
-func TestOpenAIResponsesEmptyCompletedWithUsageSucceeds(t *testing.T) {
+// carrying usage preserves the upstream cost without reporting success.
+func TestOpenAIResponsesEmptyCompletedWithUsageIsFree(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	upstream := &httpUpstreamRecorder{resp: &http.Response{
@@ -108,10 +108,12 @@ func TestOpenAIResponsesEmptyCompletedWithUsageSucceeds(t *testing.T) {
 	}`)
 
 	result, err := svc.Forward(context.Background(), c, account, body)
-	require.NoError(t, err)
+	require.Error(t, err)
 	require.NotNil(t, result)
-	require.NotNil(t, result.Usage)
+	require.True(t, result.EmptyResponse)
+	require.True(t, result.EmptyResponseFree)
 	require.Equal(t, 3, result.Usage.InputTokens)
+	require.Equal(t, http.StatusBadGateway, c.Writer.Status())
 }
 
 func TestOpenAIResponsesCompletedEventIsEmpty(t *testing.T) {

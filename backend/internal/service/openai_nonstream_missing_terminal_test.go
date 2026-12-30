@@ -301,9 +301,8 @@ func TestOpenAINonStreamingMissingTerminalReturnsJSONError(t *testing.T) {
 		name string
 		body string
 	}{
-		{name: "done_sentinel_only", body: "data: [DONE]\n\n"},
-		{name: "created_only", body: "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_synthetic\",\"output\":[]}}\n\n"},
 		{name: "heartbeat_only", body: ": keepalive\n\n: ping\n\n"},
+		{name: "metadata_with_partial_call", body: `data: {"type":"response.in_progress","response":{"output":[{"type":"function_call","status":"in_progress"}]}}` + "\n\n"},
 		{name: "empty_body", body: ""},
 		{name: "completed_missing_response", body: "event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n"},
 		{name: "completed_null_response", body: "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":null}\n\n"},
@@ -419,19 +418,18 @@ func TestOpenAINonStreamingMissingTerminalPreservesCompletedToolsOnly(t *testing
 	}
 }
 
-func TestOpenAINonStreamingMissingTerminalWithoutContentDoesNotBillObservedUsage(t *testing.T) {
+func TestOpenAINonStreamingMissingTerminalWithoutContentRetainsObservedUsage(t *testing.T) {
 	body := "event: response.in_progress\n" + `data: {"type":"response.in_progress","response":{"id":"resp_synthetic","status":"in_progress","usage":{"input_tokens":17,"output_tokens":3}}}` + "\n\n"
 	for _, passthrough := range []bool{false, true} {
 		result := replayNonstreamTerminalFixture(t, passthrough, "text/event-stream", body)
-		requireNonstreamIncompleteJSONError(t, result)
-		value, ok := result.context.Get(OpsUpstreamErrorDetailKey)
-		require.True(t, ok)
-		detail, ok := value.(string)
-		require.True(t, ok)
-		require.False(t, gjson.Get(detail, "output_recovered").Bool())
-		require.True(t, gjson.Get(detail, "usage_observed").Bool())
-		require.Equal(t, int64(17), gjson.Get(detail, "observed_usage.input_tokens").Int())
-		require.False(t, gjson.Get(detail, "billed_usage").Exists())
+		var empty *openAIEmptyResponseError
+		require.ErrorAs(t, result.err, &empty)
+		require.True(t, empty.free)
+		require.Equal(t, http.StatusBadGateway, result.recorder.Code)
+		require.Equal(t, "empty_response", gjson.GetBytes(result.recorder.Body.Bytes(), "error.code").String())
+		require.NotNil(t, result.usage)
+		require.Equal(t, 17, result.usage.InputTokens)
+		require.Equal(t, 3, result.usage.OutputTokens)
 	}
 }
 

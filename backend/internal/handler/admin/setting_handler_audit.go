@@ -477,6 +477,21 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.OpenAITTFTMode != after.OpenAITTFTMode {
 		changed = append(changed, "openai_ttft_mode")
 	}
+	if before.OpenAIEmptyResponseEnabled != after.OpenAIEmptyResponseEnabled {
+		changed = append(changed, service.SettingKeyOpenAIEmptyResponseEnabled)
+	}
+	if before.OpenAIEmptyResponseRetryEnabled != after.OpenAIEmptyResponseRetryEnabled {
+		changed = append(changed, service.SettingKeyOpenAIEmptyResponseRetryEnabled)
+	}
+	if before.OpenAIEmptyResponseMaxRetries != after.OpenAIEmptyResponseMaxRetries {
+		changed = append(changed, service.SettingKeyOpenAIEmptyResponseMaxRetries)
+	}
+	if before.OpenAIEmptyResponseFree != after.OpenAIEmptyResponseFree {
+		changed = append(changed, service.SettingKeyOpenAIEmptyResponseFree)
+	}
+	if before.OpenAIEmptyResponseLogEnabled != after.OpenAIEmptyResponseLogEnabled {
+		changed = append(changed, service.SettingKeyOpenAIEmptyResponseLogEnabled)
+	}
 	if before.EnableMetadataPassthrough != after.EnableMetadataPassthrough {
 		changed = append(changed, "enable_metadata_passthrough")
 	}

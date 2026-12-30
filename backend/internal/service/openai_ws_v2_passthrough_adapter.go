@@ -419,13 +419,20 @@ func (l *openAIWSPassthroughTurnLifecycle) finishTerminalWrite(succeeded bool, o
 	l.mu.Unlock()
 }
 
+type openAIWSPassthroughTurnOutput struct {
+	usageFallback *gptUsageFallback
+	emptyDetector *openAIEmptyDetector
+}
+
 type openAIWSPassthroughFirstOutputFrameConn struct {
 	inner             openaiwsv2.FrameConn
 	resolveDeadline   func(payload []byte) openAIWSPassthroughFirstOutputDeadline
 	activeReadTimeout time.Duration
 	// The client pump publishes a fresh tracker before sending response.create;
 	// only the upstream reader mutates it, before relay billing and forwarding.
-	usageFallback atomic.Pointer[gptUsageFallback]
+	newEmptyDetector func([]byte) *openAIEmptyDetector
+	turnOutput       atomic.Pointer[openAIWSPassthroughTurnOutput]
+	emptyTerminal    atomic.Pointer[openAIEmptyResponseError]
 
 	mu              sync.Mutex
 	state           openAIWSPassthroughFirstOutputDeadlineState
@@ -492,11 +499,17 @@ func (c *openAIWSPassthroughFirstOutputFrameConn) ReadFrame(ctx context.Context)
 		case result := <-readResultCh:
 			if result.err == nil {
 				c.observeUpstreamActivity(result.msgType, result.payload)
-				if tracker := c.usageFallback.Load(); tracker != nil && result.msgType == coderws.MessageText && ctx.Err() == nil {
+				if tracker := c.turnOutput.Load(); tracker != nil && result.msgType == coderws.MessageText && ctx.Err() == nil {
 					eventType := strings.TrimSpace(gjson.GetBytes(result.payload, "type").String())
-					result.payload = applyOpenAIWSUsageFallback(tracker, eventType, result.payload, nil)
+					if empty := tracker.emptyDetector.checkWSFrame(eventType, result.payload, nil); empty != nil {
+						c.emptyTerminal.Store(empty)
+						model := gjson.GetBytes(result.payload, "response.model").String()
+						result.payload = openAIWSEmptyFailedEvent(result.payload, tracker.emptyDetector.responseID, model, 0)
+					} else {
+						result.payload = applyOpenAIWSUsageFallback(tracker.usageFallback, eventType, result.payload, nil)
+					}
 					if isOpenAIWSTerminalEvent(eventType) {
-						c.usageFallback.CompareAndSwap(tracker, nil)
+						c.turnOutput.CompareAndSwap(tracker, nil)
 					}
 				}
 			}
@@ -534,13 +547,17 @@ func (c *openAIWSPassthroughFirstOutputFrameConn) WriteFrame(ctx context.Context
 	}
 	generation := uint64(0)
 	if (msgType == coderws.MessageText || msgType == coderws.MessageBinary) && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
-		c.usageFallback.Store(newGPTUsageFallback(payload, gjson.GetBytes(payload, "model").String()))
+		tracker := &openAIWSPassthroughTurnOutput{usageFallback: newGPTUsageFallback(payload, gjson.GetBytes(payload, "model").String())}
+		if c.newEmptyDetector != nil {
+			tracker.emptyDetector = c.newEmptyDetector(payload)
+		}
+		c.turnOutput.Store(tracker)
 		if msgType == coderws.MessageText {
 			generation = c.armDeadline(payload)
 		}
 	}
 	if err := c.inner.WriteFrame(ctx, msgType, payload); err != nil {
-		c.usageFallback.Store(nil)
+		c.turnOutput.Store(nil)
 		c.disarmDeadline(generation)
 		return err
 	}
@@ -1025,6 +1042,10 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		inner:             upstreamFrameConn,
 		activeReadTimeout: s.openAIWSPassthroughIdleTimeout(),
 		deadlineChanged:   make(chan struct{}, 1),
+		newEmptyDetector: func(payload []byte) *openAIEmptyDetector {
+			original, mapped := usageMeta.turnModels("")
+			return s.newOpenAIWSClientEmptyDetector(ctx, c, account, payload, original, mapped)
+		},
 		resolveDeadline: func(payload []byte) openAIWSPassthroughFirstOutputDeadline {
 			reasoningEffort := ""
 			if current := usageMeta.reasoningEffort.Load(); current != nil {
@@ -1280,7 +1301,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			if readErr != nil {
 				// The relay can drain late upstream usage after a disconnect.
 				// Keep real counters, but don't estimate while draining.
-				relayUpstreamFrameConn.usageFallback.Store(nil)
+				relayUpstreamFrameConn.turnOutput.Store(nil)
 				return msgType, payload, readErr
 			}
 			if (msgType == coderws.MessageText || msgType == coderws.MessageBinary) && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
@@ -1385,6 +1406,10 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				if encryptedFailure && (turn.TerminalEventType == "error" || turn.TerminalEventType == "response.failed") {
 					turnErr = ErrOpenAIInvalidEncryptedContent
 				}
+				if empty := relayUpstreamFrameConn.emptyTerminal.Swap(nil); empty != nil {
+					turnErr = empty
+					markOpenAIEmptyResponse(turnResult, empty)
+				}
 				encryptedFailure = false
 				if turn.TerminalEventType == "response.completed" || turn.TerminalEventType == "response.done" {
 					s.recordQuyaProxyResponse(ctx, c, account, turn.RequestID)
@@ -1400,7 +1425,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			},
 			AfterClientWrite: func(msgType coderws.MessageType, payload []byte, writeErr error) {
 				if writeErr != nil {
-					relayUpstreamFrameConn.usageFallback.Store(nil)
+					relayUpstreamFrameConn.turnOutput.Store(nil)
 				}
 				if msgType == coderws.MessageText && writeErr == nil {
 					eventType, _, _ := parseOpenAIWSEventEnvelope(payload)
@@ -1431,6 +1456,10 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				}
 				imageTracker.Observe(msgType, payload)
 				eventType, _, _ := parseOpenAIWSEventEnvelope(payload)
+				if eventType == "response.failed" && relayUpstreamFrameConn.emptyTerminal.Load() != nil {
+					// Locally generated terminal: no upstream penalty or replay.
+					return nil
+				}
 				if eventType == "response.created" {
 					failureAccountSideEffectsApplied = false
 				}

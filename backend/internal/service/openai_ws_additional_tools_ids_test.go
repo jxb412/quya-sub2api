@@ -87,7 +87,7 @@ func TestOpenAIWSHTTPBridgeCompactsAdditionalToolsIDsForOAuth(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sse := strings.Join([]string{
-				`data: {"type":"response.completed","response":{"id":"resp_ids","model":"gpt-5.5","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}`,
+				`data: {"type":"response.completed","response":{"id":"resp_ids","model":"gpt-5.5","status":"completed","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}`,
 				``,
 			}, "\n")
 			upstream := &httpUpstreamRecorder{resp: &http.Response{

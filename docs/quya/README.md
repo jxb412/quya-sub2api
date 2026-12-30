@@ -1,10 +1,11 @@
 # Quya 自有修改档案
 
-维护日期为 2026-12-29。范围是本仓库当前代码及其可核实历史。运行环境的账号、密钥、连接配置和客户对话不在这里保存。
+维护日期为 2026-12-30。范围是本仓库当前代码及其可核实历史。运行环境的账号、密钥、连接配置和客户对话不在这里保存。
 
 | 记录 | 用途 |
 | --- | --- |
 | [自定义功能索引](CUSTOMIZATIONS.md) | 汇总 Q01–Q33，按功能查找代码、维护状态和验证入口 |
+| [Q11 / Q30 空完成与用户白名单](changes/2026-12-30-empty-response.md) | Responses 按实际输出验收；本地会员跳过内容审核 |
 | [Q11 TEAM 套餐范围](changes/2026-12-28-team-plan-scope.md) | 账号风控覆盖 Business 和 Business Premium 的两个自助套餐，不扩大到 Enterprise |
 | [v0.2.33 合并与本地验证](changes/2026-12-28-upstream-v0.2.33.md) | 对照 101 个双方改动路径，记录 30 个文本冲突、71 个自动合并结果及两份 254 迁移 |
 | [Q33 个人余额提醒](changes/2026-12-26-balance-notify.md) | 用户自选阈值和已验证的收件邮箱，实际扣费使余额跌破阈值时提醒 |
@@ -19,7 +20,7 @@
 | [新修改记录模板](changes/TEMPLATE.md) | 后续每次自定义修改或官方替代都追加一条记录 |
 | [既有详细维护说明](../QUYA-CUSTOMIZATIONS.md) | 原有业务规则及专题文档入口，继续保留 |
 
-当前源码为 Quya `0.4.65-quya.1`，基于[官方 v0.2.33 合并版本](changes/2026-12-28-upstream-v0.2.33.md)（`efc24fdc0`）。上一基线为[官方 v0.2.32](changes/2026-12-22-upstream-v0.2.32.md)（`998890b2d`）。0.4.65 [多视频、参考图片与会员限额](changes/2026-12-29-video-media.md)；0.4.64 [分组视频识别与独立倍率](changes/2026-12-29-group-video-read.md)；0.4.63 [分组巡检并发设置](changes/2026-12-29-group-concurrency.md)；0.4.62 [知识库日期复核与视频节点范围](changes/2026-12-29-date-retry-video-nodes.md)；0.4.61 [答错后复核一次](changes/2026-12-29-answer-retry.md)；0.4.60 [手动检测恢复](changes/2026-12-28-group-recovery.md)；0.4.59 [按检测项选择模型与档位](changes/2026-12-28-group-check-profiles.md)；0.4.58 [账号列表降智原因](changes/2026-12-28-account-degrade-reasons.md)；0.4.57 [知识库日期 xhigh](changes/2026-12-28-knowledge-date-effort.md)；0.4.56 [固定题型与文本检测](changes/2026-12-28-group-checks.md)；0.4.55 [Q32](changes/2026-12-28-group-dual-check.md)；0.4.54 只调整 Q11 的 TEAM 范围；从 0.4.52 升级仍需核对[两份 254 迁移](REGISTER.md#数据库与文档边界)。
+当前源码为 Quya `0.4.66-quya.1`，基于[官方 v0.2.33 合并版本](changes/2026-12-28-upstream-v0.2.33.md)（`efc24fdc0`）。上一基线为[官方 v0.2.32](changes/2026-12-22-upstream-v0.2.32.md)（`998890b2d`）。0.4.65 [多视频、参考图片与会员限额](changes/2026-12-29-video-media.md)；0.4.64 [分组视频识别与独立倍率](changes/2026-12-29-group-video-read.md)；0.4.63 [分组巡检并发设置](changes/2026-12-29-group-concurrency.md)；0.4.62 [知识库日期复核与视频节点范围](changes/2026-12-29-date-retry-video-nodes.md)；0.4.61 [答错后复核一次](changes/2026-12-29-answer-retry.md)；0.4.60 [手动检测恢复](changes/2026-12-28-group-recovery.md)；0.4.59 [按检测项选择模型与档位](changes/2026-12-28-group-check-profiles.md)；0.4.58 [账号列表降智原因](changes/2026-12-28-account-degrade-reasons.md)；0.4.57 [知识库日期 xhigh](changes/2026-12-28-knowledge-date-effort.md)；0.4.56 [固定题型与文本检测](changes/2026-12-28-group-checks.md)；0.4.55 [Q32](changes/2026-12-28-group-dual-check.md)；0.4.54 只调整 Q11 的 TEAM 范围；从 0.4.52 升级仍需核对[两份 254 迁移](REGISTER.md#数据库与文档边界)。
 
 源码版本和本地验证不代表服务器已升级。按[项目约定](../../AGENTS.md)，自有修改完成后更新清单、检查、推送、构建镜像，先在测试服升级验收，再为三台正式服预拉镜像并核对回退条件。正式切换按用户指令执行。
 

@@ -902,7 +902,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if bridgeErr != nil && isOpenAIWSSessionPreempted(ctx) {
 				return errOpenAIWSSessionPreempted
 			}
-			if bridgeErr != nil && !openAIWSHTTPBridgeEncryptedTerminalDelivered(bridgeErr) {
+			if bridgeErr != nil && !openAIWSHTTPBridgeEncryptedTerminalDelivered(bridgeErr) && !openAIWSEmptyTerminalDelivered(bridgeErr) {
 				var failoverErr *UpstreamFailoverError
 				if errors.As(bridgeErr, &failoverErr) && remoteParent {
 					// A different credential cannot reconstruct the opaque upstream root.
@@ -1256,6 +1256,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 		}
 		usageFallback := newGPTUsageFallback(upstreamPayload, mappedModel)
+		emptyDetector := s.newOpenAIWSClientEmptyDetector(turnPolicyCtx, c, account, payload, originalModel, mappedModel)
 		invalidEncryptedFailure := false
 		replayUnsafe := false
 		turnResult := func(terminalEvent string, isTerminalEvent bool) *OpenAIForwardResult {
@@ -1471,6 +1472,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			imageCounter.AddSSEData(upstreamMessage)
 
 			if !clientDisconnected {
+				if empty := emptyDetector.checkWSFrame(eventType, upstreamMessage, &usage); empty != nil {
+					return writeOpenAIWSEmptyFailure(c, turnResult("response.failed", false), empty, upstreamMessage, 0, nil, writeClientMessage)
+				}
 				upstreamMessage = applyOpenAIWSUsageFallback(usageFallback, eventType, upstreamMessage, &usage)
 				if needModelReplace && len(mappedModelBytes) > 0 && openAIWSEventMayContainModel(eventType) && bytes.Contains(upstreamMessage, mappedModelBytes) {
 					upstreamMessage = replaceOpenAIWSMessageModel(upstreamMessage, mappedModel, originalModel)
@@ -2182,7 +2186,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			!hasCurrentOrReplayFunctionCallOutput(currentPayload)
 		result, relayErr := sendAndRelay(turn, sessionLease, currentPayload, currentPayloadBytes, currentOriginalModel, currentImageBillingModel, currentImageSizeTier, currentImageInputSize, currentRequestedReasoningEffort, allowPrevResponseRecovery)
 		encryptedTerminal := errors.Is(relayErr, ErrOpenAIInvalidEncryptedContent) && result != nil && result.UpstreamTerminalEvent == "response.failed"
-		if relayErr != nil && !encryptedTerminal {
+		if relayErr != nil && !encryptedTerminal && !openAIWSEmptyTerminalDelivered(relayErr) {
 			lastTurnClean = false
 			if isOpenAIWSSessionPreempted(ctx) {
 				if result != nil && hooks != nil && hooks.AfterTurn != nil {

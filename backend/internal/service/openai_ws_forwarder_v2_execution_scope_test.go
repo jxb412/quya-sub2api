@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -37,9 +38,10 @@ func TestOpenAIGatewayService_Forward_WSv2_TurnStateBoundToExecutionScope(t *tes
 		if err := conn.WriteJSON(map[string]any{
 			"type": "response.completed",
 			"response": map[string]any{
-				"id":    "resp_exec_scope_http",
-				"model": "gpt-5.1",
-				"usage": map[string]any{"input_tokens": 2, "output_tokens": 1},
+				"id":     "resp_exec_scope_http",
+				"model":  "gpt-5.1",
+				"output": json.RawMessage(openAIWSTestTextOutput),
+				"usage":  map[string]any{"input_tokens": 2, "output_tokens": 1},
 			},
 		}); err != nil {
 			t.Errorf("write response.completed failed: %v", err)
@@ -123,7 +125,7 @@ func TestOpenAIGatewayService_Forward_WSv2_ExecutionScopeUsesOriginalIdentity(t 
 	cfg.Gateway.OpenAIWS.MaxIdlePerAccount = 1
 
 	completed := func(id string) []byte {
-		return []byte(`{"type":"response.completed","response":{"id":"` + id + `","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":1}}}`)
+		return []byte(`{"type":"response.completed","response":{"id":"` + id + `","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}`)
 	}
 	captureConn := &openAIWSCaptureConn{events: [][]byte{completed("resp_a"), completed("resp_b"), completed("resp_c")}}
 	handshake := http.Header{}

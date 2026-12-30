@@ -69,7 +69,7 @@ func TestProxyOpenAIWSHTTPBridgeTurn_KeepsOutboundAndObservedServiceTiersSeparat
 	// policy. This test covers the local observer while preserving the canonical
 	// outbound priority tier independently.
 	sse := strings.Join([]string{
-		`data: {"type":"response.completed","response":{"id":"resp_tier","model":"gpt-5.5","status":"completed","service_tier":"default","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		`data: {"type":"response.completed","response":{"id":"resp_tier","model":"gpt-5.5","status":"completed","service_tier":"default","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}`,
 		``,
 	}, "\n")
 	upstream := &httpUpstreamRecorder{resp: &http.Response{
@@ -108,7 +108,7 @@ func TestProxyOpenAIWSHTTPBridgeTurn_NormalizesFastWithoutLosingObservedDefault(
 	// The client alias fast is canonicalized to priority while the local observer
 	// independently captures the upstream default declaration.
 	sse := strings.Join([]string{
-		`data: {"type":"response.completed","response":{"id":"resp_tier2","model":"gpt-5.5","status":"completed","service_tier":"default","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		`data: {"type":"response.completed","response":{"id":"resp_tier2","model":"gpt-5.5","status":"completed","service_tier":"default","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}`,
 		``,
 	}, "\n")
 	upstream := &httpUpstreamRecorder{resp: &http.Response{
@@ -895,7 +895,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnRetriesRejectedFieldBeforeClientOutput(t *te
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 			Body: io.NopCloser(strings.NewReader(
-				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_retry\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n",
+				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_retry\",\"status\":\"completed\",\"output\":" + openAIWSTestTextOutput + ",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n",
 			)),
 		},
 	}}
@@ -1171,7 +1171,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnBareErrorFollowedByCompletedUsesCompleted(t 
 		``,
 		`data: {"type":"error","error":{"code":"transient","message":"retrying"}}`,
 		``,
-		`data: {"type":"response.completed","response":{"id":"resp_recovered","status":"completed","output":[],"usage":{"input_tokens":8,"output_tokens":4}}}`,
+		`data: {"type":"response.completed","response":{"id":"resp_recovered","status":"completed","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":8,"output_tokens":4}}}`,
 		``,
 	}, "\n")
 	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}}
@@ -1465,18 +1465,18 @@ func TestProxyOpenAIWSHTTPBridgeTurnRequiresTerminalEvent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
-		name         string
-		body         string
-		wantFailover bool
-		wantWrites   int
+		name       string
+		body       string
+		wantWrites int
 	}{
-		{name: "done_without_events_fails_over", body: "data: [DONE]\n\n", wantFailover: true},
+		{name: "done_without_events_fails_without_replay", body: "data: [DONE]\n\n", wantWrites: 1},
 		{
-			name: "created_then_done_fails_over_before_semantic_output",
+			name: "created_then_done_fails_without_replay",
 			body: "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_truncated\"}}\n\n" +
 				"data: [DONE]\n\n",
-			wantFailover: true,
+			wantWrites: 2,
 		},
+		{name: "created_then_clean_eof", body: "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_truncated\"}}\n\n", wantWrites: 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1503,16 +1503,17 @@ func TestProxyOpenAIWSHTTPBridgeTurnRequiresTerminalEvent(t *testing.T) {
 				},
 			)
 
-			var failoverErr *UpstreamFailoverError
-			if tt.wantFailover {
-				require.Nil(t, result)
-				require.ErrorAs(t, err, &failoverErr)
-			} else {
-				require.NotNil(t, result)
-				require.Error(t, err)
-				require.False(t, errors.As(err, &failoverErr))
-			}
+			require.ErrorAs(t, err, new(*openAIEmptyResponseError))
+			require.NotNil(t, result)
+			require.True(t, result.EmptyResponse)
+			require.Equal(t, OpenAIUsage{}, result.Usage)
+			require.Len(t, upstream.requests, 1)
 			require.Len(t, writes, tt.wantWrites)
+			last := writes[len(writes)-1]
+			require.Equal(t, "response.failed", gjson.GetBytes(last, "type").Str)
+			require.Equal(t, "empty_response", gjson.GetBytes(last, "response.error.code").Str)
+			require.False(t, gjson.GetBytes(last, "response.usage").Exists())
+			require.Empty(t, recorder.Body.String())
 		})
 	}
 }
@@ -2399,7 +2400,7 @@ func TestOpenAIWSHTTPBridge_IdleTimeoutClosesClientSession(t *testing.T) {
 func TestProxyOpenAIWSHTTPBridgeTurn_StagesCodexFingerprint(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	run := func(account *Account) *http.Request {
-		sse := `data: {"type":"response.completed","response":{"id":"resp_fp","model":"gpt-5.5","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n\n"
+		sse := `data: {"type":"response.completed","response":{"id":"resp_fp","model":"gpt-5.5","status":"completed","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}` + "\n\n"
 		upstream := &httpUpstreamRecorder{resp: &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},

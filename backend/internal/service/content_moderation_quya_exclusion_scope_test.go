@@ -59,6 +59,58 @@ func TestQuyaContentModerationUserScope(t *testing.T) {
 	check(true)
 }
 
+func TestQuyaContentModerationExcludedUserOverridesScope(t *testing.T) {
+	cfg := defaultContentModerationModelFilterTestConfig()
+	cfg.AccountIDs = []int64{42}
+	cfg.ExcludedAccountIDs = []int64{43}
+	cfg.ModelFilter = ContentModerationModelFilter{Type: ContentModerationModelFilterInclude, Models: []string{"gpt-test"}}
+	svc, repo := newContentModerationModelFilterTestService(t, cfg)
+	ctx := t.Context()
+	in := ContentModerationCheckInput{
+		UserID: 42, Model: "gpt-test", Protocol: ContentModerationProtocolOpenAIChat,
+		Body: []byte(`{"messages":[{"role":"user","content":"SECRET-TOKEN"}]}`),
+	}
+	check := func(blocked bool) {
+		t.Helper()
+		decision, err := svc.Check(ctx, in)
+		require.NoError(t, err)
+		require.Equal(t, blocked, decision.Blocked)
+		require.False(t, decision.AccountPlanTypePending)
+	}
+	view, err := svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{ExcludedUserIDs: &[]int64{42}})
+	require.NoError(t, err)
+	require.Empty(t, view.UserIDs)
+	require.False(t, svc.ShouldDeferForAccountExclusion(ctx, in))
+	check(false)
+	in.AccountID = 42
+	require.False(t, svc.RequiresVideoFrameAudit(ctx, in))
+	check(false)
+	_, err = svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{ExcludedUserIDs: &[]int64{-1, 0}})
+	require.Error(t, err)
+	view, err = svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{UserIDs: &[]int64{42, 43}})
+	require.NoError(t, err)
+	require.Equal(t, []int64{42}, view.ExcludedUserIDs, "legacy updates must preserve the exclusion")
+	check(false)
+	svc.RecordOpenAISafetyEvent(ctx, OpenAISafetyRecordInput{UserID: 42, AccountID: 42, Model: in.Model})
+	svc.RecordCyberPolicyEvent(ctx, CyberPolicyRecordInput{UserID: 42, AccountID: 42, Model: in.Model})
+	svc.RecordImageSafetyEvent(ctx, ImageSafetyRecordInput{UserID: 42, Model: in.Model})
+	require.Empty(t, repo.snapshotLogs())
+
+	in.UserID = 43 // The excluded account ID is not a user exclusion.
+	require.True(t, svc.RequiresVideoFrameAudit(ctx, in))
+	check(true)
+	in.AccountID = 43
+	check(false)
+	view, err = svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{ExcludedUserIDs: &[]int64{}})
+	require.NoError(t, err)
+	require.Equal(t, []int64{}, view.ExcludedUserIDs)
+	require.Equal(t, []int64{42, 43}, view.UserIDs)
+	in.AccountID, in.UserID = 42, 42
+	check(true)
+	in.Model = "other-model"
+	check(false)
+}
+
 func TestQuyaOpenAISafetyScope(t *testing.T) {
 	cfg := defaultContentModerationModelFilterTestConfig()
 	cfg.Enabled = false // Evidence is independent of the pre-request moderation switch.
@@ -175,6 +227,12 @@ func TestQuyaContentModerationWorkerUsesUpdatedUserScope(t *testing.T) {
 		svc.enqueueAsync(in, cfg, ContentModerationInput{Text: "in scope"}, "account-42")
 		synctest.Wait()
 		require.Equal(t, 2, calls)
+
+		_, err = svc.UpdateConfig(t.Context(), UpdateContentModerationConfigInput{ExcludedUserIDs: &[]int64{12}})
+		require.NoError(t, err)
+		svc.enqueueAsync(in, cfg, ContentModerationInput{Text: "queued before user exclusion"}, "excluded-user")
+		synctest.Wait()
+		require.Equal(t, 2, calls, "a queued task must honor a new exclusion even for a selected user")
 	})
 }
 

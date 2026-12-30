@@ -460,6 +460,7 @@ describe('admin RiskControlView', () => {
 
     expect(updateConfig).toHaveBeenCalledWith(expect.objectContaining({
       user_ids: [],
+      excluded_user_ids: [],
       model_filter: {
         type: 'include',
         models: ['gpt-5.5', 'gpt-5.4'],
@@ -468,8 +469,10 @@ describe('admin RiskControlView', () => {
     expect(showError).not.toHaveBeenCalled()
   })
 
-  it('keeps the selected users across engine changes and clears them without changing other filters', async () => {
-    getConfig.mockResolvedValue({ ...baseConfig(), all_groups: false, group_ids: [3], user_ids: [7, 7], account_ids: [42] })
+  it('persists separate user selections and exclusions across engine changes and clears them independently', async () => {
+    getConfig.mockResolvedValue({
+      ...baseConfig(), all_groups: false, group_ids: [3], user_ids: [7, 7], excluded_user_ids: [8, 8], account_ids: [42],
+    })
     getUserById.mockRejectedValue(new Error('not found'))
     searchUsers.mockResolvedValue([{ id: 9, email: 'alice@example.com', deleted: false }])
     const wrapper = mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Toggle: true, Pagination: true, ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true } } })
@@ -478,11 +481,18 @@ describe('admin RiskControlView', () => {
     await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('#7')
+    expect(wrapper.text()).toContain('#8')
     vi.useFakeTimers()
     try {
       await wrapper.get('input[placeholder="admin.settings.openaiFastPolicy.userSearchPlaceholder"]').setValue('alice')
       await vi.advanceTimersByTimeAsync(300)
       await findButtonByText(wrapper, 'alice@example.com').trigger('click')
+      getUserById.mockResolvedValueOnce({ id: 9, email: 'alice@example.com' })
+      await wrapper.get('input[placeholder="admin.riskControl.userAllowlistSearch"]').setValue('#9')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(getUserById).toHaveBeenCalledWith(9, false)
+      await findButtonByText(wrapper, 'alice@example.com').trigger('click')
+      expect(wrapper.text()).toContain('admin.riskControl.userAllowlistOverlap')
     } finally {
       vi.useRealTimers()
     }
@@ -492,10 +502,11 @@ describe('admin RiskControlView', () => {
     await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
     await flushPromises()
     expect(updateConfig).toHaveBeenLastCalledWith(expect.objectContaining({
-      engine: 'typesafe', group_ids: [3], user_ids: [7, 9], account_ids: [42],
+      engine: 'typesafe', group_ids: [3], user_ids: [7, 9], excluded_user_ids: [8, 9], account_ids: [42],
     }))
     for (const draft of Object.values(updateConfig.mock.calls[0][0].engine_configs)) {
       expect(draft).not.toHaveProperty('user_ids')
+      expect(draft).not.toHaveProperty('excluded_user_ids')
     }
 
     getUserById.mockImplementation(async (id: number) => ({ id, email: `user${id}@example.com` }))
@@ -505,10 +516,20 @@ describe('admin RiskControlView', () => {
     expect(wrapper.text()).toContain('user9@example.com')
     await findButtonByText(wrapper, 'admin.riskControl.userScopeClear').trigger('click')
     expect(wrapper.text()).toContain('admin.riskControl.userScopeAll')
+    expect(wrapper.text()).not.toContain('admin.riskControl.userAllowlistOverlap')
+    expect(wrapper.text()).toContain('user9@example.com')
     await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
     await flushPromises()
     expect(updateConfig).toHaveBeenLastCalledWith(expect.objectContaining({
-      group_ids: [3], user_ids: [], account_ids: [42],
+      group_ids: [3], user_ids: [], excluded_user_ids: [8, 9], account_ids: [42],
+    }))
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.userAllowlistClear').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
+    await flushPromises()
+    expect(updateConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+      group_ids: [3], user_ids: [], excluded_user_ids: [], account_ids: [42],
     }))
     expect(showError).not.toHaveBeenCalled()
     wrapper.unmount()

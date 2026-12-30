@@ -439,7 +439,7 @@ func TestOpenAIResponsesHTTPPassthrough_CompositeRouteRecordsUpstreamModelAndMap
 		t.Run(tc.name, func(t *testing.T) {
 			sse := strings.Join([]string{
 				`event: response.completed`,
-				fmt.Sprintf(`data: {"type":"response.completed","response":{"id":"resp_%s","model":"%s","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":4}}}`, tc.name, tc.upstreamModel),
+				fmt.Sprintf(`data: {"type":"response.completed","response":{"id":"resp_%s","model":"%s","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":10,"output_tokens":4}}}`, tc.name, tc.upstreamModel),
 				``,
 				``,
 			}, "\n")

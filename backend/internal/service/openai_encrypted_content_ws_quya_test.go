@@ -51,7 +51,7 @@ func TestQuyaEncryptedWSRecoveryPreservesAgentHistory(t *testing.T) {
 					_ = conn.WriteJSON(map[string]any{"type": "error", "error": map[string]any{"code": "invalid_encrypted_content", "type": "invalid_request_error", "message": "Encrypted function output content could not be decrypted or decoded."}})
 					return
 				}
-				_ = conn.WriteJSON(map[string]any{"type": "response.completed", "response": map[string]any{"id": "resp_ws_recovered", "status": "completed", "usage": map[string]any{"input_tokens": 2, "output_tokens": 1}}})
+				_ = conn.WriteJSON(map[string]any{"type": "response.completed", "response": map[string]any{"id": "resp_ws_recovered", "status": "completed", "output": json.RawMessage(openAIWSTestTextOutput), "usage": map[string]any{"input_tokens": 2, "output_tokens": 1}}})
 			}))
 			defer server.Close()
 			cfg := &config.Config{}

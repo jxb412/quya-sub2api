@@ -825,6 +825,35 @@
             <div class="space-y-3 rounded-lg border border-gray-100 p-4 dark:border-dark-700">
               <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
                 <div>
+                  <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.userAllowlist') }}</h3>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.userAllowlistHint') }}</p>
+                </div>
+                <span class="inline-flex w-fit shrink-0 rounded-md bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300">
+                  {{ userAllowlistSummary }}
+                </span>
+              </div>
+              <UserSelector
+                v-model="configForm.excluded_user_ids"
+                :search-placeholder="t('admin.riskControl.userAllowlistSearch')"
+                search-by-id
+                active-only
+              />
+              <p v-if="userAllowlistOverlap" class="text-sm text-amber-700 dark:text-amber-400">
+                {{ t('admin.riskControl.userAllowlistOverlap', { count: userAllowlistOverlap }) }}
+              </p>
+              <button
+                v-if="configForm.excluded_user_ids.length"
+                type="button"
+                class="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-300 dark:hover:text-primary-200"
+                @click="configForm.excluded_user_ids = []"
+              >
+                {{ t('admin.riskControl.userAllowlistClear') }}
+              </button>
+            </div>
+
+            <div class="space-y-3 rounded-lg border border-gray-100 p-4 dark:border-dark-700">
+              <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                <div>
                   <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.accountPlanScope') }}</h3>
                   <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.accountPlanScopeHint') }}</p>
                 </div>
@@ -1489,6 +1518,7 @@ const configForm = reactive({
   all_groups: true,
   group_ids: [] as number[],
   user_ids: [] as number[],
+  excluded_user_ids: [] as number[],
   account_plan_types: [] as string[],
   account_types: [] as string[],
   account_ids: [] as number[],
@@ -1712,6 +1742,11 @@ const selectedGroupCount = computed(() => String(configForm.group_ids.length))
 const userScopeSummary = computed(() => configForm.user_ids.length
   ? t('admin.riskControl.userScopeSelected', { count: configForm.user_ids.length })
   : t('admin.riskControl.userScopeAll'))
+const userAllowlistSummary = computed(() => t('admin.riskControl.userAllowlistCount', { count: configForm.excluded_user_ids.length }))
+const userAllowlistOverlap = computed(() => {
+  const excluded = new Set(configForm.excluded_user_ids)
+  return configForm.user_ids.filter(id => excluded.has(id)).length
+})
 
 const accountPlanTypeOptions = computed(() => [
   { value: 'pro', label: t('admin.riskControl.accountPlanTypePro') },
@@ -1914,7 +1949,11 @@ const overviewItems = computed<OverviewItem[]>(() => [
     key: 'scope',
     label: t('admin.riskControl.overview.groupScope'),
     value: configForm.all_groups ? t('admin.riskControl.allGroups') : selectedGroupCount.value,
-    meta: configForm.user_ids.length ? `${userScopeSummary.value} · ${modelFilterSummary.value}` : modelFilterSummary.value,
+    meta: [
+      configForm.user_ids.length ? userScopeSummary.value : '',
+      configForm.excluded_user_ids.length ? userAllowlistSummary.value : '',
+      modelFilterSummary.value,
+    ].filter(Boolean).join(' · '),
     icon: 'users',
     iconClass: 'bg-violet-50 text-violet-600 dark:bg-violet-900/20 dark:text-violet-300',
   },
@@ -2097,6 +2136,7 @@ function applyConfig(config: ContentModerationConfig) {
   configForm.all_groups = config.all_groups
   configForm.group_ids = Array.isArray(config.group_ids) ? [...config.group_ids] : []
   configForm.user_ids = normalizeScopeIDs(config.user_ids)
+  configForm.excluded_user_ids = normalizeScopeIDs(config.excluded_user_ids)
   configForm.account_plan_types = Array.isArray(config.account_plan_types)
     ? normalizeAccountPlanTypes(config.account_plan_types)
     : []
@@ -2199,6 +2239,7 @@ async function saveConfig() {
       all_groups: configForm.all_groups,
       group_ids: configForm.all_groups ? [] : [...configForm.group_ids],
       user_ids: normalizeScopeIDs(configForm.user_ids),
+      excluded_user_ids: normalizeScopeIDs(configForm.excluded_user_ids),
       account_plan_types: normalizeAccountPlanTypes(configForm.account_plan_types),
       account_types: normalizeAccountTypes(configForm.account_types),
       account_ids: normalizeScopeIDs(configForm.account_ids),

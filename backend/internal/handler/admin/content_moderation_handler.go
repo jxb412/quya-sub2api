@@ -38,6 +38,7 @@ type contentModerationConfigRequest struct {
 	AllGroups            *bool               `json:"all_groups"`
 	GroupIDs             *[]int64            `json:"group_ids"`
 	UserIDs              *[]int64            `json:"user_ids"`
+	ExcludedUserIDs      *[]int64            `json:"excluded_user_ids"`
 	AccountPlanTypes     *[]string           `json:"account_plan_types"`
 	AccountTypes         *[]string           `json:"account_types"`
 	AccountIDs           *[]int64            `json:"account_ids"`
@@ -112,6 +113,7 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		AllGroups:                      req.AllGroups,
 		GroupIDs:                       req.GroupIDs,
 		UserIDs:                        req.UserIDs,
+		ExcludedUserIDs:                req.ExcludedUserIDs,
 		AccountPlanTypes:               req.AccountPlanTypes,
 		AccountTypes:                   req.AccountTypes,
 		AccountIDs:                     req.AccountIDs,

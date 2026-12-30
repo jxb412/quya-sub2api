@@ -18,7 +18,7 @@ import (
 func TestQuyaWSV2EncryptedFailureAccountingAndRecovery(t *testing.T) {
 	bare := `{"type":"error","error":{"code":"invalid_encrypted_content","message":"Encrypted function output content could not be decrypted or decoded."}}`
 	failed := `{"type":"response.failed","response":{"id":"resp_rejected","model":"gpt-5.3-codex","status":"failed","error":{"code":"invalid_encrypted_content","message":"bad ciphertext"}%s}}`
-	completed := `{"type":"response.completed","response":{"id":"resp_recovered","model":"gpt-5.3-codex","status":"completed","usage":{"input_tokens":10,"output_tokens":2},"output":[]}}`
+	completed := `{"type":"response.completed","response":{"id":"resp_recovered","model":"gpt-5.3-codex","status":"completed","usage":{"input_tokens":10,"output_tokens":2},"output":` + openAIWSTestTextOutput + `}}`
 	measured := fmt.Sprintf(failed, `,"usage":{"input_tokens":20,"output_tokens":3}`)
 	for _, tc := range []struct {
 		name, first string

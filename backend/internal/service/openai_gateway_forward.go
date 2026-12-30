@@ -1704,6 +1704,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPrepared(ctx context.Context, c *gin
 		if searchCount > 0 && account != nil && account.IsGrok() {
 			forwardResult.SearchCount = searchCount
 		}
+		markOpenAIEmptyResponse(forwardResult, responseErr)
 		stampOpenAIResponsesUpstreamEndpoint(c, forwardResult)
 		return forwardResult, responseErr
 	}

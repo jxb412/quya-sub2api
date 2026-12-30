@@ -183,7 +183,7 @@ func captureResponsesEffortUsage(t *testing.T, model, body, ceiling string, mode
 	upstream := newAstraProCapturedUpstream(&http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(fmt.Sprintf(`{"id":"resp_effort","model":%q,"status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":1}}`, model))),
+		Body:       io.NopCloser(strings.NewReader(fmt.Sprintf(`{"id":"resp_effort","model":%q,"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":10,"output_tokens":1}}`, model))),
 	})
 	creds := map[string]any{"api_key": "test-key"}
 	if len(modelMapping) > 0 {

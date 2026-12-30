@@ -36,7 +36,7 @@ func TestForward_OAuthWebSearchHistoryDeclaresTool(t *testing.T) {
 			if tc.lite {
 				s.c.Request.Header.Set(responsesLiteHeader, "true")
 			}
-			inner := `{"id":"resp_test","model":"gpt-5.5","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+			inner := `{"id":"resp_test","model":"gpt-5.5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
 			s.upstream.resp = &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},

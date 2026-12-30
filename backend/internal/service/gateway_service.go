@@ -872,6 +872,7 @@ type UpstreamFailoverError struct {
 	Stage                        GatewayFailureStage
 	Scope                        GatewayFailureScope
 	Reason                       GatewayFailureReason
+	EmptyResponseMaxRetries      int // Per request; applies only to OpenAIEmptyResponseReason.
 	NextAccountAction            NextAccountAction
 	ClientStatusCode             int
 	ClientMessage                string

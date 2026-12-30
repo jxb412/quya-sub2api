@@ -205,6 +205,11 @@ type SystemSettings struct {
 
 	// Gateway forwarding behavior
 	OpenAITTFTMode                         string `json:"openai_ttft_mode"`
+	OpenAIEmptyResponseEnabled             bool   `json:"openai_empty_response_enabled"`
+	OpenAIEmptyResponseRetryEnabled        bool   `json:"openai_empty_response_retry_enabled"`
+	OpenAIEmptyResponseMaxRetries          int    `json:"openai_empty_response_max_retries"`
+	OpenAIEmptyResponseFree                bool   `json:"openai_empty_response_free"`
+	OpenAIEmptyResponseLogEnabled          bool   `json:"openai_empty_response_log_enabled"`
 	EnableFingerprintUnification           bool   `json:"enable_fingerprint_unification"`
 	EnableMetadataPassthrough              bool   `json:"enable_metadata_passthrough"`
 	EnableCCHSigning                       bool   `json:"enable_cch_signing"`

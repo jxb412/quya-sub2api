@@ -175,6 +175,7 @@ type moderationCompiledScope struct {
 	excludedAccounts map[int64]struct{}
 	groupSet         map[int64]struct{}
 	userSet          map[int64]struct{}
+	excludedUsers    map[int64]struct{}
 	modelFilterType  string
 	modelSet         map[string]struct{}
 	apiKeys          []moderationCompiledAPIKey
@@ -199,6 +200,12 @@ func buildModerationCompiledScope(cfg *ContentModerationConfig) *moderationCompi
 		scope.userSet = make(map[int64]struct{}, len(cfg.UserIDs))
 		for _, id := range cfg.UserIDs {
 			scope.userSet[id] = struct{}{}
+		}
+	}
+	if len(cfg.ExcludedUserIDs) > 0 {
+		scope.excludedUsers = make(map[int64]struct{}, len(cfg.ExcludedUserIDs))
+		for _, id := range cfg.ExcludedUserIDs {
+			scope.excludedUsers[id] = struct{}{}
 		}
 	}
 	if !cfg.AllGroups && len(cfg.GroupIDs) > 0 {
@@ -261,17 +268,21 @@ func (s *contentModerationRuntimeSnapshot) isAccountExcluded(accountID int64) bo
 	return false
 }
 
-// An empty selection keeps all platform users in scope. The trusted-user
-// allowlist is evaluated separately for users who are in scope.
+// Exclude platform users before applying the positive selection. The separate
+// system-wide log-only allowlist applies only to users who remain in scope.
 func (s *contentModerationRuntimeSnapshot) includesUser(userID int64) bool {
-	if s == nil || s.config == nil || len(s.config.UserIDs) == 0 {
+	if s == nil || s.config == nil {
 		return true
 	}
 	if s.compiled != nil {
-		_, ok := s.compiled.userSet[userID]
-		return ok
+		if _, excluded := s.compiled.excludedUsers[userID]; excluded {
+			return false
+		}
+		_, selected := s.compiled.userSet[userID]
+		return len(s.config.UserIDs) == 0 || selected
 	}
-	return slices.Contains(s.config.UserIDs, userID)
+	return !slices.Contains(s.config.ExcludedUserIDs, userID) &&
+		(len(s.config.UserIDs) == 0 || slices.Contains(s.config.UserIDs, userID))
 }
 
 func (s *contentModerationRuntimeSnapshot) includesGroup(groupID *int64) bool {

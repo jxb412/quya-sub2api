@@ -153,7 +153,7 @@ func TestOpenAIZeroPromptInjection_WSHTTPBridgeInheritedTools(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	upstream := &httpUpstreamRecorder{responses: []*http.Response{}}
 	for _, id := range []string{"resp_tools_first", "resp_tools_second"} {
-		sse := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"" + id + "\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n"
+		sse := "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"" + id + "\",\"output\":" + openAIWSTestTextOutput + ",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n"
 		upstream.responses = append(upstream.responses, &http.Response{
 			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}},
 			Body: io.NopCloser(strings.NewReader(sse)),

@@ -246,6 +246,11 @@ type UpdateSettingsRequest struct {
 
 	// Gateway forwarding behavior
 	OpenAITTFTMode                         *string `json:"openai_ttft_mode"`
+	OpenAIEmptyResponseEnabled             *bool   `json:"openai_empty_response_enabled"`
+	OpenAIEmptyResponseRetryEnabled        *bool   `json:"openai_empty_response_retry_enabled"`
+	OpenAIEmptyResponseMaxRetries          *int    `json:"openai_empty_response_max_retries"`
+	OpenAIEmptyResponseFree                *bool   `json:"openai_empty_response_free"`
+	OpenAIEmptyResponseLogEnabled          *bool   `json:"openai_empty_response_log_enabled"`
 	EnableFingerprintUnification           *bool   `json:"enable_fingerprint_unification"`
 	EnableMetadataPassthrough              *bool   `json:"enable_metadata_passthrough"`
 	EnableCCHSigning                       *bool   `json:"enable_cch_signing"`
@@ -528,6 +533,22 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	}
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
+	// Never overwrite a policy changed by another admin while this client
+	// saves unrelated settings. Explicit false and zero are meaningful.
+	for _, key := range []string{
+		service.SettingKeyOpenAIEmptyResponseEnabled,
+		service.SettingKeyOpenAIEmptyResponseRetryEnabled,
+		service.SettingKeyOpenAIEmptyResponseMaxRetries,
+		service.SettingKeyOpenAIEmptyResponseFree,
+		service.SettingKeyOpenAIEmptyResponseLogEnabled,
+	} {
+		if raw, sent := sentFields[key]; !sent {
+			omitted[key] = struct{}{}
+		} else if string(raw) == "null" {
+			response.BadRequest(c, key+" cannot be null")
+			return
+		}
+	}
 
 	previousSettings, err := h.settingService.GetAllSettings(c.Request.Context())
 	if err != nil {
@@ -1778,6 +1799,11 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.OpenAITTFTMode
 		}(),
+		OpenAIEmptyResponseEnabled:      boolValueOrDefault(req.OpenAIEmptyResponseEnabled, previousSettings.OpenAIEmptyResponseEnabled),
+		OpenAIEmptyResponseRetryEnabled: boolValueOrDefault(req.OpenAIEmptyResponseRetryEnabled, previousSettings.OpenAIEmptyResponseRetryEnabled),
+		OpenAIEmptyResponseMaxRetries:   intValueOrDefault(req.OpenAIEmptyResponseMaxRetries, previousSettings.OpenAIEmptyResponseMaxRetries),
+		OpenAIEmptyResponseFree:         boolValueOrDefault(req.OpenAIEmptyResponseFree, previousSettings.OpenAIEmptyResponseFree),
+		OpenAIEmptyResponseLogEnabled:   boolValueOrDefault(req.OpenAIEmptyResponseLogEnabled, previousSettings.OpenAIEmptyResponseLogEnabled),
 		EnableMetadataPassthrough: func() bool {
 			if req.EnableMetadataPassthrough != nil {
 				return *req.EnableMetadataPassthrough
@@ -2411,6 +2437,11 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		MaxClaudeCodeVersion:                                   updatedSettings.MaxClaudeCodeVersion,
 		AllowUngroupedKeyScheduling:                            updatedSettings.AllowUngroupedKeyScheduling,
 		BackendModeEnabled:                                     updatedSettings.BackendModeEnabled,
+		OpenAIEmptyResponseEnabled:                             updatedSettings.OpenAIEmptyResponseEnabled,
+		OpenAIEmptyResponseRetryEnabled:                        updatedSettings.OpenAIEmptyResponseRetryEnabled,
+		OpenAIEmptyResponseMaxRetries:                          updatedSettings.OpenAIEmptyResponseMaxRetries,
+		OpenAIEmptyResponseFree:                                updatedSettings.OpenAIEmptyResponseFree,
+		OpenAIEmptyResponseLogEnabled:                          updatedSettings.OpenAIEmptyResponseLogEnabled,
 		EnableFingerprintUnification:                           updatedSettings.EnableFingerprintUnification,
 		EnableMetadataPassthrough:                              updatedSettings.EnableMetadataPassthrough,
 		EnableCCHSigning:                                       updatedSettings.EnableCCHSigning,

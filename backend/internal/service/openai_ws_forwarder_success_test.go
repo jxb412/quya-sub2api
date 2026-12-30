@@ -71,8 +71,9 @@ func TestOpenAIGatewayService_Forward_WSv2_SuccessAndBindSticky(t *testing.T) {
 		if err := conn.WriteJSON(map[string]any{
 			"type": "response.completed",
 			"response": map[string]any{
-				"id":    "resp_new_1",
-				"model": "gpt-5.1",
+				"id":     "resp_new_1",
+				"model":  "gpt-5.1",
+				"output": json.RawMessage(openAIWSTestTextOutput),
 				"usage": map[string]any{
 					"input_tokens":  12,
 					"output_tokens": 7,
@@ -200,9 +201,10 @@ func TestOpenAIGatewayService_Forward_WSv2_UsesPatchedBodyAfterValidationDecode(
 		if err := conn.WriteJSON(map[string]any{
 			"type": "response.completed",
 			"response": map[string]any{
-				"id":    "resp_patched_ws_1",
-				"model": "gpt-5.3-codex-spark",
-				"usage": map[string]any{"input_tokens": 1, "output_tokens": 1},
+				"id":     "resp_patched_ws_1",
+				"model":  "gpt-5.3-codex-spark",
+				"output": json.RawMessage(openAIWSTestTextOutput),
+				"usage":  map[string]any{"input_tokens": 1, "output_tokens": 1},
 			},
 		}); err != nil {
 			t.Errorf("write response.completed failed: %v", err)
@@ -652,8 +654,9 @@ func TestOpenAIGatewayService_Forward_WSv2_PoolReuseNotOneToOne(t *testing.T) {
 			if err := conn.WriteJSON(map[string]any{
 				"type": "response.completed",
 				"response": map[string]any{
-					"id":    responseID,
-					"model": "gpt-5.1",
+					"id":     responseID,
+					"model":  "gpt-5.1",
+					"output": json.RawMessage(openAIWSTestTextOutput),
 					"usage": map[string]any{
 						"input_tokens":  2,
 						"output_tokens": 1,
@@ -752,7 +755,7 @@ func TestOpenAIGatewayService_Forward_WSv2_OAuthStoreFalseByDefault(t *testing.T
 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
-			[]byte(`{"type":"response.completed","response":{"id":"resp_oauth_1","model":"gpt-5.1","usage":{"input_tokens":3,"output_tokens":2}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_oauth_1","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":3,"output_tokens":2}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -826,7 +829,7 @@ func TestOpenAIGatewayService_Forward_WSv2_OAuthSanitizesInvalidNativeToolItemID
 	cfg.Gateway.OpenAIWS.WriteTimeoutSeconds = 3
 
 	captureConn := &openAIWSCaptureConn{events: [][]byte{
-		[]byte(`{"type":"response.completed","response":{"id":"resp_oauth_tool_history","model":"gpt-5.6-sol","usage":{"input_tokens":1,"output_tokens":1}}}`),
+		[]byte(`{"type":"response.completed","response":{"id":"resp_oauth_tool_history","model":"gpt-5.6-sol","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}`),
 	}}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
 	pool := newOpenAIWSConnPool(cfg)
@@ -921,7 +924,7 @@ func TestOpenAIGatewayService_Forward_WSv2_OAuthOriginatorCompatibility(t *testi
 
 			captureConn := &openAIWSCaptureConn{
 				events: [][]byte{
-					[]byte(`{"type":"response.completed","response":{"id":"resp_oauth_originator","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":1}}}`),
+					[]byte(`{"type":"response.completed","response":{"id":"resp_oauth_originator","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}`),
 				},
 			}
 			captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -987,7 +990,7 @@ func TestOpenAIGatewayService_Forward_WSv2_OAuthHonorsAccountUserAgent(t *testin
 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
-			[]byte(`{"type":"response.completed","response":{"id":"resp_oauth_account_ua","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_oauth_account_ua","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -1053,7 +1056,7 @@ func TestOpenAIGatewayService_Forward_WSv2_HeaderSessionFallbackFromPromptCacheK
 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
-			[]byte(`{"type":"response.completed","response":{"id":"resp_prompt_cache_key","model":"gpt-5.1","usage":{"input_tokens":2,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_prompt_cache_key","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":2,"output_tokens":1}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -1121,7 +1124,7 @@ func TestOpenAIGatewayService_Forward_WSv2_CodexFingerprintHandshakeBodyParityAn
 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
-			[]byte(`{"type":"response.completed","response":{"id":"resp_ws_fingerprint","model":"gpt-5.2","usage":{"input_tokens":2,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_ws_fingerprint","model":"gpt-5.2","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":2,"output_tokens":1}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -1208,7 +1211,7 @@ func TestOpenAIGatewayService_Forward_WSv2_ResponseDoneUsageParsed(t *testing.T)
 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
-			[]byte(`{"type":"response.done","response":{"id":"resp_done_usage","model":"gpt-5.1","usage":{"input_tokens":13,"output_tokens":8,"input_tokens_details":{"cached_tokens":5},"cache_creation_input_tokens":2,"output_tokens_details":{"image_tokens":4}}}}`),
+			[]byte(`{"type":"response.done","response":{"id":"resp_done_usage","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":13,"output_tokens":8,"input_tokens_details":{"cached_tokens":5},"cache_creation_input_tokens":2,"output_tokens_details":{"image_tokens":4}}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -1343,8 +1346,9 @@ func TestOpenAIGatewayService_Forward_WSv2_TurnStateAndMetadataReplayOnReconnect
 		if err := conn.WriteJSON(map[string]any{
 			"type": "response.completed",
 			"response": map[string]any{
-				"id":    responseID,
-				"model": "gpt-5.1",
+				"id":     responseID,
+				"model":  "gpt-5.1",
+				"output": json.RawMessage(openAIWSTestTextOutput),
 				"usage": map[string]any{
 					"input_tokens":  2,
 					"output_tokens": 1,
@@ -1455,7 +1459,7 @@ func TestOpenAIGatewayService_Forward_WSv2_GeneratePrewarm(t *testing.T) {
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
 			[]byte(`{"type":"response.completed","response":{"id":"resp_prewarm_1","model":"gpt-5.1","usage":{"input_tokens":0,"output_tokens":0}}}`),
-			[]byte(`{"type":"response.completed","response":{"id":"resp_main_1","model":"gpt-5.1","usage":{"input_tokens":4,"output_tokens":2}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_main_1","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":4,"output_tokens":2}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -1567,8 +1571,8 @@ func TestOpenAIGatewayService_Forward_WSv2_TurnMetadataInPayloadOnConnReuse(t *t
 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
-			[]byte(`{"type":"response.completed","response":{"id":"resp_meta_1","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":1}}}`),
-			[]byte(`{"type":"response.completed","response":{"id":"resp_meta_2","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_meta_1","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_meta_2","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":1,"output_tokens":1}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -1661,8 +1665,9 @@ func TestOpenAIGatewayService_Forward_WSv2StoreFalseSessionConnIsolation(t *test
 			if err := conn.WriteJSON(map[string]any{
 				"type": "response.completed",
 				"response": map[string]any{
-					"id":    responseID,
-					"model": "gpt-5.1",
+					"id":     responseID,
+					"model":  "gpt-5.1",
+					"output": json.RawMessage(openAIWSTestTextOutput),
 					"usage": map[string]any{
 						"input_tokens":  1,
 						"output_tokens": 1,
@@ -1768,8 +1773,9 @@ func TestOpenAIGatewayService_Forward_WSv2StoreFalseDisableForceNewConnAllowsReu
 			if err := conn.WriteJSON(map[string]any{
 				"type": "response.completed",
 				"response": map[string]any{
-					"id":    responseID,
-					"model": "gpt-5.1",
+					"id":     responseID,
+					"model":  "gpt-5.1",
+					"output": json.RawMessage(openAIWSTestTextOutput),
 					"usage": map[string]any{
 						"input_tokens":  1,
 						"output_tokens": 1,
@@ -1870,7 +1876,7 @@ func TestOpenAIGatewayService_Forward_WSv2ReadTimeoutAppliesPerRead(t *testing.T
 		},
 		events: [][]byte{
 			[]byte(`{"type":"response.created","response":{"id":"resp_timeout_ok","model":"gpt-5.1"}}`),
-			[]byte(`{"type":"response.completed","response":{"id":"resp_timeout_ok","model":"gpt-5.1","usage":{"input_tokens":2,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_timeout_ok","model":"gpt-5.1","output":` + openAIWSTestTextOutput + `,"usage":{"input_tokens":2,"output_tokens":1}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}

@@ -158,6 +158,7 @@ type ContentModerationConfig struct {
 	AllGroups        bool     `json:"all_groups"`
 	GroupIDs         []int64  `json:"group_ids"`
 	UserIDs          []int64  `json:"user_ids"`
+	ExcludedUserIDs  []int64  `json:"excluded_user_ids,omitempty"`
 	AccountPlanTypes []string `json:"account_plan_types"`
 	// AccountTypes 按上游账号类型（oauth / setup-token / apikey）纳入风控范围，
 	// 与 account_plan_types、account_ids 是并集关系：任一命中即纳入审计。
@@ -208,6 +209,7 @@ type ContentModerationConfigView struct {
 	AllGroups                      bool                                    `json:"all_groups"`
 	GroupIDs                       []int64                                 `json:"group_ids"`
 	UserIDs                        []int64                                 `json:"user_ids"`
+	ExcludedUserIDs                []int64                                 `json:"excluded_user_ids"`
 	AccountPlanTypes               []string                                `json:"account_plan_types"`
 	AccountTypes                   []string                                `json:"account_types"`
 	AccountIDs                     []int64                                 `json:"account_ids"`
@@ -311,6 +313,7 @@ type UpdateContentModerationConfigInput struct {
 	AllGroups                      *bool                         `json:"all_groups"`
 	GroupIDs                       *[]int64                      `json:"group_ids"`
 	UserIDs                        *[]int64                      `json:"user_ids"`
+	ExcludedUserIDs                *[]int64                      `json:"excluded_user_ids"`
 	AccountPlanTypes               *[]string                     `json:"account_plan_types"`
 	AccountTypes                   *[]string                     `json:"account_types"`
 	AccountIDs                     *[]int64                      `json:"account_ids"`
@@ -873,6 +876,14 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 			}
 		}
 		cfg.UserIDs = normalizeInt64IDs(*input.UserIDs)
+	}
+	if input.ExcludedUserIDs != nil {
+		for _, id := range *input.ExcludedUserIDs {
+			if id <= 0 {
+				return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_EXCLUDED_USER", "用户白名单 ID 必须为正整数")
+			}
+		}
+		cfg.ExcludedUserIDs = normalizeInt64IDs(*input.ExcludedUserIDs)
 	}
 	if input.AccountPlanTypes != nil {
 		cfg.AccountPlanTypes = normalizeContentModerationAccountPlanTypes(*input.AccountPlanTypes)
@@ -2608,6 +2619,7 @@ func defaultContentModerationConfig() *ContentModerationConfig {
 		AllGroups:            true,
 		GroupIDs:             []int64{},
 		UserIDs:              []int64{},
+		ExcludedUserIDs:      []int64{},
 		ExcludedAccountIDs:   []int64{},
 		RecordNonHits:        false,
 		Thresholds:           ContentModerationDefaultThresholds(),
@@ -2648,6 +2660,7 @@ func cloneContentModerationConfig(cfg *ContentModerationConfig) *ContentModerati
 	clone.APIKeys = append([]string(nil), cfg.APIKeys...)
 	clone.GroupIDs = append([]int64(nil), cfg.GroupIDs...)
 	clone.UserIDs = append([]int64(nil), cfg.UserIDs...)
+	clone.ExcludedUserIDs = append([]int64(nil), cfg.ExcludedUserIDs...)
 	clone.AccountPlanTypes = append([]string(nil), cfg.AccountPlanTypes...)
 	clone.AccountTypes = append([]string(nil), cfg.AccountTypes...)
 	clone.AccountIDs = append([]int64(nil), cfg.AccountIDs...)
@@ -2740,6 +2753,7 @@ func (cfg *ContentModerationConfig) normalize() {
 	}
 	cfg.GroupIDs = normalizeInt64IDs(cfg.GroupIDs)
 	cfg.UserIDs = normalizeInt64IDs(cfg.UserIDs)
+	cfg.ExcludedUserIDs = normalizeInt64IDs(cfg.ExcludedUserIDs)
 	cfg.AccountPlanTypes = normalizeContentModerationAccountPlanTypes(cfg.AccountPlanTypes)
 	cfg.AccountTypes = normalizeContentModerationAccountTypes(cfg.AccountTypes)
 	cfg.AccountIDs = normalizeContentModerationAccountIDs(cfg.AccountIDs)
@@ -3071,6 +3085,7 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		AllGroups:                      cfg.AllGroups,
 		GroupIDs:                       append([]int64(nil), cfg.GroupIDs...),
 		UserIDs:                        append([]int64{}, cfg.UserIDs...),
+		ExcludedUserIDs:                append([]int64{}, cfg.ExcludedUserIDs...),
 		AccountPlanTypes:               append([]string(nil), cfg.AccountPlanTypes...),
 		AccountTypes:                   append([]string(nil), cfg.AccountTypes...),
 		AccountIDs:                     append([]int64(nil), cfg.AccountIDs...),

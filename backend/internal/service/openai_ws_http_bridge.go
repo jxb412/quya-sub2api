@@ -827,6 +827,10 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	clientDisconnected := false
 	officialOpenAIResponses := account != nil && account.Platform == PlatformOpenAI
 	usageFallback := newHTTPGPTUsageFallback(account, resp.StatusCode, actualModel, body)
+	var emptyDetector *openAIEmptyDetector
+	if resp.StatusCode == http.StatusOK {
+		emptyDetector = s.newOpenAIWSClientEmptyDetector(ctx, c, account, payload, originalModel, actualModel)
+	}
 	bareErrorPending := false
 	var bareErrorPayload []byte
 	var createdAtStamper responsesCreatedAtStamper
@@ -997,6 +1001,11 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		imageCounter.AddSSEData(upstreamMessage)
 
 		if !clientDisconnected {
+			if empty := emptyDetector.checkWSFrame(eventType, upstreamMessage, &usage); empty != nil {
+				invalidEncryptedFailure = false
+				invalidEncryptedTracker.clearPending()
+				return writeOpenAIWSEmptyFailure(c, resultWithUsage(), empty, upstreamMessage, createdAtStamper.Value(), pendingClientMessages, writeClientMessage)
+			}
 			upstreamMessage = applyOpenAIWSUsageFallback(usageFallback, eventType, upstreamMessage, &usage)
 		}
 		if needModelReplace && len(mappedModelBytes) > 0 && openAIWSEventMayContainModel(eventType) && strings.Contains(trimmedData, mappedModel) {
@@ -1229,8 +1238,15 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		return resultWithUsage(), streamErr
 	}
 	terminalErr := errors.New("upstream http bridge stream ended before terminal event")
+	ending := "eof"
 	if sawDone {
+		ending = "[DONE]"
 		terminalErr = errors.New("upstream http bridge stream sent [DONE] before terminal event")
+	}
+	if !clientDisconnected {
+		if empty := emptyDetector.checkWSFrame(ending, nil, &usage); empty != nil {
+			return writeOpenAIWSEmptyFailure(c, resultWithUsage(), empty, nil, createdAtStamper.Value(), pendingClientMessages, writeClientMessage)
+		}
 	}
 	if turn == 1 && !clientDisconnected && !wroteDownstream && !replayUnsafe {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, terminalErr, true)

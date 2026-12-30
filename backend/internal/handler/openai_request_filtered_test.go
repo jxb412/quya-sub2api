@@ -65,7 +65,7 @@ func TestResponsesRequestFiltered(t *testing.T) {
 					Credentials: map[string]any{"api_key": "test", "base_url": "https://" + host, "pool_mode": true, "pool_mode_retry_count": float64(2)}})
 			}
 			first := reply(400, filtered)
-			second := reply(200, `{"id":"resp_example","model":"gpt-5.1","object":"response","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`)
+			second := reply(200, `{"id":"resp_example","model":"gpt-5.1","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":1,"output_tokens":1}}`)
 			body := normal
 			switch tc.name {
 			case "different inner code":
@@ -101,7 +101,7 @@ func TestResponsesRequestFiltered(t *testing.T) {
 				first = reply(400, `{"error":{"code":"cyber_policy","message":"Request filtered"}}`)
 			case "stream":
 				body = `{"model":"gpt-5.1","input":"hello","stream":true}`
-				second = reply(200, "data: "+`{"type":"response.completed","response":{"id":"resp_example","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1}}}`+"\n\n")
+				second = reply(200, "data: "+`{"type":"response.completed","response":{"id":"resp_example","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":1,"output_tokens":1}}}`+"\n\n")
 				second.Header.Set("Content-Type", "text/event-stream")
 			}
 			upstream := newAstraProCapturedUpstream(first, second)

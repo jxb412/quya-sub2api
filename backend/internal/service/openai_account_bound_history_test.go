@@ -18,7 +18,7 @@ import (
 
 const (
 	accountBoundHistoryUpstreamBody = `{"error":{"message":"this request contains account-bound history or file references; resend a self-contained input on the original account or start a new session","type":"upstream_error"}}`
-	accountBoundHistoryOKBody       = `{"id":"resp_1","object":"response","model":"gpt-5.2","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+	accountBoundHistoryOKBody       = `{"id":"resp_1","object":"response","model":"gpt-5.2","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
 
 	accountBoundHistoryInput = `{"type":"compaction","id":"cmp_1","encrypted_content":"cipher-compaction"},` +
 		`{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"earlier"}]},` +

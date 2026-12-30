@@ -503,6 +503,14 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 		return nil, fmt.Errorf("%s must be one of: %s/%s", SettingKeyOpenAITTFTMode, OpenAITTFTModeSemantic, OpenAITTFTModeVisible)
 	}
 	updates[SettingKeyOpenAITTFTMode] = mode
+	if settings.OpenAIEmptyResponseMaxRetries < 0 || settings.OpenAIEmptyResponseMaxRetries > openAIEmptyResponseRetryLimit {
+		return nil, infraerrors.BadRequest("INVALID_OPENAI_EMPTY_RESPONSE_MAX_RETRIES", "openai_empty_response_max_retries must be an integer between 0 and 3")
+	}
+	updates[SettingKeyOpenAIEmptyResponseEnabled] = strconv.FormatBool(settings.OpenAIEmptyResponseEnabled)
+	updates[SettingKeyOpenAIEmptyResponseRetryEnabled] = strconv.FormatBool(settings.OpenAIEmptyResponseRetryEnabled)
+	updates[SettingKeyOpenAIEmptyResponseMaxRetries] = strconv.Itoa(settings.OpenAIEmptyResponseMaxRetries)
+	updates[SettingKeyOpenAIEmptyResponseFree] = strconv.FormatBool(settings.OpenAIEmptyResponseFree)
+	updates[SettingKeyOpenAIEmptyResponseLogEnabled] = strconv.FormatBool(settings.OpenAIEmptyResponseLogEnabled)
 	updates[SettingKeyEnableFingerprintUnification] = strconv.FormatBool(settings.EnableFingerprintUnification)
 	updates[SettingKeyEnableMetadataPassthrough] = strconv.FormatBool(settings.EnableMetadataPassthrough)
 	updates[SettingKeyEnableCCHSigning] = strconv.FormatBool(settings.EnableCCHSigning)
@@ -777,6 +785,13 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 	})
 	gatewayForwardingSF.Forget("gateway_forwarding")
 	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{
+		openAIEmptyResponse: &OpenAIEmptyResponsePolicy{
+			Enabled:      settings.OpenAIEmptyResponseEnabled,
+			RetryEnabled: settings.OpenAIEmptyResponseRetryEnabled,
+			MaxRetries:   settings.OpenAIEmptyResponseMaxRetries,
+			Free:         settings.OpenAIEmptyResponseFree,
+			LogEnabled:   settings.OpenAIEmptyResponseLogEnabled,
+		},
 		openAITTFTMode:                   normalizeOpenAITTFTMode(settings.OpenAITTFTMode),
 		fingerprintUnification:           settings.EnableFingerprintUnification,
 		metadataPassthrough:              settings.EnableMetadataPassthrough,

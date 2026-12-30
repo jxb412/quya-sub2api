@@ -26,7 +26,7 @@ func TestResponsesHeaderPromptCacheKey(t *testing.T) {
 		upstream := &httpUpstreamRecorder{resp: &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": {"text/event-stream"}},
-			Body:       io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
+			Body:       io.NopCloser(strings.NewReader(openAICompletedResponseSSEFixture)),
 		}}
 		svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream, toolCorrector: NewCodexToolCorrector()}
 		account := newTestOAuthAccount(1, map[string]any{"openai_oauth_passthrough": passthrough})

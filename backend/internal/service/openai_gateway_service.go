@@ -296,7 +296,11 @@ type OpenAIForwardResult struct {
 	Duration              time.Duration
 	FirstTokenMs          *int
 	ClientDisconnect      bool
-	ImageCount            int
+	// EmptyResponse is set by the Responses handler only for a confirmed empty
+	// completion. EmptyResponseFree snapshots the waiver policy for this request.
+	EmptyResponse     bool
+	EmptyResponseFree bool
+	ImageCount        int
 	// ImageCountUnmeasured 标记转发路径未对响应体做结构化生图张数统计（如原生
 	// Chat Completions 透传/回退路径），避免 BillingModeImage 误将 ImageCount==0
 	// 判定为零图免单。

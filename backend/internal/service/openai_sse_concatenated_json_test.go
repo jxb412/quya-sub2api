@@ -243,7 +243,7 @@ func TestSplitOpenAIConcatenatedJSONDocumentsRejectsPayloadOverRepairLimit(t *te
 
 func TestOpenAIWSv2StreamingBreaksConnectionWhenTerminalHasTrailingDocument(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	completed := `{"type":"response.completed","response":{"id":"resp_terminal_tail","usage":{"input_tokens":2,"output_tokens":1}}}`
+	completed := `{"type":"response.completed","response":{"id":"resp_terminal_tail","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":2,"output_tokens":1}}}`
 	tail := `{"type":"error","error":{"type":"upstream_error","message":"tail"}}`
 	captureConn := &openAIWSCaptureConn{events: [][]byte{[]byte(completed + tail)}}
 
@@ -391,7 +391,7 @@ func openAIConcatenatedJSONTestEvents(t *testing.T) (string, string, string) {
 	require.Less(t, len(prefix)+len(suffix), javascriptErrorPosition)
 	largeInProgress := prefix + strings.Repeat("x", javascriptErrorPosition-len(prefix)-len(suffix)) + suffix
 	outputItemAdded := `{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"in_progress","content":[]},"sequence_number":2}`
-	completed := `{"type":"response.completed","response":{"id":"resp_large","status":"completed","output":[],"usage":{"input_tokens":7,"output_tokens":9}},"sequence_number":3}`
+	completed := `{"type":"response.completed","response":{"id":"resp_large","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":7,"output_tokens":9}},"sequence_number":3}`
 	require.Len(t, largeInProgress, javascriptErrorPosition)
 	require.True(t, json.Valid([]byte(largeInProgress)))
 	var decoded any

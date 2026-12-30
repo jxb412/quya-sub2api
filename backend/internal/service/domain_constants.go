@@ -691,6 +691,12 @@ const (
 	SettingKeyOpenAITTFTMode = "openai_ttft_mode"
 	OpenAITTFTModeSemantic   = "semantic"
 	OpenAITTFTModeVisible    = "visible"
+
+	SettingKeyOpenAIEmptyResponseEnabled      = "openai_empty_response_enabled"
+	SettingKeyOpenAIEmptyResponseRetryEnabled = "openai_empty_response_retry_enabled"
+	SettingKeyOpenAIEmptyResponseMaxRetries   = "openai_empty_response_max_retries"
+	SettingKeyOpenAIEmptyResponseFree         = "openai_empty_response_free"
+	SettingKeyOpenAIEmptyResponseLogEnabled   = "openai_empty_response_log_enabled"
 	// SettingKeyEnableFingerprintUnification 是否统一 OAuth 账号的 X-Stainless-* 指纹头（默认 true）
 	SettingKeyEnableFingerprintUnification = "enable_fingerprint_unification"
 	// SettingKeyEnableMetadataPassthrough 是否透传客户端原始 metadata.user_id（默认 false）

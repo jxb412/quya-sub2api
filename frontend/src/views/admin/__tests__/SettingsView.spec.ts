@@ -2027,6 +2027,59 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(payload.openai_ttft_mode).toBe("semantic");
   });
 
+  it("defaults empty completion protection on without writing it from an unrelated settings save", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    for (const id of ["enabled", "retry", "free", "log"]) {
+      const toggle = wrapper.get(`[data-testid="empty-response-${id}"]`);
+      expect((toggle.element as HTMLInputElement).checked).toBe(true);
+    }
+    const limit = wrapper.get("#empty-response-max-retries");
+    expect((limit.element as HTMLSelectElement).value).toBe("1");
+    expect(limit.findAll("option").map((option) => option.attributes("value"))).toEqual(["0", "1", "2", "3"]);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    const payload = updateSettings.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(Object.keys(payload).filter((key) => key.startsWith("openai_empty_response_"))).toEqual([]);
+  });
+
+  it("keeps a zero empty completion retry budget and explicit opt-outs when toggling the policy", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      openai_empty_response_enabled: true,
+      openai_empty_response_retry_enabled: true,
+      openai_empty_response_max_retries: 3,
+      openai_empty_response_free: false,
+      openai_empty_response_log_enabled: true,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const limit = wrapper.get("#empty-response-max-retries");
+    expect((limit.element as HTMLSelectElement).value).toBe("3");
+    await limit.setValue("0");
+    await wrapper.get('[data-testid="empty-response-retry"]').setValue(false);
+    expect(wrapper.find("#empty-response-max-retries").exists()).toBe(false);
+    await wrapper.get('[data-testid="empty-response-log"]').setValue(false);
+    await wrapper.get('[data-testid="empty-response-enabled"]').setValue(false);
+    expect(wrapper.find('[data-testid="empty-response-free"]').exists()).toBe(false);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings.mock.calls.at(-1)?.[0]).toMatchObject({
+      openai_empty_response_enabled: false,
+      openai_empty_response_retry_enabled: false,
+      openai_empty_response_max_retries: 0,
+      openai_empty_response_free: false,
+      openai_empty_response_log_enabled: false,
+    });
+    await wrapper.get('[data-testid="empty-response-enabled"]').setValue(true);
+    await wrapper.get('[data-testid="empty-response-retry"]').setValue(true);
+    expect((wrapper.get("#empty-response-max-retries").element as HTMLSelectElement).value).toBe("0");
+  });
+
   it("loads fail-safe-off Ollama Cloud usage refresh settings and saves an explicit opt-in", async () => {
     const wrapper = mountView();
 

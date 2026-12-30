@@ -1473,8 +1473,9 @@ func TestOpenAIGatewayService_Forward_WSv2InvalidEncryptedContentRecoversOnce(t 
 		_ = conn.WriteJSON(map[string]any{
 			"type": "response.completed",
 			"response": map[string]any{
-				"id":    "resp_ws_invalid_encrypted_content_recover_ok",
-				"model": "gpt-5.3-codex",
+				"id":     "resp_ws_invalid_encrypted_content_recover_ok",
+				"model":  "gpt-5.3-codex",
+				"output": json.RawMessage(openAIWSTestTextOutput),
 				"usage": map[string]any{
 					"input_tokens":  1,
 					"output_tokens": 1,
@@ -1693,8 +1694,9 @@ func TestOpenAIGatewayService_Forward_WSv2InvalidEncryptedContentRecoversSingleO
 		_ = conn.WriteJSON(map[string]any{
 			"type": "response.completed",
 			"response": map[string]any{
-				"id":    "resp_ws_invalid_encrypted_content_object_ok",
-				"model": "gpt-5.3-codex",
+				"id":     "resp_ws_invalid_encrypted_content_object_ok",
+				"model":  "gpt-5.3-codex",
+				"output": json.RawMessage(openAIWSTestTextOutput),
 				"usage": map[string]any{
 					"input_tokens":  1,
 					"output_tokens": 1,
@@ -1811,8 +1813,9 @@ func TestOpenAIGatewayService_Forward_WSv2InvalidEncryptedContentKeepsPreviousRe
 		_ = conn.WriteJSON(map[string]any{
 			"type": "response.completed",
 			"response": map[string]any{
-				"id":    "resp_ws_invalid_encrypted_content_function_call_output_ok",
-				"model": "gpt-5.3-codex",
+				"id":     "resp_ws_invalid_encrypted_content_function_call_output_ok",
+				"model":  "gpt-5.3-codex",
+				"output": json.RawMessage(openAIWSTestTextOutput),
 				"usage": map[string]any{
 					"input_tokens":  1,
 					"output_tokens": 1,

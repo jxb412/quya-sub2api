@@ -1,6 +1,6 @@
 # Quya 自定义功能索引
 
-核对日期为 2026-12-29，Quya `0.4.65-quya.1` 比较基线为[官方 v0.2.33](changes/2026-12-28-upstream-v0.2.33.md)（`efc24fdc0`）。下表按 [台账](REGISTER.md) 的稳定编号列出 33 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
+核对日期为 2026-12-30，Quya `0.4.66-quya.1` 比较基线为[官方 v0.2.33](changes/2026-12-28-upstream-v0.2.33.md)（`efc24fdc0`）。下表按 [台账](REGISTER.md) 的稳定编号列出 33 项合并时需核对的行为，包括已由官方实现的部分。Q27 对应应用提交 `85d7691d453c`。各次替代、撤销、验证和发布记录见 [历史](HISTORY.md)。查看所有文件及纯格式差异可用 [净差异清单](UPSTREAM-DIFF-MANIFEST.md)。
 
 ## 请求入口与传输
 
@@ -21,7 +21,7 @@
 | 编号 | 范围 | 合并时保留的行为 | 核对入口 |
 | --- | --- | --- | --- |
 | Q10 | OAuth 限流与兜底 | 默认同号额外重试 3 次、间隔 500 毫秒。指定 502、503 及 `too many` 错误共用预算。可选同组 API Key 兜底默认关，最多两个不同账号各一次。 | [账号策略](../../backend/internal/service/openai_oauth429_policy.go) · [重试入口](../../backend/internal/handler/openai_oauth429_retry.go) · [错误范围](changes/2026-12-14-oauth-retry-messages.md) |
-| Q11 | 风控适用范围 | 指定用户留空时覆盖全部用户，与分组、模型、账号条件取交集。账号、凭据类型、套餐取并集，[TEAM 范围](changes/2026-12-28-team-plan-scope.md)仅含 team 与两个自助 Business 套餐，排除账号优先，换号和异步审核均复核。 | [账号范围](../../backend/internal/service/content_moderation_accounts.go) · [用户范围](changes/2026-12-13-moderation-users.md) |
+| Q11 | 风控适用范围 | 用户白名单优先排除本地会员；指定用户留空时覆盖其余用户，与分组、模型、账号条件取交集。账号、凭据类型、套餐取并集，[TEAM 范围](changes/2026-12-28-team-plan-scope.md)仅含 team 与两个自助 Business 套餐，排除账号优先，换号和异步审核均复核。 | [账号范围](../../backend/internal/service/content_moderation_accounts.go) · [用户范围](changes/2026-12-13-moderation-users.md) |
 | Q12 | 审核内容哈希 | 文本、图片沿用官方哈希，继续执行 Q11。旧版按 Key 或会话隔离的哈希已撤销。 | [内容审核](../../backend/internal/service/content_moderation.go) · [审核输入](../../backend/internal/securityaudit/prompt_types.go) |
 | Q13 | 工具调用 | 官方实现处理缺省索引、对象参数和 commentary。本地同步聚合保持调用与结果对应，不执行未完成的调用。 | [协议转换](../../backend/internal/pkg/apicompat/) · [聚合测试](../../backend/internal/service/openai_sync_upstream_chat_test.go) |
 | Q14 | Codex 明文上下文 | 保留 `browser_tabs`，与官方终端上下文兼容。缺少调用 ID 且同名工具有歧义时，避免错误配对。 | [上下文处理](../../backend/internal/handler/openai_page_context.go) · [回归测试](../../backend/internal/handler/openai_standalone_context_test.go) |
@@ -51,7 +51,7 @@
 | Q27 | 每位会员的模型调用频率 | 网关按会员和规则共用滚动窗口，跨分组、API Key、账号及共享 Redis 的实例。默认 `gpt-6-luna` 和 `gpt-5.6-luna` 合计 60 秒 10 次。HTTP 按请求、原生 WS 按轮计数，内部重试不重复扣，超限返回 400 并提示等待秒数。 | [网关配置](../../backend/internal/service/setting_model_request_limits.go) · [计数逻辑](../../backend/internal/service/model_request_limiter.go) · [Redis 滚动窗口](../../backend/internal/repository/model_request_counter.go) · [设置界面](../../frontend/src/components/admin/settings/ModelRequestLimitsEditor.vue) |
 | Q28 | 视频识别与 429 兜底 | [多视频、参考图片与会员限额](changes/2026-12-29-video-media.md)；[分组视频识别与独立倍率](changes/2026-12-29-group-video-read.md)；关闭优先于会员白名单，默认跟随有效费率。[可按节点限制](changes/2026-12-29-date-retry-video-nodes.md)，默认不限。识别和 API 兜底默认关闭。API Key 直连须逐账号显式启用，不能绕过独立的 429 兜底开关或本地帧审核。白名单允许指定会员在总开关关闭时使用。按会员和 OAuth 账号限制并发，会员频次按滚动 60 秒计。上传前可按策略切换，上传后不重放整段视频。 | [设置](../../frontend/src/components/admin/settings/VideoReadPolicyEditor.vue) · [并发](../../backend/internal/repository/video_read_limits.go) · [API 兜底](../../backend/internal/service/openai_video_api_fallback.go) |
 | Q29 | API Key 请求压缩 | 按账号开启 Zstd，默认关闭。明确拒绝压缩时仅本次用原文重试一次。 | [Q29 OpenAI API Key 请求压缩](changes/2026-12-18-api-key-zstd.md) |
-| Q30 | GPT 对话用量补全 | 仅成功且有输出、上游全程未报数字时估算。标准用量与计费使用一致的计数。 | [规则及回归](changes/2026-12-24-gpt-usage-fallback.md) |
+| Q30 | GPT 对话用量补全 | [空完成与用户白名单](changes/2026-12-30-empty-response.md)；仅成功且有输出、上游全程未报数字时估算。标准用量与计费使用一致的计数。 | [规则及回归](changes/2026-12-24-gpt-usage-fallback.md) |
 | [Q32](changes/2026-12-28-group-checks.md) | OpenAI 分组巡检 | [分组巡检并发设置](changes/2026-12-29-group-concurrency.md)：账号并发默认 4，可选 8、16、32；单账号多项并行默认关。快检、独立答题（随机或固定，可选[答错后复核一次](changes/2026-12-29-answer-retry.md)）、[知识库日期 xhigh](changes/2026-12-28-knowledge-date-effort.md)（可选[异常复核](changes/2026-12-29-date-retry-video-nodes.md)）和叮咚鸡可组合，快检外可[按项选择模型及档位](changes/2026-12-28-group-check-profiles.md)，连续失败后的[账号原因标记](changes/2026-12-28-account-degrade-reasons.md)、暂停或自动转组。暂停复检和转组后启用同步调用分别可选，默认关闭。 | [手动检测恢复](changes/2026-12-28-group-recovery.md) · [判断规则](changes/2026-12-24-group-degrade-check.md) · [复检恢复](changes/2026-12-25-group-recheck.md) · [转组同步调用](changes/2026-12-27-group-reassign-sync.md) |
 | Q31 | API Key Zstd 并发与统计 | 每进程默认并发 16，可设 1–32；按集群统计压缩、跳过、回退、请求体大小和耗时。 | [规则及回归](changes/2026-12-24-api-key-zstd-stats.md) |
 

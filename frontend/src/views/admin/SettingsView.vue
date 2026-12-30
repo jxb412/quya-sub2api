@@ -5402,6 +5402,90 @@
                 </p>
               </div>
 
+              <div class="space-y-4 border-b border-gray-100 pb-5 dark:border-dark-700">
+                <div class="flex items-center justify-between gap-5">
+                  <div>
+                    <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      {{ t("admin.settings.gatewayForwarding.emptyResponse") }}
+                    </h3>
+                    <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.gatewayForwarding.emptyResponseHint") }}
+                    </p>
+                  </div>
+                  <Toggle
+                    v-model="form.openai_empty_response_enabled"
+                    :aria-label="t('admin.settings.gatewayForwarding.emptyResponse')"
+                    data-testid="empty-response-enabled"
+                    @update:model-value="emptyResponseEdited = true"
+                  />
+                </div>
+                <div
+                  v-if="form.openai_empty_response_enabled"
+                  class="space-y-4 border-l-2 border-gray-100 pl-4 dark:border-dark-700"
+                >
+                  <div class="flex items-center justify-between gap-5">
+                    <div>
+                      <p class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                        {{ t("admin.settings.gatewayForwarding.emptyResponseRetry") }}
+                      </p>
+                      <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                        {{ t("admin.settings.gatewayForwarding.emptyResponseRetryHint") }}
+                      </p>
+                    </div>
+                    <Toggle
+                      v-model="form.openai_empty_response_retry_enabled"
+                      :aria-label="t('admin.settings.gatewayForwarding.emptyResponseRetry')"
+                      data-testid="empty-response-retry"
+                      @update:model-value="emptyResponseEdited = true"
+                    />
+                  </div>
+                  <div
+                    v-if="form.openai_empty_response_retry_enabled"
+                    class="flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <label for="empty-response-max-retries" class="text-sm text-gray-700 dark:text-gray-300">
+                      {{ t("admin.settings.gatewayForwarding.emptyResponseMaxRetries") }}
+                    </label>
+                    <select
+                      id="empty-response-max-retries"
+                      v-model.number="form.openai_empty_response_max_retries"
+                      class="input w-auto"
+                      @change="emptyResponseEdited = true"
+                    >
+                      <option :value="0">{{ t("admin.settings.gatewayForwarding.emptyResponseNoRetries") }}</option>
+                      <option v-for="count in 3" :key="count" :value="count">{{ count }}</option>
+                    </select>
+                  </div>
+                  <div class="flex items-center justify-between gap-5">
+                    <div>
+                      <p class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                        {{ t("admin.settings.gatewayForwarding.emptyResponseFree") }}
+                      </p>
+                      <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                        {{ t("admin.settings.gatewayForwarding.emptyResponseFreeHint") }}
+                      </p>
+                    </div>
+                    <Toggle
+                      v-model="form.openai_empty_response_free"
+                      :aria-label="t('admin.settings.gatewayForwarding.emptyResponseFree')"
+                      data-testid="empty-response-free"
+                      @update:model-value="emptyResponseEdited = true"
+                    />
+                  </div>
+                  <div class="flex items-center justify-between gap-5">
+                    <p class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      {{ t("admin.settings.gatewayForwarding.emptyResponseLog") }}
+                    </p>
+                    <Toggle
+                      v-model="form.openai_empty_response_log_enabled"
+                      :aria-label="t('admin.settings.gatewayForwarding.emptyResponseLog')"
+                      data-testid="empty-response-log"
+                      @update:model-value="emptyResponseEdited = true"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <!-- Fingerprint Unification -->
               <div class="flex items-center justify-between">
                 <div>
@@ -10071,6 +10155,11 @@ const form = reactive<SettingsForm>({
   downstream_write_timeout_seconds: 120,
   image_downstream_write_timeout_seconds: 600,
   openai_ttft_mode: "semantic",
+  openai_empty_response_enabled: true,
+  openai_empty_response_retry_enabled: true,
+  openai_empty_response_max_retries: 1,
+  openai_empty_response_free: true,
+  openai_empty_response_log_enabled: true,
   enable_fingerprint_unification: true,
   enable_metadata_passthrough: false,
   enable_cch_signing: false,
@@ -11163,6 +11252,7 @@ const claudeSyncedVersionLabel = computed(() => {
 // editing the video card should turn its displayed defaults into a master policy.
 const videoPolicyEdited = ref(false);
 const zstdConcurrencyEdited = ref(false);
+const emptyResponseEdited = ref(false);
 
 // Other tabs can save this form too. Only send a security switch if the
 // operator changed it since the last successful load or save in this view.
@@ -11187,6 +11277,7 @@ async function loadSettings() {
     const settings = await adminAPI.settings.getSettings();
     videoPolicyEdited.value = false;
     zstdConcurrencyEdited.value = false;
+    emptyResponseEdited.value = false;
     form.video_read_policy = settings.video_read_policy;
     settings.payment_load_balance_strategy =
       settings.payment_load_balance_strategy || "round-robin";
@@ -12018,6 +12109,13 @@ async function saveSettings() {
     if (zstdConcurrencyEdited.value) {
       payload.openai_api_key_zstd_concurrency = concurrency;
     }
+    if (emptyResponseEdited.value) {
+      payload.openai_empty_response_enabled = form.openai_empty_response_enabled;
+      payload.openai_empty_response_retry_enabled = form.openai_empty_response_retry_enabled;
+      payload.openai_empty_response_max_retries = form.openai_empty_response_max_retries;
+      payload.openai_empty_response_free = form.openai_empty_response_free;
+      payload.openai_empty_response_log_enabled = form.openai_empty_response_log_enabled;
+    }
 
     // 仅当 openai_fast_policy_settings 已成功从后端加载时才回写，
     // 否则省略整个字段，让后端保留既有规则（含默认值）。
@@ -12068,6 +12166,7 @@ async function saveSettings() {
     );
     videoPolicyEdited.value = false;
     zstdConcurrencyEdited.value = false;
+    emptyResponseEdited.value = false;
     for (const [key, value] of Object.entries(updated)) {
       if (key === "openai_fast_policy_settings") continue;
       if (value !== null && value !== undefined) {

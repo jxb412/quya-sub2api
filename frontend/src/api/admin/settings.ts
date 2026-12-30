@@ -688,6 +688,11 @@ export interface SystemSettings {
   video_read_node_id?: string;
   video_read_node_ids?: string[];
   openai_ttft_mode: string;
+  openai_empty_response_enabled: boolean;
+  openai_empty_response_retry_enabled: boolean;
+  openai_empty_response_max_retries: number;
+  openai_empty_response_free: boolean;
+  openai_empty_response_log_enabled: boolean;
   enable_fingerprint_unification: boolean;
   enable_metadata_passthrough: boolean;
   enable_cch_signing: boolean;
@@ -1023,6 +1028,11 @@ export interface UpdateSettingsRequest {
   model_request_limits?: ModelRequestLimit[];
   video_read_policy?: VideoReadPolicy;
   openai_ttft_mode?: string;
+  openai_empty_response_enabled?: boolean;
+  openai_empty_response_retry_enabled?: boolean;
+  openai_empty_response_max_retries?: number;
+  openai_empty_response_free?: boolean;
+  openai_empty_response_log_enabled?: boolean;
   enable_fingerprint_unification?: boolean;
   enable_metadata_passthrough?: boolean;
   enable_cch_signing?: boolean;

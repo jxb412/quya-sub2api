@@ -96,7 +96,7 @@ func astraRequestBody(model string, stream bool, mode, effort string) []byte {
 func TestForward_AstraOAuth_NonAstraLegacyStillStrips(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	s := newAstraOAuthSetup(t, false)
-	inner := `{"id":"resp_test","model":"gpt-5.6-sol","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+	inner := `{"id":"resp_test","model":"gpt-5.6-sol","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
 	s.upstream.resp = &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
@@ -144,7 +144,7 @@ func TestForward_AstraOAuth_ModeMatrix_Preserved(t *testing.T) {
 			for _, tt := range cases {
 				t.Run(tt.name+"/"+branch+"/stream="+map[bool]string{true: "true", false: "false"}[stream], func(t *testing.T) {
 					s := newAstraOAuthSetup(t, passthrough)
-					inner := `{"id":"resp_test","model":"gpt-6-astra","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+					inner := `{"id":"resp_test","model":"gpt-6-astra","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
 					s.upstream.resp = &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     http.Header{"Content-Type": []string{"text/event-stream"}},

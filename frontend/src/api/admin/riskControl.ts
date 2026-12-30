@@ -48,6 +48,7 @@ export interface ContentModerationConfig {
   all_groups: boolean
   group_ids: number[]
   user_ids?: number[]
+  excluded_user_ids?: number[]
   account_plan_types: string[]
   account_types: string[]
   account_ids: number[]
@@ -139,6 +140,7 @@ export interface UpdateContentModerationConfig {
   all_groups?: boolean
   group_ids?: number[]
   user_ids?: number[]
+  excluded_user_ids?: number[]
   account_plan_types?: string[]
   account_types?: string[]
   account_ids?: number[]

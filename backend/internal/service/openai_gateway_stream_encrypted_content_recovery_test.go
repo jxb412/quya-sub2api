@@ -56,7 +56,7 @@ func openAIStreamEncryptedRecoveryErrorEvent(code, message string) string {
 }
 
 func openAIStreamEncryptedRecoveryCompletedEvent() string {
-	return "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_7708\",\"model\":\"gpt-5\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2,\"total_tokens\":12}}}\n\n"
+	return "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_7708\",\"model\":\"gpt-5\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"OK\"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":2,\"total_tokens\":12}}}\n\n"
 }
 
 func openAIStreamEncryptedRecoveryService(responses ...*http.Response) (*OpenAIGatewayService, *httpUpstreamRecorder) {

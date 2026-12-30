@@ -46,7 +46,7 @@ func TestOpenAICacheWriteTTLRecordUsage(t *testing.T) {
 				svc.resolver = NewModelPricingResolver(svc.channelService, svc.billingService)
 				svc.cfg.Gateway.MaxLineSize = defaultMaxLineSize
 				account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
-				response := fmt.Sprintf(`{"id":"resp_ttl","object":"response","model":"gpt-6-luna","status":"completed","output":[],"usage":{"input_tokens":2402,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":2399,"cache_write_tokens_details":{"ttl_30m_tokens":%d,"ttl_12h_tokens":%d}},"output_tokens":5,"total_tokens":2407}}`, tc.short, tc.long)
+				response := fmt.Sprintf(`{"id":"resp_ttl","object":"response","model":"gpt-6-luna","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":2402,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":2399,"cache_write_tokens_details":{"ttl_30m_tokens":%d,"ttl_12h_tokens":%d}},"output_tokens":5,"total_tokens":2407}}`, tc.short, tc.long)
 				stream := strings.HasSuffix(route, "sse")
 				contentType := "application/json"
 				if stream {

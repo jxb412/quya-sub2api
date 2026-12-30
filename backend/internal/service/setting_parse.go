@@ -892,6 +892,12 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	// Gateway forwarding behavior (defaults: fingerprint=true, metadata_passthrough=false,
 	// cch_signing=false, claude_oauth_system_prompt_injection=true)
 	result.OpenAITTFTMode = normalizeOpenAITTFTMode(settings[SettingKeyOpenAITTFTMode])
+	emptyResponse := parseOpenAIEmptyResponsePolicy(settings)
+	result.OpenAIEmptyResponseEnabled = emptyResponse.Enabled
+	result.OpenAIEmptyResponseRetryEnabled = emptyResponse.RetryEnabled
+	result.OpenAIEmptyResponseMaxRetries = emptyResponse.MaxRetries
+	result.OpenAIEmptyResponseFree = emptyResponse.Free
+	result.OpenAIEmptyResponseLogEnabled = emptyResponse.LogEnabled
 	if v, ok := settings[SettingKeyEnableFingerprintUnification]; ok && v != "" {
 		result.EnableFingerprintUnification = v == "true"
 	} else {

@@ -57,7 +57,7 @@ func TestOpenAIPlaceholderTools(t *testing.T) {
 			require.Equal(t, "none", gjson.GetBytes(body, "tool_choice").Str)
 		}
 		t.Run("HTTP/"+account.Type, func(t *testing.T) {
-			const done = `{"type":"response.completed","response":{"id":"resp","model":"gpt-5.4","status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":1}}}`
+			const done = `{"type":"response.completed","response":{"id":"resp","model":"gpt-5.4","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":2,"output_tokens":1}}}`
 			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: " + done + "\n\n"))}}
 			svc := &OpenAIGatewayService{cfg: structuredInputRetryTestConfig(), httpUpstream: upstream}
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())

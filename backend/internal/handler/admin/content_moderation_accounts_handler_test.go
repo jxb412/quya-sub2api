@@ -122,6 +122,7 @@ func TestContentModerationHandler_ExcludedAccountsConfigAndSearch(t *testing.T) 
 		"account_types":        []string{"apikey"},
 		"account_ids":          []int64{35},
 		"user_ids":             []int64{52, 12, 52},
+		"excluded_user_ids":    []int64{52, 15, 52},
 	})
 	require.NoError(t, err)
 	recUpdate := httptest.NewRecorder()
@@ -143,8 +144,10 @@ func TestContentModerationHandler_ExcludedAccountsConfigAndSearch(t *testing.T) 
 	require.Equal(t, []string{"apikey"}, resp.Data.AccountTypes)
 	require.Equal(t, []int64{35}, resp.Data.AccountIDs)
 	require.Equal(t, []int64{12, 52}, resp.Data.UserIDs)
+	require.Equal(t, []int64{15, 52}, resp.Data.ExcludedUserIDs)
 	for _, profile := range resp.Data.EngineConfigs {
 		require.Equal(t, resp.Data.UserIDs, profile.UserIDs)
+		require.Equal(t, resp.Data.ExcludedUserIDs, profile.ExcludedUserIDs)
 	}
 	require.Len(t, resp.Data.ExcludedAccounts, 2)
 	require.Equal(t, "Claude-OAuth-A", resp.Data.ExcludedAccounts[0].Name)

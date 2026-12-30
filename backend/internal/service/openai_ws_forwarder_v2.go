@@ -363,6 +363,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 
 	usage := &OpenAIUsage{}
 	usageFallback := newGPTUsageFallback(nil, mappedModel)
+	empty := s.newOpenAIEmptyDetector(ctx, c, account, nil, originalModel, mappedModel)
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
 	responseID := ""
@@ -700,6 +701,19 @@ readLoop:
 		}
 
 		if !clientDisconnected {
+			if empty != nil {
+				if eventType == "response.completed" || eventType == "response.done" {
+					s.parseSSEUsageBytesWithType(message, eventType, usage)
+					if err := empty.check(eventType, message, usage, wroteDownstream); err != nil {
+						cleanExit = len(pendingJSONDocuments) == 0
+						result := resultWithUsage()
+						markOpenAIEmptyResponse(result, err)
+						return result, err
+					}
+				} else if reqStream {
+					empty.observe(message, eventType)
+				}
+			}
 			if usageFallback != nil && (eventType == "response.completed" || eventType == "response.done") {
 				// WriteJSON already serialized this map for transport. Only pay
 				// that cost again when a successful response omitted usage.

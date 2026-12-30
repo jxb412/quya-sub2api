@@ -815,6 +815,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 
 	maxAccountSwitches := h.maxAccountSwitches
 	switchCount := 0
+	emptyResponseRetries := 0
 	videoCompatSkipCount := 0
 	const maxVideoCompatSkips = 64
 	firstOutputTimeoutSwitchCount := 0
@@ -1423,7 +1424,13 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
-					if openAIFirstOutputFailoverExhausted(h.cfg, failoverErr, &firstOutputTimeoutSwitchCount) {
+					if failoverErr.Reason == service.OpenAIEmptyResponseReason {
+						if previousResponseID != "" || videoRead || emptyResponseRetries >= failoverErr.EmptyResponseMaxRetries {
+							h.handleFailoverExhausted(c, failoverErr, streamStarted)
+							return
+						}
+						emptyResponseRetries++
+					} else if openAIFirstOutputFailoverExhausted(h.cfg, failoverErr, &firstOutputTimeoutSwitchCount) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
@@ -4754,6 +4761,10 @@ func (h *OpenAIGatewayHandler) handleConcurrencyError(c *gin.Context, err error,
 }
 
 func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *service.UpstreamFailoverError, streamStarted bool) {
+	if failoverErr != nil && failoverErr.Reason == service.OpenAIEmptyResponseReason {
+		service.WriteOpenAIEmptyResponse(c, "", "")
+		return
+	}
 	if failoverErr == nil {
 		h.handleFailoverExhaustedSimple(c, http.StatusBadGateway, streamStarted)
 		return
