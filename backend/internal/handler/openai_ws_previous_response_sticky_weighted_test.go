@@ -53,7 +53,7 @@ func TestOpenAIResponsesWebSocket_FirstFrameContinuationPinsBoundAccountInSticky
 				respID = "resp_ws_weighted_turn_2"
 			}
 			writeCtx, cancelWrite := context.WithTimeout(r.Context(), 3*time.Second)
-			_ = conn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.completed","response":{"id":"`+respID+`","model":"gpt-5.1","usage":{"input_tokens":5,"output_tokens":2}}}`))
+			_ = conn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.completed","response":{"id":"`+respID+`","model":"gpt-5.1","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":5,"output_tokens":2}}}`))
 			cancelWrite()
 		}
 	}))
