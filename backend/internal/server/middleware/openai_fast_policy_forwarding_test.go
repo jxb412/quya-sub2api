@@ -30,7 +30,7 @@ func TestAPIKeyAuthForwardsUserScopedOpenAIFastPolicyToUpstream(t *testing.T) {
 		}
 		upstreamBodies <- body
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"resp_test","object":"response","model":"gpt-5","status":"completed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
+		_, _ = w.Write([]byte(`{"id":"resp_test","object":"response","model":"gpt-5","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
 	}))
 	defer upstreamServer.Close()
 
@@ -174,6 +174,10 @@ type openAIFastPolicyForwardingSettingRepo struct {
 
 func (r *openAIFastPolicyForwardingSettingRepo) GetValue(context.Context, string) (string, error) {
 	return r.value, nil
+}
+
+func (*openAIFastPolicyForwardingSettingRepo) GetMultiple(context.Context, []string) (map[string]string, error) {
+	return map[string]string{}, nil
 }
 
 type openAIFastPolicyForwardingHTTPUpstream struct {

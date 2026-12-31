@@ -50,11 +50,15 @@ func TestOpenAIWSConnPool_IdleConnReleasesLastRequestContext(t *testing.T) {
 
 	serveRequest := func() (weak.Pointer[[1 << 20]byte], string) {
 		value := new([1 << 20]byte)
-		ctx, cancel := context.WithCancel(context.WithValue(context.Background(), openAIWSRequestValueKey{}, value))
+		// Put the deadline above the tracked value: a stopped runtime timer
+		// may retain its callback until its deadline. Measure the pooled
+		// connection, not the timer heap, while keeping the same I/O budget.
+		deadlineCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		lease, err := pool.Acquire(ctx, req)
+		lease, err := pool.Acquire(deadlineCtx, req)
 		require.NoError(t, err)
 		defer lease.Release()
+		ctx := context.WithValue(deadlineCtx, openAIWSRequestValueKey{}, value)
 		require.NoError(t, lease.WriteJSONWithContextTimeout(ctx, map[string]any{"type": "response.create"}, 5*time.Second))
 		_, err = lease.ReadMessageWithContextTimeout(ctx, 5*time.Second)
 		require.NoError(t, err)

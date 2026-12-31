@@ -2,13 +2,13 @@
 
 2027-01-01 核对。官方基线为 `v0.2.34`（`73c6954c498473e98a166d2143d5653dae8458d3`）。对照 Quya 从 `c5aa739d6` 合入该版本后的[源码与合并记录](changes/2027-01-01-upstream-v0.2.34.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-0.4.67 共 847 个路径，新增 375 个、修改 472 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+0.4.67 共 849 个路径，新增 375 个、修改 474 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 619 |
+| 后端实现、测试与生成文件 | 621 |
 | 前端实现与测试 | 86 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
@@ -258,6 +258,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/server/middleware/api_key_auth_test.go](../../backend/internal/server/middleware/api_key_auth_test.go) |  |
 | A | [backend/internal/server/middleware/client_identity.go](../../backend/internal/server/middleware/client_identity.go) |  |
 | M | [backend/internal/server/middleware/cors.go](../../backend/internal/server/middleware/cors.go) |  |
+| M | [backend/internal/server/middleware/openai_fast_policy_forwarding_test.go](../../backend/internal/server/middleware/openai_fast_policy_forwarding_test.go) |  |
 | M | [backend/internal/server/request_body_read_timeout_test.go](../../backend/internal/server/request_body_read_timeout_test.go) |  |
 | M | [backend/internal/server/router.go](../../backend/internal/server/router.go) |  |
 | M | [backend/internal/server/routes/admin.go](../../backend/internal/server/routes/admin.go) |  |
@@ -547,6 +548,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/openai_video_read_billing_test.go](../../backend/internal/service/openai_video_read_billing_test.go) |  |
 | M | [backend/internal/service/openai_ws_additional_tools_ids_test.go](../../backend/internal/service/openai_ws_additional_tools_ids_test.go) |  |
 | M | [backend/internal/service/openai_ws_client.go](../../backend/internal/service/openai_ws_client.go) |  |
+| M | [backend/internal/service/openai_ws_client_write_context_test.go](../../backend/internal/service/openai_ws_client_write_context_test.go) |  |
 | A | [backend/internal/service/openai_ws_connect_policy.go](../../backend/internal/service/openai_ws_connect_policy.go) |  |
 | A | [backend/internal/service/openai_ws_connect_policy_test.go](../../backend/internal/service/openai_ws_connect_policy_test.go) |  |
 | A | [backend/internal/service/openai_ws_dial_budget.go](../../backend/internal/service/openai_ws_dial_budget.go) |  |
