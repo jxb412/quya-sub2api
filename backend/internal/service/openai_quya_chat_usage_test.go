@@ -170,3 +170,84 @@ data: {"type":"response.completed","response":{"id":"resp_luna","model":"gpt-6-l
 		})
 	}
 }
+
+func TestChatRefusalSnapshotsAndUsage(t *testing.T) {
+	const model = "gpt-6-luna"
+	const refusal = "I cannot help with that."
+	const delta = `data: {"type":"response.refusal.delta","delta":"I cannot "}` + "\n\n"
+	const done = `data: {"type":"response.refusal.done","refusal":"` + refusal + `"}` + "\n\n"
+	const part = `data: {"type":"response.content_part.done","part":{"type":"refusal","refusal":"` + refusal + `"}}` + "\n\n"
+	const message = `{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"` + refusal + `"}]}`
+	const item = `data: {"type":"response.output_item.done","item":` + message + `}` + "\n\n"
+	const terminal = `data: {"type":"response.completed","response":{"status":"completed","output":[]`
+	request := []byte(`{"model":"gpt-6-luna","input":"Hello","stream":true}`)
+	estimate, err := estimateOpenAINonStreamingRecoveredUsage(request, []byte("["+message+"]"), model)
+	require.NoError(t, err)
+	require.Positive(t, estimate.OutputTokens)
+	for _, tc := range []struct {
+		name, frames, usage string
+		want                OpenAIUsage
+	}{
+		{"refusal done", done, "", estimate},
+		{"content part done", part, "", estimate},
+		{"partial then snapshots", delta + done + part, "", estimate},
+		{"repeated snapshots", delta + done + part + item, "", estimate},
+		{"actual usage", done, `,"usage":{"input_tokens":71,"output_tokens":9,"total_tokens":80}`, OpenAIUsage{InputTokens: 71, OutputTokens: 9}},
+		{"explicit zero", part, `,"usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0}`, OpenAIUsage{}},
+	} {
+		for _, mode := range []string{"stream", "buffered"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+				resp := bufferedHostedItemsSSEResponse(tc.frames + terminal + tc.usage + "}}\n\n")
+				svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig()}
+				account := rawChatCompletionsTestAccount()
+				var result *OpenAIForwardResult
+				var err error
+				if mode == "stream" {
+					meter := newHTTPGPTUsageFallback(account, resp.StatusCode, model, request)
+					result, err = svc.handleChatStreamingResponse(resp, c, account, model, model, model, time.Now(), openAISilentRefusalMinRequestBodyBytes, meter)
+				} else {
+					result, err = svc.handleChatBufferedStreamingResponseWithRequest(resp, c, account, model, model, model, time.Now(), request)
+				}
+				require.NoError(t, err)
+				require.NotNil(t, result)
+				out := rec.Body.String()
+				usage := gjson.Get(out, "usage")
+				if mode == "stream" {
+					require.Equal(t, refusal, bufferedParityStreamedText(out, "/v1/chat/completions", "refusal"))
+					for _, line := range strings.Split(out, "\n") {
+						if u := gjson.Get(strings.TrimPrefix(line, "data: "), "usage"); u.IsObject() {
+							usage = u
+						}
+					}
+				} else {
+					require.Equal(t, refusal, gjson.Get(out, "choices.0.message.refusal").String())
+				}
+				require.Equal(t, 1, strings.Count(out, `"usage":`))
+				require.Equal(t, tc.want.InputTokens, result.Usage.InputTokens)
+				require.Equal(t, tc.want.OutputTokens, result.Usage.OutputTokens)
+				require.Equal(t, int64(tc.want.InputTokens), usage.Get("prompt_tokens").Int())
+				require.Equal(t, int64(tc.want.OutputTokens), usage.Get("completion_tokens").Int())
+			})
+		}
+	}
+}
+
+func TestChatRefusalSnapshotWithoutUsageFallbackDoesNotSwitchAccount(t *testing.T) {
+	const sse = `data: {"type":"response.refusal.done","refusal":"Declined."}
+
+data: {"type":"response.completed","response":{"status":"completed","output":[]}}
+
+`
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig()}
+	_, err := svc.handleChatStreamingResponse(bufferedHostedItemsSSEResponse(sse), c, rawChatCompletionsTestAccount(),
+		"custom", "custom", "custom", time.Now(), openAISilentRefusalMinRequestBodyBytes)
+	require.NoError(t, err)
+	require.Equal(t, "Declined.", bufferedParityStreamedText(rec.Body.String(), "/v1/chat/completions", "refusal"))
+	require.NotContains(t, rec.Body.String(), `"usage":`)
+}

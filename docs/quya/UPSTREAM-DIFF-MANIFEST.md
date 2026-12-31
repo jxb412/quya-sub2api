@@ -2,13 +2,13 @@
 
 2027-01-01 核对。官方基线为 `v0.2.34`（`73c6954c498473e98a166d2143d5653dae8458d3`）。对照 Quya 从 `c5aa739d6` 合入该版本后的[源码与合并记录](changes/2027-01-01-upstream-v0.2.34.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-0.4.67 共 849 个路径，新增 375 个、修改 474 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+0.4.68 共 853 个路径，新增 375 个、修改 478 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 621 |
+| 后端实现、测试与生成文件 | 625 |
 | 前端实现与测试 | 86 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
@@ -161,6 +161,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/pkg/apicompat/chatcompletions_responses_test.go](../../backend/internal/pkg/apicompat/chatcompletions_responses_test.go) |  |
 | M | [backend/internal/pkg/apicompat/chatcompletions_to_responses.go](../../backend/internal/pkg/apicompat/chatcompletions_to_responses.go) |  |
 | M | [backend/internal/pkg/apicompat/responses_client_tools.go](../../backend/internal/pkg/apicompat/responses_client_tools.go) |  |
+| M | [backend/internal/pkg/apicompat/responses_to_anthropic.go](../../backend/internal/pkg/apicompat/responses_to_anthropic.go) |  |
+| M | [backend/internal/pkg/apicompat/responses_to_anthropic_refusal_test.go](../../backend/internal/pkg/apicompat/responses_to_anthropic_refusal_test.go) |  |
 | M | [backend/internal/pkg/apicompat/responses_to_anthropic_request.go](../../backend/internal/pkg/apicompat/responses_to_anthropic_request.go) |  |
 | M | [backend/internal/pkg/apicompat/responses_to_chatcompletions.go](../../backend/internal/pkg/apicompat/responses_to_chatcompletions.go) |  |
 | M | [backend/internal/pkg/apicompat/responses_tool_output_media.go](../../backend/internal/pkg/apicompat/responses_tool_output_media.go) |  |
@@ -533,6 +535,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/openai_responses_tools_failover_test.go](../../backend/internal/service/openai_responses_tools_failover_test.go) |  |
 | M | [backend/internal/service/openai_routing_hint_test.go](../../backend/internal/service/openai_routing_hint_test.go) |  |
 | M | [backend/internal/service/openai_setup_token_compat_test.go](../../backend/internal/service/openai_setup_token_compat_test.go) |  |
+| M | [backend/internal/service/openai_silent_refusal.go](../../backend/internal/service/openai_silent_refusal.go) |  |
 | M | [backend/internal/service/openai_sse_concatenated_json_test.go](../../backend/internal/service/openai_sse_concatenated_json_test.go) |  |
 | M | [backend/internal/service/openai_stream_read_failover_test.go](../../backend/internal/service/openai_stream_read_failover_test.go) |  |
 | M | [backend/internal/service/openai_stream_usage_limit_test.go](../../backend/internal/service/openai_stream_usage_limit_test.go) |  |
@@ -579,6 +582,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/openai_ws_previous_response_fail_loud_test.go](../../backend/internal/service/openai_ws_previous_response_fail_loud_test.go) |  |
 | M | [backend/internal/service/openai_ws_protocol_forward_test.go](../../backend/internal/service/openai_ws_protocol_forward_test.go) |  |
 | M | [backend/internal/service/openai_ws_ratelimit_signal_test.go](../../backend/internal/service/openai_ws_ratelimit_signal_test.go) |  |
+| M | [backend/internal/service/openai_ws_session_preemption_test.go](../../backend/internal/service/openai_ws_session_preemption_test.go) |  |
 | M | [backend/internal/service/openai_ws_v2/passthrough_relay.go](../../backend/internal/service/openai_ws_v2/passthrough_relay.go) |  |
 | M | [backend/internal/service/openai_ws_v2_passthrough_adapter.go](../../backend/internal/service/openai_ws_v2_passthrough_adapter.go) |  |
 | M | [backend/internal/service/openai_ws_v2_passthrough_lifecycle_test.go](../../backend/internal/service/openai_ws_v2_passthrough_lifecycle_test.go) |  |

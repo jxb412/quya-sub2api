@@ -3,10 +3,12 @@ package handler
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,6 +58,13 @@ func (u *wsReplayFailoverUpstream) Do(req *http.Request, proxyURL string, accoun
 			}, nil
 		}
 	}
+	if accountID == 9933 && n == 1 {
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"rate_limit_exceeded","message":"too many requests"}}`)),
+		}, nil
+	}
 	return sse("resp_f1_replayed"), nil
 }
 
@@ -66,6 +75,58 @@ func (u *wsReplayFailoverUpstream) DoWithTLS(req *http.Request, proxyURL string,
 func TestOpenAIResponsesWebSocket_CurrentTurnReplayRequiresCompleteHistory(t *testing.T) {
 	t.Run("same connection has the complete chain", func(t *testing.T) { checkWSContinuationReplay(t, false) })
 	t.Run("remote parent is valid but cannot be replayed across accounts", func(t *testing.T) { checkWSContinuationReplay(t, true) })
+}
+
+func TestOpenAIResponsesWebSocket_OAuthDialFailoverKeepsClientSession(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	// Reject the CONNECT locally, before either OAuth WS account can receive
+	// a generation request. The final account uses the in-memory HTTP bridge
+	// and returns an ordinary 429 before succeeding on the same account.
+	var dials atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect {
+			dials.Add(1)
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	addr, ok := proxy.Listener.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+	p := &service.Proxy{ID: 7, Protocol: "http", Host: addr.IP.String(), Port: addr.Port}
+	const groupID = int64(4291)
+	account := func(id int64, priority int, mode string) service.Account {
+		return service.Account{
+			ID: id, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+			Status: service.StatusActive, Schedulable: true, Concurrency: 2, Priority: priority,
+			ProxyID: &p.ID, Proxy: p, GroupIDs: []int64{groupID},
+			Credentials: map[string]any{"access_token": "test-token", "chatgpt_account_id": "test-account"},
+			Extra:       map[string]any{"openai_oauth_responses_websockets_v2_mode": mode},
+		}
+	}
+	accounts := []service.Account{
+		account(9931, 1, service.OpenAIWSIngressModeCtxPool),
+		account(9932, 2, service.OpenAIWSIngressModeCtxPool),
+		account(9933, 3, service.OpenAIWSIngressModeHTTPBridge),
+	}
+	accounts[2].Extra[service.OpenAIOAuth429RetryCountExtraKey] = 1
+	accounts[2].Extra[service.OpenAIOAuth429RetryIntervalMSExtraKey] = 0
+	upstream := &wsReplayFailoverUpstream{calls: map[int64]int{}, bodies: map[int64][][]byte{}}
+	wsURL := newWSReplayFailoverServer(t, groupID, accounts, upstream)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := coderws.Dial(ctx, wsURL, &coderws.DialOptions{HTTPHeader: http.Header{
+		"Session-Id": {"failover-session"},
+	}})
+	require.NoError(t, err)
+	defer func() { _ = conn.CloseNow() }()
+	require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.1","input":"hello"}`)))
+	_, event, err := conn.Read(ctx)
+	require.NoError(t, err, "switching OAuth accounts must not close the inbound WebSocket")
+	require.Equal(t, "resp_f1_replayed", gjson.GetBytes(event, "response.id").String(), string(event))
+	require.Equal(t, int32(2), dials.Load())
+	upstream.mu.Lock()
+	defer upstream.mu.Unlock()
+	require.Equal(t, map[int64]int{9933: 2}, upstream.calls)
 }
 
 func checkWSContinuationReplay(t *testing.T, reconnect bool) {
@@ -94,6 +155,12 @@ func checkWSContinuationReplay(t *testing.T, reconnect bool) {
 		},
 	}
 
+	wsURL := newWSReplayFailoverServer(t, groupID, accounts, upstream)
+	checkWSReplayChain(t, wsURL, upstream, reconnect)
+}
+
+func newWSReplayFailoverServer(t *testing.T, groupID int64, accounts []service.Account, upstream *wsReplayFailoverUpstream) string {
+	t.Helper()
 	cfg := &config.Config{}
 	cfg.RunMode = config.RunModeSimple
 	cfg.Default.RateMultiplier = 1
@@ -147,9 +214,12 @@ func checkWSContinuationReplay(t *testing.T, reconnect bool) {
 	})
 	router.GET("/openai/v1/responses", h.ResponsesWebSocket)
 	srv := httptest.NewServer(router)
-	defer srv.Close()
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/openai/v1/responses"
+	t.Cleanup(srv.Close)
+	return "ws" + strings.TrimPrefix(srv.URL, "http") + "/openai/v1/responses"
+}
 
+func checkWSReplayChain(t *testing.T, wsURL string, upstream *wsReplayFailoverUpstream, reconnect bool) {
+	t.Helper()
 	dial := func() *coderws.Conn {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

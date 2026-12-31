@@ -83,9 +83,16 @@ func TestOpenAIWSIngressSessionPreemptionSendsCloseFrameBeforeCancel(t *testing.
 
 func TestOpenAIWSIngressSessionPreemptionCancelsAfterCloseGrace(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	svc := &OpenAIGatewayService{}
+	cfg := &config.Config{}
+	cfg.Gateway.OpenAIWS.Enabled = true
+	cfg.Gateway.OpenAIWS.OAuthEnabled = true
+	cfg.Gateway.OpenAIWS.ResponsesWebsocketsV2 = true
+	cfg.Gateway.OpenAIWS.ModeRouterV2Enabled = true
+	cfg.Gateway.OpenAIWS.IngressModeDefault = OpenAIWSIngressModeCtxPool
+	upstream := &httpUpstreamSequenceRecorder{errs: []error{fmt.Errorf("unexpected bridge request")}}
+	svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
 	account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
-	firstMessage := []byte(`{"type":"response.create","input":"hello"}`)
+	firstMessage := []byte(`{"type":"response.create","model":"gpt-5.1","input":"hello"}`)
 	closer := &openAIWSPreemptCloseRecorder{closed: make(chan struct{}), release: make(chan struct{})}
 	defer close(closer.release)
 
@@ -102,6 +109,18 @@ func TestOpenAIWSIngressSessionPreemptionCancelsAfterCloseGrace(t *testing.T) {
 	require.True(t, armed)
 	defer secondCleanup()
 	require.Less(t, time.Since(started), openAIWSSessionPreemptCloseGrace, "新连接不得等待旧客户端的关闭握手")
+
+	// The old handler may finish selecting an HTTP bridge during the close
+	// handshake. A preempted return value alone doesn't prove it never sent.
+	require.NoError(t, firstCtx.Err())
+	bridge := &Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "test-token"},
+		Extra:       map[string]any{"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeHTTPBridge},
+	}
+	err := svc.ProxyResponsesWebSocketFromClient(firstCtx, newOpenAIWSPreemptCodexContext(11, "thread-a"),
+		new(coderws.Conn), bridge, "test-token", firstMessage, nil)
+	require.ErrorIs(t, err, errOpenAIWSSessionPreempted)
+	require.Zero(t, upstream.callCount, "旧连接在关闭宽限期内不得重发到 HTTP 上游")
 
 	select {
 	case <-firstCtx.Done():

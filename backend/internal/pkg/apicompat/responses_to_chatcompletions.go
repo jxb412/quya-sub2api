@@ -431,30 +431,45 @@ func resToChatRefusal(evt *ResponsesStreamEvent, state *ResponsesEventToChatStat
 		return nil
 	}
 	if state.refusal == nil {
-		state.refusal = &chatRefusalStream{items: make(map[int]*chatRefusalItem)}
+		state.refusal = &chatRefusalStream{}
 	}
-	stream := state.refusal
+	text = state.refusal.append(evt, text)
+	if text == "" {
+		return nil
+	}
+	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{Refusal: &text})}
+}
+
+// Use the same append-only reconstruction for streamed Chat, buffered Chat
+// and usage estimates when a terminal response omits the refusal.
+func (stream *chatRefusalStream) append(evt *ResponsesStreamEvent, text string) string {
+	if text == "" {
+		return ""
+	}
+	if stream.items == nil {
+		stream.items = make(map[int]*chatRefusalItem)
+	}
 	span := stream.spanFor(evt)
 	if span == nil {
-		return nil
+		return ""
 	}
 	if evt.Type == "response.refusal.delta" {
 		if span.done {
-			return nil
+			return ""
 		}
 	} else {
 		tail, ok := strings.CutPrefix(text, stream.sent.String()[span.start:])
 		if !ok {
-			return nil
+			return ""
 		}
 		span.done = true
 		if tail == "" {
-			return nil
+			return ""
 		}
 		text = tail
 	}
 	_, _ = stream.sent.WriteString(text)
-	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{Refusal: &text})}
+	return text
 }
 
 func chatRefusalText(items ...ResponsesOutput) string {
@@ -766,7 +781,7 @@ type BufferedResponseAccumulator struct {
 	toolSearchCalls []ResponsesOutput
 
 	text                 strings.Builder
-	refusal              strings.Builder
+	refusal              chatRefusalStream
 	reasoning            strings.Builder
 	funcCalls            []bufferedFuncCall
 	outputIndexToFuncIdx map[int]int
@@ -785,8 +800,7 @@ func NewBufferedResponseAccumulator() *BufferedResponseAccumulator {
 }
 
 // ProcessEvent inspects a single Responses SSE event and accumulates any
-// content it carries. Only delta events that contribute to the final output
-// are handled; all other event types are silently ignored.
+// content it carries. Deltas can be completed by authoritative snapshots.
 func (a *BufferedResponseAccumulator) ProcessEvent(event *ResponsesStreamEvent) {
 	switch event.Type {
 	case "response.output_text.delta":
@@ -794,8 +808,12 @@ func (a *BufferedResponseAccumulator) ProcessEvent(event *ResponsesStreamEvent) 
 			_, _ = a.text.WriteString(event.Delta)
 		}
 	case "response.refusal.delta":
-		if event.Delta != "" {
-			_, _ = a.refusal.WriteString(event.Delta)
+		a.refusal.append(event, event.Delta)
+	case "response.refusal.done":
+		a.refusal.append(event, event.Refusal)
+	case "response.content_part.done":
+		if event.Part != nil && event.Part.Type == "refusal" {
+			a.refusal.append(event, event.Part.Refusal)
 		}
 	case "response.output_item.added":
 		if event.Item != nil && (event.Item.Type == "function_call" || event.Item.Type == "custom_tool_call") {
@@ -841,7 +859,7 @@ func (a *BufferedResponseAccumulator) ProcessEvent(event *ResponsesStreamEvent) 
 
 // HasContent reports whether any content has been accumulated.
 func (a *BufferedResponseAccumulator) HasContent() bool {
-	return a.text.Len() > 0 || a.refusal.Len() > 0 || len(a.funcCalls) > 0 || len(a.toolSearchCalls) > 0 || a.reasoning.Len() > 0
+	return a.text.Len() > 0 || a.refusal.sent.Len() > 0 || len(a.funcCalls) > 0 || len(a.toolSearchCalls) > 0 || a.reasoning.Len() > 0
 }
 
 // BuildOutput constructs a []ResponsesOutput from the accumulated delta
@@ -860,13 +878,13 @@ func (a *BufferedResponseAccumulator) BuildOutput() []ResponsesOutput {
 		})
 	}
 
-	if a.text.Len() > 0 || a.refusal.Len() > 0 {
+	if a.text.Len() > 0 || a.refusal.sent.Len() > 0 {
 		var content []ResponsesContentPart
 		if a.text.Len() > 0 {
 			content = append(content, ResponsesContentPart{Type: "output_text", Text: a.text.String()})
 		}
-		if a.refusal.Len() > 0 {
-			content = append(content, ResponsesContentPart{Type: "refusal", Refusal: a.refusal.String()})
+		if a.refusal.sent.Len() > 0 {
+			content = append(content, ResponsesContentPart{Type: "refusal", Refusal: a.refusal.sent.String()})
 		}
 		out = append(out, ResponsesOutput{
 			Type:    "message",
@@ -928,6 +946,17 @@ func (a *BufferedResponseAccumulator) SupplementResponseOutput(resp *ResponsesRe
 					Type: "output_text",
 					Text: a.text.String(),
 				}},
+			})
+		}
+	}
+
+	// Buffered output slots may contain just the delta prefix. Only append
+	// the unseen suffix; never replace a conflicting upstream refusal.
+	if a.refusal.sent.Len() > 0 {
+		if tail, ok := strings.CutPrefix(a.refusal.sent.String(), chatRefusalText(resp.Output...)); ok && tail != "" {
+			resp.Output = append(resp.Output, ResponsesOutput{
+				Type: "message", Role: "assistant",
+				Content: []ResponsesContentPart{{Type: "refusal", Refusal: tail}},
 			})
 		}
 	}

@@ -95,7 +95,7 @@ func (d *openAIChatSilentRefusalDetector) ObserveChatChunk(chunk apicompat.ChatC
 			d.observeFinishReason(*choice.FinishReason)
 		}
 		delta := choice.Delta
-		if delta.Content != nil && *delta.Content != "" {
+		if (delta.Content != nil && *delta.Content != "") || (delta.Refusal != nil && strings.TrimSpace(*delta.Refusal) != "") {
 			d.sawContent = true
 		}
 		if delta.ReasoningContent != nil {
@@ -166,7 +166,7 @@ func (d *openAIChatSilentRefusalDetector) observeChatChoicesPayload(payload []by
 		if !delta.Exists() {
 			continue
 		}
-		if content := delta.Get("content"); content.Exists() && content.String() != "" {
+		if delta.Get("content").String() != "" || strings.TrimSpace(delta.Get("refusal").String()) != "" {
 			d.sawContent = true
 		}
 		if delta.Get("tool_calls").Exists() {

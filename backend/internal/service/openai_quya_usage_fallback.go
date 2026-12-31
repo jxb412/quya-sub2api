@@ -111,7 +111,9 @@ func (f *gptUsageFallback) observeEvent(data []byte, event string) {
 	if f.reported {
 		return
 	}
-	if !responsesStreamEventMayContributeToOutput(event) && event != "response.output_item.done" &&
+	refusalSnapshot := event == "response.refusal.done" ||
+		(event == "response.content_part.done" && gjson.GetBytes(data, "part.type").String() == "refusal")
+	if !refusalSnapshot && !responsesStreamEventMayContributeToOutput(event) && event != "response.output_item.done" &&
 		event != "response.refusal.delta" && event != "response.custom_tool_call_input.delta" {
 		return
 	}

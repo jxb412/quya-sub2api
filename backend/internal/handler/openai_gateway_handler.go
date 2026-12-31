@@ -3866,6 +3866,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	wsPoolDenials := newCompositePoolPlatformDenials()
 	var wsLastPolicyFailure compositePoolAttemptPolicyFailure
 	wsSelectionCtx := ctx
+	wsSessionRegistered := false
 
 	for {
 		if ctx.Err() != nil {
@@ -3921,7 +3922,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 
 		account := selection.Account
 		wsAttemptCtx := ctx
-		if compositePoolAttemptPolicyApplies(c, apiKey) {
+		wsCompositeAttempt := compositePoolAttemptPolicyApplies(c, apiKey)
+		if wsCompositeAttempt {
 			attemptPolicyWS := evaluateCompositePoolAttemptPolicy(
 				ctx, h.billingCacheService, h.gatewayService, apiKey, subscription, account, wsRouteModel, false)
 			wsAttemptCtx = attemptPolicyWS.AttemptCtx
@@ -4400,12 +4402,26 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 
 		// WebSocket 首包可能很大，hash 必须在 hooks 外算成字符串，避免 AfterTurn 闭包保活请求体。
 		requestPayloadHash = service.HashUsageRequestPayload(wsFirstMessage)
-		if preemptCtx, cleanupPreempt, armed := h.gatewayService.BeginOpenAIWSIngressSessionPreemptionWithClient(wsAttemptCtx, c, account, wsFirstMessage, wsConn); armed {
-			wsAttemptCtx = preemptCtx
-			defer cleanupPreempt()
+		// Register the inbound connection once, across both retries and account
+		// switches. Re-registering the same socket would close it as a reconnect.
+		// Keep the selected platform on the attempt, never on the connection.
+		if !wsSessionRegistered {
+			if preemptCtx, cleanupPreempt, armed := h.gatewayService.BeginOpenAIWSIngressSessionPreemptionWithClient(ctx, c, account, wsFirstMessage, wsConn); armed {
+				wsSessionRegistered = true
+				defer cleanupPreempt()
+				ctx = preemptCtx
+				wsAttemptCtx = ctx
+				if wsCompositeAttempt {
+					wsAttemptCtx = compositePoolAttemptContext(ctx, account)
+				}
+			}
 		}
 
 		for {
+			// Selection can finish after a newer client has taken over.
+			if ctx.Err() != nil {
+				return
+			}
 			if failure := oauth429AccountPolicy.beginAttempt(account, apiKey.GroupID); failure != nil {
 				closeOpenAIWSFailoverExhausted(c, wsConn, failure)
 				return

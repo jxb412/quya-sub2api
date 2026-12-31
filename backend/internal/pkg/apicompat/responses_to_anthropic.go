@@ -294,6 +294,23 @@ func ResponsesEventToAnthropicEvents(
 		return resToAnthHandleTextDelta(evt, state)
 	case "response.output_text.done", "response.refusal.done":
 		return resToAnthHandleTextDone(evt, state)
+	case "response.content_part.done":
+		if evt.Part == nil || evt.Part.Type != "refusal" || state.MessageStopSent {
+			return nil
+		}
+		// A part snapshot can be the only refusal event, including for
+		// a second part with no deltas. Reconcile each index independently.
+		part := responsesTextPart{OutputIndex: evt.OutputIndex, ContentIndex: evt.ContentIndex, Refusal: true}
+		var events []AnthropicStreamEvent
+		if state.textByPart[part] == nil {
+			events = resToAnthEmitText(evt.Part.Refusal, part, state)
+		} else {
+			events = resToAnthRecoverText(evt.Part.Refusal, part, state)
+		}
+		if len(events) == 0 {
+			return nil // A repeated snapshot must not close a later block.
+		}
+		return append(events, resToAnthHandleBlockDone(state)...)
 	case "response.function_call_arguments.delta",
 		// custom/freeform 工具的输入增量与 function_call 参数增量同形。
 		"response.custom_tool_call_input.delta":

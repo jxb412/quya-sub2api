@@ -377,6 +377,58 @@ func TestOpenAISelectAccount_UpstreamRestrictionSentinelOnlyWhenAllCapableRestri
 
 	groupID := int64(10)
 
+	t.Run("pricing_requires_an_otherwise_capable_account", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			capability OpenAIEndpointCapability
+			transport  OpenAIUpstreamTransport
+			video      bool
+			compact    bool
+			imageTier  string
+			upstream   string
+			restricted bool
+		}{
+			{name: "video_disabled", capability: OpenAIEndpointCapabilityCodexVideoRead, upstream: "gpt-4o"},
+			{name: "video_spark", capability: OpenAIEndpointCapabilityCodexVideoRead, video: true, upstream: "gpt-5.3-codex-spark"},
+			{name: "http_only", transport: OpenAIUpstreamTransportResponsesWebsocketV2Ingress, upstream: "gpt-4o"},
+			{name: "compact_disabled", compact: true, upstream: "gpt-4o"},
+			{name: "image_size_unsupported", imageTier: ImageBillingSize4K, upstream: "gpt-4o"},
+			{name: "image_size_supported_but_restricted", imageTier: ImageBillingSize1K, upstream: "gpt-4o", restricted: true},
+			{name: "video_capable_but_restricted", capability: OpenAIEndpointCapabilityCodexVideoRead, video: true, upstream: "gpt-4o", restricted: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				svc := &OpenAIGatewayService{
+					accountRepo: stubOpenAIAccountRepo{accounts: []Account{{
+						ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+						GroupIDs:    []int64{groupID},
+						Credentials: map[string]any{"model_mapping": map[string]any{"gpt-4.1": tc.upstream}},
+						Extra: map[string]any{
+							featureKeyCodexVideoReadBridge:   tc.video,
+							"openai_compact_supported":       false,
+							AccountExtraOpenAIImageSizeTiers: []string{ImageBillingSize1K},
+						},
+					}}},
+					channelService: channelSvc,
+				}
+				scheduler := &defaultOpenAIAccountScheduler{service: svc}
+				ctx := svc.withOpenAIVideoSchedulingChannelContext(context.Background(), &groupID)
+				if tc.imageTier != "" {
+					ctx = context.WithValue(ctx, openAIImageSizePassCtxKey{}, &openAIImageSizePass{tier: tc.imageTier})
+				}
+				_, _, _, _, err := scheduler.selectByLoadBalance(ctx, OpenAIAccountScheduleRequest{
+					GroupID: &groupID, Platform: PlatformOpenAI, RequestedModel: "gpt-4.1",
+					RequiredCapability: tc.capability, RequiredTransport: tc.transport, RequireCompact: tc.compact,
+				})
+				require.ErrorIs(t, err, ErrNoAvailableAccounts)
+				if tc.restricted {
+					require.ErrorIs(t, err, ErrChannelModelRestricted)
+				} else {
+					require.NotErrorIs(t, err, ErrChannelModelRestricted)
+				}
+			})
+		}
+	})
+
 	t.Run("all_capable_accounts_restricted_returns_channel_restricted_sentinel", func(t *testing.T) {
 		svc := &OpenAIGatewayService{
 			accountRepo: stubOpenAIAccountRepo{accounts: []Account{

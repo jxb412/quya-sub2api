@@ -1587,7 +1587,7 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 	}
 	if len(filtered) == 0 {
 		if filterStats.reasons["channel_upstream_restricted"] > 0 &&
-			!s.service.hasPersistentUnrestrictedOpenAIModelCapableAccount(ctx, req.GroupID, req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability, req.RequiredImageCapability, req.RequiredTransport) {
+			s.service.allCapableOpenAIAccountsChannelRestricted(ctx, req.GroupID, req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability, req.RequiredImageCapability, req.RequiredTransport) {
 			return nil, 0, 0, 0, newChannelModelRestrictedError(req.RequestedModel)
 		}
 		return nil, 0, 0, 0, noAvailableOpenAISelectionError(req.RequestedModel, false, filterStats.summary(""))

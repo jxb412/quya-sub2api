@@ -1048,7 +1048,7 @@ func (s *OpenAIGatewayService) selectAccountForModelWithExclusionsStickyHit(ctx 
 
 	if selected == nil {
 		if filterStats.reasons["channel_restricted"] > 0 &&
-			!s.hasPersistentUnrestrictedOpenAIModelCapableAccount(ctx, groupID, platform, requestedModel, requireCompact, requiredCapability, requiredImageCapability, requiredTransport) {
+			s.allCapableOpenAIAccountsChannelRestricted(ctx, groupID, platform, requestedModel, requireCompact, requiredCapability, requiredImageCapability, requiredTransport) {
 			return nil, false, false, newChannelModelRestrictedError(requestedModel)
 		}
 		return nil, false, false, noAvailableOpenAISelectionError(requestedModel, compactBlocked, filterStats.summary(""))
@@ -1296,13 +1296,11 @@ func (s *OpenAIGatewayService) selectBestAccount(ctx context.Context, groupID *i
 	return eligible[0], compactBlocked, filterStats
 }
 
-// hasPersistentUnrestrictedOpenAIModelCapableAccount queries persistent account
-// eligibility (ignoring transient rate limits, overloads, temporary
-// unschedulability, and threshold pauses) to confirm whether any persistently
-// eligible account in the pool can serve requestedModel without hitting the
-// channel's upstream pricing restriction. Returns true conservatively on nil
-// repo or DB error so transient issues never flip into a false 404.
-func (s *OpenAIGatewayService) hasPersistentUnrestrictedOpenAIModelCapableAccount(
+// A scheduler can observe a pricing veto before checking the endpoint or
+// transport. Only report a channel 404 when at least one persistent candidate
+// could serve this request and all such candidates are restricted. Ignore
+// temporary cooldowns; incomplete lookups cannot establish a restriction.
+func (s *OpenAIGatewayService) allCapableOpenAIAccountsChannelRestricted(
 	ctx context.Context,
 	groupID *int64,
 	platform string,
@@ -1313,14 +1311,14 @@ func (s *OpenAIGatewayService) hasPersistentUnrestrictedOpenAIModelCapableAccoun
 	requiredTransport OpenAIUpstreamTransport,
 ) bool {
 	if s == nil || s.accountRepo == nil || groupID == nil || !s.needsUpstreamChannelRestrictionCheck(ctx, groupID) {
-		return true
+		return false
 	}
 	poolActive := openAICompositePoolActive(ctx)
 	var platforms []string
 	if poolActive {
 		platforms = activeCompositePoolPlatformsForDiagnosis(ctx)
 		if len(platforms) == 0 {
-			return true
+			return false
 		}
 	} else {
 		platforms = []string{NormalizeOpenAICompatiblePlatform(platform)}
@@ -1333,12 +1331,14 @@ func (s *OpenAIGatewayService) hasPersistentUnrestrictedOpenAIModelCapableAccoun
 	}
 	accounts, err := s.accountRepo.ListModelAvailabilityCandidates(ctx, queryGroupID, platforms, includeGrouped)
 	if err != nil {
-		return true
+		return false
 	}
 	requirePrivacySet, privacyErr := s.openAIGroupRequiresPrivacySetForDiagnosis(ctx, groupID)
 	if privacyErr != nil {
-		return true
+		return false
 	}
+	sawRestricted := false
+	imagePass, _ := ctx.Value(openAIImageSizePassCtxKey{}).(*openAIImageSizePass)
 	routeSource, hasRouteSource := CompositeRouteSourceFromContext(ctx)
 	publicModel, hasPublicModel := RequestedPublicModelFromContext(ctx)
 	for i := range accounts {
@@ -1373,11 +1373,21 @@ func (s *OpenAIGatewayService) hasPersistentUnrestrictedOpenAIModelCapableAccoun
 		if !s.isOpenAIAccountTransportCompatible(acc, requiredTransport) {
 			continue
 		}
-		if !s.isUpstreamModelRestrictedByChannel(ctx, *groupID, acc, requestedModel, requireCompact) {
-			return true
+		// An explicit image tier is a requirement; a preference pass or queue is not.
+		if imagePass != nil && imagePass.tier != "" && !acc.SupportsOpenAIImageSizeTier(imagePass.tier) {
+			continue
 		}
+		if requiredCapability == OpenAIEndpointCapabilityCodexVideoRead &&
+			(s.IsOpenAIOAuthRoutedToPlugin(acc) || !s.IsCodexVideoReadBridgeEnabled(ctx, acc, &APIKey{GroupID: groupID}) ||
+				isOpenAIVideoReadModelUnsupportedForAccount(ctx, s.channelService, groupID, acc, requestedModel)) {
+			continue
+		}
+		if !s.isUpstreamModelRestrictedByChannel(ctx, *groupID, acc, requestedModel, requireCompact) {
+			return false
+		}
+		sawRestricted = true
 	}
-	return false
+	return sawRestricted
 }
 
 // openAIGroupRequiresPrivacySetForDiagnosis resolves the group's privacy flag
@@ -1653,7 +1663,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 
 	if len(candidates) == 0 {
 		if filterStats.reasons["channel_upstream_restricted"] > 0 &&
-			!s.hasPersistentUnrestrictedOpenAIModelCapableAccount(ctx, groupID, platform, requestedModel, requireCompact, requiredCapability, requiredImageCapability, requiredTransport) {
+			s.allCapableOpenAIAccountsChannelRestricted(ctx, groupID, platform, requestedModel, requireCompact, requiredCapability, requiredImageCapability, requiredTransport) {
 			return nil, newChannelModelRestrictedError(requestedModel)
 		}
 		return nil, noAvailableOpenAISelectionError(requestedModel, false, filterStats.summary(""))

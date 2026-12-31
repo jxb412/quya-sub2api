@@ -111,6 +111,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	if account == nil {
 		return errors.New("account is nil")
 	}
+	// A newer client marks the old session before waiting for its close
+	// handshake. During that grace period ctx.Err() can still be nil.
+	if isOpenAIWSSessionPreempted(ctx) {
+		return errOpenAIWSSessionPreempted
+	}
 	account, err := s.bindQuyaConversationProxy(ctx, c, account, firstClientMessage)
 	if err != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "conversation proxy unavailable", err)
