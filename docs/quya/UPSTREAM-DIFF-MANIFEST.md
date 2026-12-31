@@ -1,18 +1,18 @@
 # 相对官方的完整净差异路径
 
-2026-12-28 核对。官方基线为 `v0.2.33`（`efc24fdc0bc22376cb0c5652960c4637269155b9`）。对照 Quya 从 `97c04bf7b` 合入该版本后的[源码与合并记录](changes/2026-12-28-upstream-v0.2.33.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
+2027-01-01 核对。官方基线为 `v0.2.34`（`73c6954c498473e98a166d2143d5653dae8458d3`）。对照 Quya 从 `c5aa739d6` 合入该版本后的[源码与合并记录](changes/2027-01-01-upstream-v0.2.34.md)。功能归属见 [自定义功能索引](CUSTOMIZATIONS.md) 和 [功能台账](REGISTER.md)。
 
-含 [Q11 TEAM 套餐范围](changes/2026-12-28-team-plan-scope.md) 的 0.4.54 共 761 个路径，新增 323 个、修改 438 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
+0.4.67 共 847 个路径，新增 375 个、修改 472 个、删除 0 个。修改中有 8 个文件忽略行尾空白后没有有效行差异。
 
 ## 路径数量
 
 | 分区 | 数量 |
 | --- | ---: |
-| 后端实现、测试与生成文件 | 553 |
-| 前端实现与测试 | 79 |
+| 后端实现、测试与生成文件 | 619 |
+| 前端实现与测试 | 86 |
 | 独立插件与侧车 | 41 |
 | 部署与发行 | 22 |
-| 文档 | 64 |
+| 文档 | 77 |
 | 仓库根文件及其他 | 2 |
 
 ## 重生成方式
@@ -20,8 +20,8 @@
 在仓库根目录对照官方提交。前两条命令分别列出已跟踪文件的状态和忽略行尾空白后的变化。第三条列出尚未跟踪且未忽略的文件，经核对属于本次变更后以新增状态并入。按相对路径去重，分区内按路径排序。
 
 ```sh
-git -c core.quotepath=false diff --no-renames --name-status efc24fdc0bc22376cb0c5652960c4637269155b9
-git -c core.quotepath=false diff --no-renames --numstat --ignore-space-at-eol efc24fdc0bc22376cb0c5652960c4637269155b9
+git -c core.quotepath=false diff --no-renames --name-status 73c6954c498473e98a166d2143d5653dae8458d3
+git -c core.quotepath=false diff --no-renames --numstat --ignore-space-at-eol 73c6954c498473e98a166d2143d5653dae8458d3
 git -c core.quotepath=false ls-files --others --exclude-standard
 ```
 
@@ -56,8 +56,11 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/admin/content_moderation_accounts_handler_test.go](../../backend/internal/handler/admin/content_moderation_accounts_handler_test.go) |  |
 | M | [backend/internal/handler/admin/content_moderation_handler.go](../../backend/internal/handler/admin/content_moderation_handler.go) |  |
 | A | [backend/internal/handler/admin/group_degrade_check.go](../../backend/internal/handler/admin/group_degrade_check.go) |  |
+| A | [backend/internal/handler/admin/group_degrade_recovery.go](../../backend/internal/handler/admin/group_degrade_recovery.go) |  |
+| A | [backend/internal/handler/admin/group_degrade_recovery_test.go](../../backend/internal/handler/admin/group_degrade_recovery_test.go) |  |
 | M | [backend/internal/handler/admin/group_handler.go](../../backend/internal/handler/admin/group_handler.go) |  |
 | A | [backend/internal/handler/admin/group_handler_zero_prompt_injection_test.go](../../backend/internal/handler/admin/group_handler_zero_prompt_injection_test.go) |  |
+| A | [backend/internal/handler/admin/group_video_read.go](../../backend/internal/handler/admin/group_video_read.go) |  |
 | M | [backend/internal/handler/admin/redeem_handler.go](../../backend/internal/handler/admin/redeem_handler.go) |  |
 | A | [backend/internal/handler/admin/setting_api_key_zstd_test.go](../../backend/internal/handler/admin/setting_api_key_zstd_test.go) |  |
 | A | [backend/internal/handler/admin/setting_gateway_write_timeout_test.go](../../backend/internal/handler/admin/setting_gateway_write_timeout_test.go) |  |
@@ -65,6 +68,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/admin/setting_handler_audit.go](../../backend/internal/handler/admin/setting_handler_audit.go) |  |
 | M | [backend/internal/handler/admin/setting_handler_update.go](../../backend/internal/handler/admin/setting_handler_update.go) |  |
 | A | [backend/internal/handler/admin/setting_model_request_limits_test.go](../../backend/internal/handler/admin/setting_model_request_limits_test.go) |  |
+| A | [backend/internal/handler/admin/setting_openai_empty_response_test.go](../../backend/internal/handler/admin/setting_openai_empty_response_test.go) |  |
 | A | [backend/internal/handler/admin/setting_subscription_reset_test.go](../../backend/internal/handler/admin/setting_subscription_reset_test.go) |  |
 | A | [backend/internal/handler/admin/setting_video_read_policy_test.go](../../backend/internal/handler/admin/setting_video_read_policy_test.go) |  |
 | A | [backend/internal/handler/admin/setting_zstd_stats.go](../../backend/internal/handler/admin/setting_zstd_stats.go) |  |
@@ -73,6 +77,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/admin/usage_query_cache.go](../../backend/internal/handler/admin/usage_query_cache.go) |  |
 | M | [backend/internal/handler/admin/usage_query_cache_test.go](../../backend/internal/handler/admin/usage_query_cache_test.go) |  |
 | M | [backend/internal/handler/batch_image_handler.go](../../backend/internal/handler/batch_image_handler.go) |  |
+| M | [backend/internal/handler/composite_generic_pool_text_endpoints_test.go](../../backend/internal/handler/composite_generic_pool_text_endpoints_test.go) |  |
+| M | [backend/internal/handler/composite_platform_test.go](../../backend/internal/handler/composite_platform_test.go) |  |
 | M | [backend/internal/handler/composite_pool_attempt_policy.go](../../backend/internal/handler/composite_pool_attempt_policy.go) |  |
 | M | [backend/internal/handler/content_moderation_account_gate.go](../../backend/internal/handler/content_moderation_account_gate.go) |  |
 | M | [backend/internal/handler/content_moderation_account_gate_test.go](../../backend/internal/handler/content_moderation_account_gate_test.go) |  |
@@ -87,6 +93,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/failover_loop.go](../../backend/internal/handler/failover_loop.go) |  |
 | M | [backend/internal/handler/gateway_claude_safeguard.go](../../backend/internal/handler/gateway_claude_safeguard.go) |  |
 | M | [backend/internal/handler/gateway_claude_safeguard_test.go](../../backend/internal/handler/gateway_claude_safeguard_test.go) |  |
+| M | [backend/internal/handler/gateway_compat_effort_policy_test.go](../../backend/internal/handler/gateway_compat_effort_policy_test.go) |  |
 | M | [backend/internal/handler/gateway_handler.go](../../backend/internal/handler/gateway_handler.go) |  |
 | M | [backend/internal/handler/gateway_handler_chat_completions.go](../../backend/internal/handler/gateway_handler_chat_completions.go) |  |
 | M | [backend/internal/handler/gateway_handler_responses.go](../../backend/internal/handler/gateway_handler_responses.go) |  |
@@ -104,13 +111,17 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/handler/openai_alpha_search.go](../../backend/internal/handler/openai_alpha_search.go) |  |
 | M | [backend/internal/handler/openai_capacity_shed_retry_after_test.go](../../backend/internal/handler/openai_capacity_shed_retry_after_test.go) |  |
 | M | [backend/internal/handler/openai_chat_completions.go](../../backend/internal/handler/openai_chat_completions.go) |  |
+| M | [backend/internal/handler/openai_cyber_allowlist_test.go](../../backend/internal/handler/openai_cyber_allowlist_test.go) |  |
 | A | [backend/internal/handler/openai_disable_sync_test.go](../../backend/internal/handler/openai_disable_sync_test.go) |  |
 | M | [backend/internal/handler/openai_embeddings.go](../../backend/internal/handler/openai_embeddings.go) |  |
+| A | [backend/internal/handler/openai_empty_response_test.go](../../backend/internal/handler/openai_empty_response_test.go) |  |
 | M | [backend/internal/handler/openai_gateway_count_tokens.go](../../backend/internal/handler/openai_gateway_count_tokens.go) |  |
 | A | [backend/internal/handler/openai_gateway_encrypted_content_test.go](../../backend/internal/handler/openai_gateway_encrypted_content_test.go) |  |
 | M | [backend/internal/handler/openai_gateway_handler.go](../../backend/internal/handler/openai_gateway_handler.go) |  |
 | M | [backend/internal/handler/openai_gateway_handler_test.go](../../backend/internal/handler/openai_gateway_handler_test.go) |  |
+| M | [backend/internal/handler/openai_gateway_usage_context_test.go](../../backend/internal/handler/openai_gateway_usage_context_test.go) |  |
 | A | [backend/internal/handler/openai_gateway_ws_model_request_limit_test.go](../../backend/internal/handler/openai_gateway_ws_model_request_limit_test.go) |  |
+| M | [backend/internal/handler/openai_gateway_ws_user_slot_wait_test.go](../../backend/internal/handler/openai_gateway_ws_user_slot_wait_test.go) |  |
 | M | [backend/internal/handler/openai_images.go](../../backend/internal/handler/openai_images.go) |  |
 | M | [backend/internal/handler/openai_live.go](../../backend/internal/handler/openai_live.go) |  |
 | A | [backend/internal/handler/openai_oauth429_compat_replay_test.go](../../backend/internal/handler/openai_oauth429_compat_replay_test.go) |  |
@@ -125,6 +136,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/handler/openai_up027_policy_merge_test.go](../../backend/internal/handler/openai_up027_policy_merge_test.go) |  |
 | M | [backend/internal/handler/openai_video_files.go](../../backend/internal/handler/openai_video_files.go) |  |
 | M | [backend/internal/handler/openai_ws_current_turn_replay_failover_test.go](../../backend/internal/handler/openai_ws_current_turn_replay_failover_test.go) |  |
+| M | [backend/internal/handler/openai_ws_previous_response_fail_loud_test.go](../../backend/internal/handler/openai_ws_previous_response_fail_loud_test.go) |  |
+| M | [backend/internal/handler/openai_ws_previous_response_sticky_weighted_test.go](../../backend/internal/handler/openai_ws_previous_response_sticky_weighted_test.go) |  |
 | M | [backend/internal/handler/security_audit_helper.go](../../backend/internal/handler/security_audit_helper.go) |  |
 | M | [backend/internal/handler/setting_handler.go](../../backend/internal/handler/setting_handler.go) |  |
 | M | [backend/internal/handler/subscription_progress_test.go](../../backend/internal/handler/subscription_progress_test.go) |  |
@@ -166,6 +179,13 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/pkg/openai/instructions_gpt5_5.txt](../../backend/internal/pkg/openai/instructions_gpt5_5.txt) |  |
 | M | [backend/internal/pkg/openai/instructions_gpt5_6.txt](../../backend/internal/pkg/openai/instructions_gpt5_6.txt) |  |
 | M | [backend/internal/pkg/openai/instructions_test.go](../../backend/internal/pkg/openai/instructions_test.go) |  |
+| M | [backend/internal/pkg/openaivideo/files.go](../../backend/internal/pkg/openaivideo/files.go) |  |
+| A | [backend/internal/pkg/openaivideo/multimodal.go](../../backend/internal/pkg/openaivideo/multimodal.go) |  |
+| A | [backend/internal/pkg/openaivideo/multimodal_test.go](../../backend/internal/pkg/openaivideo/multimodal_test.go) |  |
+| A | [backend/internal/pkg/openaivideo/reference_images.go](../../backend/internal/pkg/openaivideo/reference_images.go) |  |
+| A | [backend/internal/pkg/openaivideo/reference_images_test.go](../../backend/internal/pkg/openaivideo/reference_images_test.go) |  |
+| M | [backend/internal/pkg/openaivideo/turn.go](../../backend/internal/pkg/openaivideo/turn.go) |  |
+| M | [backend/internal/pkg/openaivideo/turn_test.go](../../backend/internal/pkg/openaivideo/turn_test.go) |  |
 | M | [backend/internal/pkg/proxyurl/parse.go](../../backend/internal/pkg/proxyurl/parse.go) |  |
 | M | [backend/internal/pkg/proxyurl/parse_test.go](../../backend/internal/pkg/proxyurl/parse_test.go) |  |
 | A | [backend/internal/pkg/timezone/datetime.go](../../backend/internal/pkg/timezone/datetime.go) |  |
@@ -187,8 +207,11 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/repository/group_degrade_check_test.go](../../backend/internal/repository/group_degrade_check_test.go) |  |
 | A | [backend/internal/repository/group_degrade_manual_test.go](../../backend/internal/repository/group_degrade_manual_test.go) |  |
 | A | [backend/internal/repository/group_degrade_recheck_test.go](../../backend/internal/repository/group_degrade_recheck_test.go) |  |
+| A | [backend/internal/repository/group_degrade_recovery.go](../../backend/internal/repository/group_degrade_recovery.go) |  |
+| A | [backend/internal/repository/group_degrade_recovery_test.go](../../backend/internal/repository/group_degrade_recovery_test.go) |  |
 | A | [backend/internal/repository/group_degrade_settings.go](../../backend/internal/repository/group_degrade_settings.go) |  |
 | M | [backend/internal/repository/group_repo.go](../../backend/internal/repository/group_repo.go) |  |
+| A | [backend/internal/repository/group_video_read_test.go](../../backend/internal/repository/group_video_read_test.go) |  |
 | A | [backend/internal/repository/group_zero_prompt_injection_integration_test.go](../../backend/internal/repository/group_zero_prompt_injection_integration_test.go) |  |
 | M | [backend/internal/repository/http_upstream.go](../../backend/internal/repository/http_upstream.go) |  |
 | M | [backend/internal/repository/http_upstream_body_lifecycle_test.go](../../backend/internal/repository/http_upstream_body_lifecycle_test.go) |  |
@@ -203,6 +226,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/repository/scheduler_cache.go](../../backend/internal/repository/scheduler_cache.go) |  |
 | A | [backend/internal/repository/scheduler_cache_quya_policy_unit_test.go](../../backend/internal/repository/scheduler_cache_quya_policy_unit_test.go) |  |
 | M | [backend/internal/repository/scheduler_cache_test.go](../../backend/internal/repository/scheduler_cache_test.go) |  |
+| M | [backend/internal/repository/setting_repo.go](../../backend/internal/repository/setting_repo.go) |  |
 | A | [backend/internal/repository/subscription_native_reset_postgres_test.go](../../backend/internal/repository/subscription_native_reset_postgres_test.go) |  |
 | A | [backend/internal/repository/subscription_renewal_activation_postgres_test.go](../../backend/internal/repository/subscription_renewal_activation_postgres_test.go) |  |
 | A | [backend/internal/repository/subscription_store_legacy_postgres_test.go](../../backend/internal/repository/subscription_store_legacy_postgres_test.go) |  |
@@ -239,6 +263,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/server/routes/admin.go](../../backend/internal/server/routes/admin.go) |  |
 | M | [backend/internal/server/routes/gateway_composite_pool_continuation_test.go](../../backend/internal/server/routes/gateway_composite_pool_continuation_test.go) |  |
 | M | [backend/internal/server/routes/gateway_composite_pool_policy_test.go](../../backend/internal/server/routes/gateway_composite_pool_policy_test.go) |  |
+| A | [backend/internal/server/routes/gateway_video_media_test.go](../../backend/internal/server/routes/gateway_video_media_test.go) |  |
 | M | [backend/internal/server/routes/gateway_video_read_test.go](../../backend/internal/server/routes/gateway_video_read_test.go) |  |
 | A | [backend/internal/server/routes/subscription_reset_guard.go](../../backend/internal/server/routes/subscription_reset_guard.go) |  |
 | A | [backend/internal/server/routes/subscription_reset_guard_test.go](../../backend/internal/server/routes/subscription_reset_guard_test.go) |  |
@@ -278,6 +303,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/billing_cache_service_singleflight_test.go](../../backend/internal/service/billing_cache_service_singleflight_test.go) |  |
 | M | [backend/internal/service/billing_cache_service_test.go](../../backend/internal/service/billing_cache_service_test.go) |  |
 | M | [backend/internal/service/billing_cache_service_user_platform_quota_test.go](../../backend/internal/service/billing_cache_service_user_platform_quota_test.go) |  |
+| M | [backend/internal/service/billing_inflight_reservation.go](../../backend/internal/service/billing_inflight_reservation.go) |  |
 | M | [backend/internal/service/billing_notification_worker.go](../../backend/internal/service/billing_notification_worker.go) |  |
 | M | [backend/internal/service/billing_notification_worker_test.go](../../backend/internal/service/billing_notification_worker_test.go) |  |
 | M | [backend/internal/service/billing_service.go](../../backend/internal/service/billing_service.go) |  |
@@ -285,6 +311,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/codex_antigravity_tiers.go](../../backend/internal/service/codex_antigravity_tiers.go) |  |
 | A | [backend/internal/service/codex_antigravity_tiers_test.go](../../backend/internal/service/codex_antigravity_tiers_test.go) |  |
 | M | [backend/internal/service/codex_video_read_apikey_relay.go](../../backend/internal/service/codex_video_read_apikey_relay.go) |  |
+| A | [backend/internal/service/codex_video_read_apikey_relay_files.go](../../backend/internal/service/codex_video_read_apikey_relay_files.go) |  |
+| A | [backend/internal/service/codex_video_read_apikey_relay_files_test.go](../../backend/internal/service/codex_video_read_apikey_relay_files_test.go) |  |
 | M | [backend/internal/service/codex_video_read_apikey_relay_test.go](../../backend/internal/service/codex_video_read_apikey_relay_test.go) |  |
 | M | [backend/internal/service/codex_video_read_bridge.go](../../backend/internal/service/codex_video_read_bridge.go) |  |
 | M | [backend/internal/service/codex_video_read_bridge_test.go](../../backend/internal/service/codex_video_read_bridge_test.go) |  |
@@ -319,10 +347,18 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/group_degrade_answer_test.go](../../backend/internal/service/group_degrade_answer_test.go) |  |
 | A | [backend/internal/service/group_degrade_check.go](../../backend/internal/service/group_degrade_check.go) |  |
 | A | [backend/internal/service/group_degrade_check_test.go](../../backend/internal/service/group_degrade_check_test.go) |  |
+| A | [backend/internal/service/group_degrade_concurrency_test.go](../../backend/internal/service/group_degrade_concurrency_test.go) |  |
 | A | [backend/internal/service/group_degrade_probe.go](../../backend/internal/service/group_degrade_probe.go) |  |
 | A | [backend/internal/service/group_degrade_probe_test.go](../../backend/internal/service/group_degrade_probe_test.go) |  |
+| A | [backend/internal/service/group_degrade_profiles.go](../../backend/internal/service/group_degrade_profiles.go) |  |
 | A | [backend/internal/service/group_degrade_recheck.go](../../backend/internal/service/group_degrade_recheck.go) |  |
 | A | [backend/internal/service/group_degrade_recheck_test.go](../../backend/internal/service/group_degrade_recheck_test.go) |  |
+| A | [backend/internal/service/group_degrade_recovery.go](../../backend/internal/service/group_degrade_recovery.go) |  |
+| A | [backend/internal/service/group_degrade_recovery_test.go](../../backend/internal/service/group_degrade_recovery_test.go) |  |
+| A | [backend/internal/service/group_degrade_restoration.go](../../backend/internal/service/group_degrade_restoration.go) |  |
+| A | [backend/internal/service/group_degrade_retry_policy_test.go](../../backend/internal/service/group_degrade_retry_policy_test.go) |  |
+| A | [backend/internal/service/group_video_read.go](../../backend/internal/service/group_video_read.go) |  |
+| A | [backend/internal/service/group_video_read_test.go](../../backend/internal/service/group_video_read_test.go) |  |
 | M | [backend/internal/service/model_pricing_resolver.go](../../backend/internal/service/model_pricing_resolver.go) |  |
 | A | [backend/internal/service/model_request_limiter.go](../../backend/internal/service/model_request_limiter.go) |  |
 | M | [backend/internal/service/openai_access_state_failover_test.go](../../backend/internal/service/openai_access_state_failover_test.go) |  |
@@ -339,13 +375,17 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/openai_alpha_search_test.go](../../backend/internal/service/openai_alpha_search_test.go) |  |
 | A | [backend/internal/service/openai_api_key_zstd_fallback.go](../../backend/internal/service/openai_api_key_zstd_fallback.go) |  |
 | A | [backend/internal/service/openai_api_key_zstd_fallback_test.go](../../backend/internal/service/openai_api_key_zstd_fallback_test.go) |  |
+| M | [backend/internal/service/openai_astra_pro_mode_test.go](../../backend/internal/service/openai_astra_pro_mode_test.go) |  |
+| M | [backend/internal/service/openai_astra_pro_retry_test.go](../../backend/internal/service/openai_astra_pro_retry_test.go) |  |
 | A | [backend/internal/service/openai_background_response_test.go](../../backend/internal/service/openai_background_response_test.go) |  |
 | M | [backend/internal/service/openai_cache_write_ttl_test.go](../../backend/internal/service/openai_cache_write_ttl_test.go) |  |
 | M | [backend/internal/service/openai_capacity_shed_model_rule_test.go](../../backend/internal/service/openai_capacity_shed_model_rule_test.go) |  |
 | M | [backend/internal/service/openai_capacity_shed_test.go](../../backend/internal/service/openai_capacity_shed_test.go) |  |
+| M | [backend/internal/service/openai_channel_restriction_test.go](../../backend/internal/service/openai_channel_restriction_test.go) |  |
 | M | [backend/internal/service/openai_client_restriction_detector.go](../../backend/internal/service/openai_client_restriction_detector.go) |  |
 | M | [backend/internal/service/openai_codex_account_identity_test.go](../../backend/internal/service/openai_codex_account_identity_test.go) |  |
 | M | [backend/internal/service/openai_codex_instructions_template.go](../../backend/internal/service/openai_codex_instructions_template.go) |  |
+| M | [backend/internal/service/openai_codex_max_output_tokens_test.go](../../backend/internal/service/openai_codex_max_output_tokens_test.go) |  |
 | M | [backend/internal/service/openai_codex_metadata_events_test.go](../../backend/internal/service/openai_codex_metadata_events_test.go) |  |
 | M | [backend/internal/service/openai_codex_model_metadata.go](../../backend/internal/service/openai_codex_model_metadata.go) |  |
 | A | [backend/internal/service/openai_codex_models_prompt_policy.go](../../backend/internal/service/openai_codex_models_prompt_policy.go) |  |
@@ -359,12 +399,16 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/openai_codex_transform.go](../../backend/internal/service/openai_codex_transform.go) |  |
 | M | [backend/internal/service/openai_codex_transform_additions_test.go](../../backend/internal/service/openai_codex_transform_additions_test.go) |  |
 | M | [backend/internal/service/openai_codex_transform_test.go](../../backend/internal/service/openai_codex_transform_test.go) |  |
+| M | [backend/internal/service/openai_compact_model_mapping_test.go](../../backend/internal/service/openai_compact_model_mapping_test.go) |  |
 | A | [backend/internal/service/openai_concurrency_429.go](../../backend/internal/service/openai_concurrency_429.go) |  |
 | A | [backend/internal/service/openai_concurrency_429_test.go](../../backend/internal/service/openai_concurrency_429_test.go) |  |
 | A | [backend/internal/service/openai_concurrency_endpoint_test.go](../../backend/internal/service/openai_concurrency_endpoint_test.go) |  |
 | A | [backend/internal/service/openai_concurrency_sse_test.go](../../backend/internal/service/openai_concurrency_sse_test.go) |  |
 | A | [backend/internal/service/openai_disable_sync_test.go](../../backend/internal/service/openai_disable_sync_test.go) |  |
 | M | [backend/internal/service/openai_embeddings.go](../../backend/internal/service/openai_embeddings.go) |  |
+| A | [backend/internal/service/openai_empty_response.go](../../backend/internal/service/openai_empty_response.go) |  |
+| A | [backend/internal/service/openai_empty_response_billing_test.go](../../backend/internal/service/openai_empty_response_billing_test.go) |  |
+| A | [backend/internal/service/openai_empty_response_test.go](../../backend/internal/service/openai_empty_response_test.go) |  |
 | A | [backend/internal/service/openai_encrypted_content_diagnostics.go](../../backend/internal/service/openai_encrypted_content_diagnostics.go) |  |
 | A | [backend/internal/service/openai_encrypted_content_diagnostics_test.go](../../backend/internal/service/openai_encrypted_content_diagnostics_test.go) |  |
 | M | [backend/internal/service/openai_encrypted_content_lineage.go](../../backend/internal/service/openai_encrypted_content_lineage.go) |  |
@@ -378,6 +422,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/openai_encrypted_http_review_test.go](../../backend/internal/service/openai_encrypted_http_review_test.go) |  |
 | A | [backend/internal/service/openai_encrypted_ws_review_test.go](../../backend/internal/service/openai_encrypted_ws_review_test.go) |  |
 | M | [backend/internal/service/openai_failover_cached_body_test.go](../../backend/internal/service/openai_failover_cached_body_test.go) |  |
+| M | [backend/internal/service/openai_fast_service_tier_test.go](../../backend/internal/service/openai_fast_service_tier_test.go) |  |
+| M | [backend/internal/service/openai_gateway_apikey_item_id_test.go](../../backend/internal/service/openai_gateway_apikey_item_id_test.go) |  |
 | M | [backend/internal/service/openai_gateway_cc_pipeline.go](../../backend/internal/service/openai_gateway_cc_pipeline.go) |  |
 | M | [backend/internal/service/openai_gateway_chat_completions.go](../../backend/internal/service/openai_gateway_chat_completions.go) |  |
 | M | [backend/internal/service/openai_gateway_chat_completions_anthropic_native.go](../../backend/internal/service/openai_gateway_chat_completions_anthropic_native.go) |  |
@@ -397,9 +443,11 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/openai_gateway_messages_cn_policy_test.go](../../backend/internal/service/openai_gateway_messages_cn_policy_test.go) |  |
 | M | [backend/internal/service/openai_gateway_passthrough.go](../../backend/internal/service/openai_gateway_passthrough.go) |  |
 | M | [backend/internal/service/openai_gateway_request_body.go](../../backend/internal/service/openai_gateway_request_body.go) |  |
+| M | [backend/internal/service/openai_gateway_response_flush_test.go](../../backend/internal/service/openai_gateway_response_flush_test.go) |  |
 | M | [backend/internal/service/openai_gateway_response_handling.go](../../backend/internal/service/openai_gateway_response_handling.go) |  |
 | M | [backend/internal/service/openai_gateway_responses_anthropic_native.go](../../backend/internal/service/openai_gateway_responses_anthropic_native.go) |  |
 | M | [backend/internal/service/openai_gateway_responses_chat_fallback.go](../../backend/internal/service/openai_gateway_responses_chat_fallback.go) |  |
+| M | [backend/internal/service/openai_gateway_responses_client_tools_test.go](../../backend/internal/service/openai_gateway_responses_client_tools_test.go) |  |
 | M | [backend/internal/service/openai_gateway_responses_empty_completed_test.go](../../backend/internal/service/openai_gateway_responses_empty_completed_test.go) |  |
 | M | [backend/internal/service/openai_gateway_scheduling.go](../../backend/internal/service/openai_gateway_scheduling.go) |  |
 | M | [backend/internal/service/openai_gateway_service.go](../../backend/internal/service/openai_gateway_service.go) |  |
@@ -407,6 +455,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/openai_gateway_service_test.go](../../backend/internal/service/openai_gateway_service_test.go) |  |
 | A | [backend/internal/service/openai_gateway_stream_encrypted_content_recovery_test.go](../../backend/internal/service/openai_gateway_stream_encrypted_content_recovery_test.go) |  |
 | M | [backend/internal/service/openai_gateway_upstream_errors.go](../../backend/internal/service/openai_gateway_upstream_errors.go) |  |
+| M | [backend/internal/service/openai_gateway_usage.go](../../backend/internal/service/openai_gateway_usage.go) |  |
 | M | [backend/internal/service/openai_gpt63_test.go](../../backend/internal/service/openai_gpt63_test.go) |  |
 | A | [backend/internal/service/openai_http_ws_beta_test.go](../../backend/internal/service/openai_http_ws_beta_test.go) |  |
 | A | [backend/internal/service/openai_http_ws_capability.go](../../backend/internal/service/openai_http_ws_capability.go) |  |
@@ -438,6 +487,8 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/openai_local_input_limit_test.go](../../backend/internal/service/openai_local_input_limit_test.go) |  |
 | M | [backend/internal/service/openai_models_list.go](../../backend/internal/service/openai_models_list.go) |  |
 | M | [backend/internal/service/openai_non_streaming_sse_header_test.go](../../backend/internal/service/openai_non_streaming_sse_header_test.go) |  |
+| A | [backend/internal/service/openai_nonstream_empty_response.go](../../backend/internal/service/openai_nonstream_empty_response.go) |  |
+| A | [backend/internal/service/openai_nonstream_empty_response_test.go](../../backend/internal/service/openai_nonstream_empty_response_test.go) |  |
 | A | [backend/internal/service/openai_nonstream_encrypted_recovery.go](../../backend/internal/service/openai_nonstream_encrypted_recovery.go) |  |
 | A | [backend/internal/service/openai_nonstream_encrypted_recovery_test.go](../../backend/internal/service/openai_nonstream_encrypted_recovery_test.go) |  |
 | A | [backend/internal/service/openai_nonstream_missing_terminal_test.go](../../backend/internal/service/openai_nonstream_missing_terminal_test.go) |  |
@@ -452,6 +503,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/openai_oauth429_retry_admission.go](../../backend/internal/service/openai_oauth429_retry_admission.go) |  |
 | A | [backend/internal/service/openai_oauth429_retry_admission_test.go](../../backend/internal/service/openai_oauth429_retry_admission_test.go) |  |
 | M | [backend/internal/service/openai_oauth_passthrough_test.go](../../backend/internal/service/openai_oauth_passthrough_test.go) |  |
+| M | [backend/internal/service/openai_oauth_web_search_history_forward_test.go](../../backend/internal/service/openai_oauth_web_search_history_forward_test.go) |  |
 | M | [backend/internal/service/openai_plugin_account_directory.go](../../backend/internal/service/openai_plugin_account_directory.go) |  |
 | M | [backend/internal/service/openai_plugin_account_directory_test.go](../../backend/internal/service/openai_plugin_account_directory_test.go) |  |
 | M | [backend/internal/service/openai_plugin_transport.go](../../backend/internal/service/openai_plugin_transport.go) |  |
@@ -469,14 +521,18 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/openai_quya_ws_usage_fallback_test.go](../../backend/internal/service/openai_quya_ws_usage_fallback_test.go) |  |
 | M | [backend/internal/service/openai_request_filtered.go](../../backend/internal/service/openai_request_filtered.go) |  |
 | M | [backend/internal/service/openai_request_filtered_test.go](../../backend/internal/service/openai_request_filtered_test.go) |  |
+| M | [backend/internal/service/openai_responses_header_cache_test.go](../../backend/internal/service/openai_responses_header_cache_test.go) |  |
 | A | [backend/internal/service/openai_responses_image_rejection_test.go](../../backend/internal/service/openai_responses_image_rejection_test.go) |  |
 | M | [backend/internal/service/openai_responses_ingress_compat.go](../../backend/internal/service/openai_responses_ingress_compat.go) |  |
 | M | [backend/internal/service/openai_responses_input_compat_test.go](../../backend/internal/service/openai_responses_input_compat_test.go) |  |
+| M | [backend/internal/service/openai_responses_lite_tools_test.go](../../backend/internal/service/openai_responses_lite_tools_test.go) |  |
+| M | [backend/internal/service/openai_responses_placeholder_test.go](../../backend/internal/service/openai_responses_placeholder_test.go) |  |
 | M | [backend/internal/service/openai_responses_rejected_field_retry.go](../../backend/internal/service/openai_responses_rejected_field_retry.go) |  |
 | M | [backend/internal/service/openai_responses_rejected_field_retry_test.go](../../backend/internal/service/openai_responses_rejected_field_retry_test.go) |  |
 | M | [backend/internal/service/openai_responses_tools_failover_test.go](../../backend/internal/service/openai_responses_tools_failover_test.go) |  |
 | M | [backend/internal/service/openai_routing_hint_test.go](../../backend/internal/service/openai_routing_hint_test.go) |  |
 | M | [backend/internal/service/openai_setup_token_compat_test.go](../../backend/internal/service/openai_setup_token_compat_test.go) |  |
+| M | [backend/internal/service/openai_sse_concatenated_json_test.go](../../backend/internal/service/openai_sse_concatenated_json_test.go) |  |
 | M | [backend/internal/service/openai_stream_read_failover_test.go](../../backend/internal/service/openai_stream_read_failover_test.go) |  |
 | M | [backend/internal/service/openai_stream_usage_limit_test.go](../../backend/internal/service/openai_stream_usage_limit_test.go) |  |
 | A | [backend/internal/service/openai_sync_upstream_chat.go](../../backend/internal/service/openai_sync_upstream_chat.go) |  |
@@ -488,25 +544,32 @@ A 表示新增，M 表示修改，D 表示删除。
 | M | [backend/internal/service/openai_upstream_transport_error.go](../../backend/internal/service/openai_upstream_transport_error.go) |  |
 | A | [backend/internal/service/openai_video_api_fallback.go](../../backend/internal/service/openai_video_api_fallback.go) |  |
 | A | [backend/internal/service/openai_video_api_fallback_test.go](../../backend/internal/service/openai_video_api_fallback_test.go) |  |
+| A | [backend/internal/service/openai_video_read_billing_test.go](../../backend/internal/service/openai_video_read_billing_test.go) |  |
 | M | [backend/internal/service/openai_ws_additional_tools_ids_test.go](../../backend/internal/service/openai_ws_additional_tools_ids_test.go) |  |
 | M | [backend/internal/service/openai_ws_client.go](../../backend/internal/service/openai_ws_client.go) |  |
 | A | [backend/internal/service/openai_ws_connect_policy.go](../../backend/internal/service/openai_ws_connect_policy.go) |  |
 | A | [backend/internal/service/openai_ws_connect_policy_test.go](../../backend/internal/service/openai_ws_connect_policy_test.go) |  |
 | A | [backend/internal/service/openai_ws_dial_budget.go](../../backend/internal/service/openai_ws_dial_budget.go) |  |
 | A | [backend/internal/service/openai_ws_dial_budget_test.go](../../backend/internal/service/openai_ws_dial_budget_test.go) |  |
+| A | [backend/internal/service/openai_ws_empty_response.go](../../backend/internal/service/openai_ws_empty_response.go) |  |
+| A | [backend/internal/service/openai_ws_empty_response_test.go](../../backend/internal/service/openai_ws_empty_response_test.go) |  |
 | A | [backend/internal/service/openai_ws_encrypted_sync_output.go](../../backend/internal/service/openai_ws_encrypted_sync_output.go) |  |
 | M | [backend/internal/service/openai_ws_forwarder_ingress.go](../../backend/internal/service/openai_ws_forwarder_ingress.go) |  |
 | M | [backend/internal/service/openai_ws_forwarder_logutil.go](../../backend/internal/service/openai_ws_forwarder_logutil.go) |  |
 | M | [backend/internal/service/openai_ws_forwarder_payload.go](../../backend/internal/service/openai_ws_forwarder_payload.go) |  |
+| M | [backend/internal/service/openai_ws_forwarder_success_test.go](../../backend/internal/service/openai_ws_forwarder_success_test.go) |  |
 | M | [backend/internal/service/openai_ws_forwarder_support.go](../../backend/internal/service/openai_ws_forwarder_support.go) |  |
 | M | [backend/internal/service/openai_ws_forwarder_v2.go](../../backend/internal/service/openai_ws_forwarder_v2.go) |  |
 | A | [backend/internal/service/openai_ws_forwarder_v2_encrypted_test.go](../../backend/internal/service/openai_ws_forwarder_v2_encrypted_test.go) |  |
+| M | [backend/internal/service/openai_ws_forwarder_v2_execution_scope_test.go](../../backend/internal/service/openai_ws_forwarder_v2_execution_scope_test.go) |  |
+| M | [backend/internal/service/openai_ws_forwarder_v2_test.go](../../backend/internal/service/openai_ws_forwarder_v2_test.go) |  |
 | M | [backend/internal/service/openai_ws_http_bridge.go](../../backend/internal/service/openai_ws_http_bridge.go) |  |
 | A | [backend/internal/service/openai_ws_http_bridge_encrypted_test.go](../../backend/internal/service/openai_ws_http_bridge_encrypted_test.go) |  |
 | M | [backend/internal/service/openai_ws_http_bridge_p2_test.go](../../backend/internal/service/openai_ws_http_bridge_p2_test.go) |  |
 | M | [backend/internal/service/openai_ws_http_bridge_resume_test.go](../../backend/internal/service/openai_ws_http_bridge_resume_test.go) |  |
 | M | [backend/internal/service/openai_ws_http_bridge_test.go](../../backend/internal/service/openai_ws_http_bridge_test.go) |  |
 | M | [backend/internal/service/openai_ws_ingress_capacity_shed_test.go](../../backend/internal/service/openai_ws_ingress_capacity_shed_test.go) |  |
+| M | [backend/internal/service/openai_ws_ingress_dial_failover_test.go](../../backend/internal/service/openai_ws_ingress_dial_failover_test.go) |  |
 | A | [backend/internal/service/openai_ws_input_limit_test.go](../../backend/internal/service/openai_ws_input_limit_test.go) |  |
 | M | [backend/internal/service/openai_ws_message_limit_test.go](../../backend/internal/service/openai_ws_message_limit_test.go) |  |
 | M | [backend/internal/service/openai_ws_pool.go](../../backend/internal/service/openai_ws_pool.go) |  |
@@ -538,10 +601,13 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [backend/internal/service/redeem_subscription_transaction_cache_test.go](../../backend/internal/service/redeem_subscription_transaction_cache_test.go) |  |
 | A | [backend/internal/service/setting_api_key_zstd.go](../../backend/internal/service/setting_api_key_zstd.go) |  |
 | A | [backend/internal/service/setting_api_key_zstd_test.go](../../backend/internal/service/setting_api_key_zstd_test.go) |  |
+| M | [backend/internal/service/setting_gateway_runtime.go](../../backend/internal/service/setting_gateway_runtime.go) |  |
 | A | [backend/internal/service/setting_gateway_write_timeout.go](../../backend/internal/service/setting_gateway_write_timeout.go) |  |
 | A | [backend/internal/service/setting_gateway_write_timeout_test.go](../../backend/internal/service/setting_gateway_write_timeout_test.go) |  |
 | A | [backend/internal/service/setting_model_request_limits.go](../../backend/internal/service/setting_model_request_limits.go) |  |
 | A | [backend/internal/service/setting_model_request_limits_test.go](../../backend/internal/service/setting_model_request_limits_test.go) |  |
+| A | [backend/internal/service/setting_openai_empty_response.go](../../backend/internal/service/setting_openai_empty_response.go) |  |
+| A | [backend/internal/service/setting_openai_empty_response_test.go](../../backend/internal/service/setting_openai_empty_response_test.go) |  |
 | M | [backend/internal/service/setting_parse.go](../../backend/internal/service/setting_parse.go) |  |
 | M | [backend/internal/service/setting_public.go](../../backend/internal/service/setting_public.go) |  |
 | M | [backend/internal/service/setting_service.go](../../backend/internal/service/setting_service.go) |  |
@@ -612,7 +678,13 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [frontend/src/components/account/accountProxyPool.ts](../../frontend/src/components/account/accountProxyPool.ts) |  |
 | M | [frontend/src/components/admin/AdminComplianceDialog.vue](../../frontend/src/components/admin/AdminComplianceDialog.vue) |  |
 | A | [frontend/src/components/admin/group/GroupDegradeCheckModal.vue](../../frontend/src/components/admin/group/GroupDegradeCheckModal.vue) |  |
+| A | [frontend/src/components/admin/group/GroupDegradeMethods.vue](../../frontend/src/components/admin/group/GroupDegradeMethods.vue) |  |
+| A | [frontend/src/components/admin/group/GroupDegradeRecoveryModal.vue](../../frontend/src/components/admin/group/GroupDegradeRecoveryModal.vue) |  |
+| A | [frontend/src/components/admin/group/GroupVideoReadModal.vue](../../frontend/src/components/admin/group/GroupVideoReadModal.vue) |  |
 | A | [frontend/src/components/admin/group/__tests__/GroupDegradeCheckModal.spec.ts](../../frontend/src/components/admin/group/__tests__/GroupDegradeCheckModal.spec.ts) |  |
+| A | [frontend/src/components/admin/group/__tests__/GroupDegradeRecoveryModal.spec.ts](../../frontend/src/components/admin/group/__tests__/GroupDegradeRecoveryModal.spec.ts) |  |
+| A | [frontend/src/components/admin/group/__tests__/GroupVideoReadModal.spec.ts](../../frontend/src/components/admin/group/__tests__/GroupVideoReadModal.spec.ts) |  |
+| A | [frontend/src/components/admin/group/groupDegradeMethods.ts](../../frontend/src/components/admin/group/groupDegradeMethods.ts) |  |
 | A | [frontend/src/components/admin/settings/ModelRequestLimitsEditor.vue](../../frontend/src/components/admin/settings/ModelRequestLimitsEditor.vue) |  |
 | A | [frontend/src/components/admin/settings/OpenAIKeyZstdSettings.vue](../../frontend/src/components/admin/settings/OpenAIKeyZstdSettings.vue) |  |
 | A | [frontend/src/components/admin/settings/VideoReadPolicyEditor.vue](../../frontend/src/components/admin/settings/VideoReadPolicyEditor.vue) |  |
@@ -650,6 +722,7 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [frontend/src/utils/subscriptionReset.ts](../../frontend/src/utils/subscriptionReset.ts) |  |
 | M | [frontend/src/views/HomeView.vue](../../frontend/src/views/HomeView.vue) |  |
 | M | [frontend/src/views/KeyUsageView.vue](../../frontend/src/views/KeyUsageView.vue) |  |
+| M | [frontend/src/views/admin/AccountsView.vue](../../frontend/src/views/admin/AccountsView.vue) |  |
 | M | [frontend/src/views/admin/GroupsView.vue](../../frontend/src/views/admin/GroupsView.vue) |  |
 | M | [frontend/src/views/admin/RiskControlView.vue](../../frontend/src/views/admin/RiskControlView.vue) |  |
 | M | [frontend/src/views/admin/SettingsView.vue](../../frontend/src/views/admin/SettingsView.vue) |  |
@@ -807,8 +880,21 @@ A 表示新增，M 表示修改，D 表示删除。
 | A | [docs/quya/changes/2026-12-25-group-recheck.md](../../docs/quya/changes/2026-12-25-group-recheck.md) |  |
 | A | [docs/quya/changes/2026-12-26-balance-notify.md](../../docs/quya/changes/2026-12-26-balance-notify.md) |  |
 | A | [docs/quya/changes/2026-12-27-group-reassign-sync.md](../../docs/quya/changes/2026-12-27-group-reassign-sync.md) |  |
+| A | [docs/quya/changes/2026-12-28-account-degrade-reasons.md](../../docs/quya/changes/2026-12-28-account-degrade-reasons.md) |  |
+| A | [docs/quya/changes/2026-12-28-group-check-profiles.md](../../docs/quya/changes/2026-12-28-group-check-profiles.md) |  |
+| A | [docs/quya/changes/2026-12-28-group-checks.md](../../docs/quya/changes/2026-12-28-group-checks.md) |  |
+| A | [docs/quya/changes/2026-12-28-group-dual-check.md](../../docs/quya/changes/2026-12-28-group-dual-check.md) |  |
+| A | [docs/quya/changes/2026-12-28-group-recovery.md](../../docs/quya/changes/2026-12-28-group-recovery.md) |  |
+| A | [docs/quya/changes/2026-12-28-knowledge-date-effort.md](../../docs/quya/changes/2026-12-28-knowledge-date-effort.md) |  |
 | A | [docs/quya/changes/2026-12-28-team-plan-scope.md](../../docs/quya/changes/2026-12-28-team-plan-scope.md) |  |
 | A | [docs/quya/changes/2026-12-28-upstream-v0.2.33.md](../../docs/quya/changes/2026-12-28-upstream-v0.2.33.md) |  |
+| A | [docs/quya/changes/2026-12-29-answer-retry.md](../../docs/quya/changes/2026-12-29-answer-retry.md) |  |
+| A | [docs/quya/changes/2026-12-29-date-retry-video-nodes.md](../../docs/quya/changes/2026-12-29-date-retry-video-nodes.md) |  |
+| A | [docs/quya/changes/2026-12-29-group-concurrency.md](../../docs/quya/changes/2026-12-29-group-concurrency.md) |  |
+| A | [docs/quya/changes/2026-12-29-group-video-read.md](../../docs/quya/changes/2026-12-29-group-video-read.md) |  |
+| A | [docs/quya/changes/2026-12-29-video-media.md](../../docs/quya/changes/2026-12-29-video-media.md) |  |
+| A | [docs/quya/changes/2026-12-30-empty-response.md](../../docs/quya/changes/2026-12-30-empty-response.md) |  |
+| A | [docs/quya/changes/2027-01-01-upstream-v0.2.34.md](../../docs/quya/changes/2027-01-01-upstream-v0.2.34.md) |  |
 | A | [docs/quya/changes/TEMPLATE.md](../../docs/quya/changes/TEMPLATE.md) |  |
 
 ## 仓库根文件及其他

@@ -1018,9 +1018,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			statusCode,
 			truncateOpenAIWSLogValue(err.Error(), openAIWSLogValueMaxLen),
 		)
-		s.handleOpenAIWSDialTransientFailure(turnPolicyCtx(), account, capturedSessionModel, dialErr)
-		if failover := s.openAIWSHandshakeRateLimit(turnPolicyCtx(), account, dialErr, capturedSessionModel); failover != nil {
-			return failover
+		if mappedErr, handled := s.handleOpenAIWSIngressDialFailure(turnPolicyCtx(), c, account, capturedSessionModel, dialErr, true, true); handled {
+			return mappedErr
 		}
 		return s.mapOpenAIWSPassthroughDialError(err, statusCode, handshakeHeaders)
 	}

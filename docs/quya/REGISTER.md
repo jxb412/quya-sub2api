@@ -1,6 +1,6 @@
 # 当前自有修改台账
 
-核对日期为 2026-12-30。Quya `0.4.66-quya.1` 沿用 `97c04bf7b` 合入的官方 v0.2.33（`efc24fdc0`）。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
+核对日期为 2027-01-01。Quya `0.4.67-quya.1` 以 `c5aa739d6` 合入[官方 v0.2.34](changes/2027-01-01-upstream-v0.2.34.md)（`73c6954c4`）。编号用于后续合并记录，不因文件重命名而改变。源码和回归文件路径均相对仓库根目录。这里列出验证入口，实际发布与验收情况见[历史记录](HISTORY.md)。官方身份、图像及插件框架等文件也可能是组合验证依赖，净差异另按文末清单核对。
 
 ## 入口、传输与请求内容
 
@@ -104,6 +104,12 @@ Q15 `gpt-6.3-astra` 已由[官方 v0.2.29 承接](changes/2026-12-12-upstream-v0
 
 ## 共享冲突热点
 
+[官方 v0.2.34](changes/2027-01-01-upstream-v0.2.34.md)：
+
+- Q01/Q03/Q10：渠道明确限制模型返回 404；诊断时保留入口限制、原始同步模式与 API 专用兜底资格，不能把临时繁忙混作永久不支持。
+- Q07/Q10：原生 WS 握手按当轮模型和图片策略分类一次，初次拨号才允许跨号；续轮、绑定和转发后重连不重放首帧。保留 Q27 WS 错误帧与早断识别。
+- Q11：OpenAI 安全预检 invalid_prompt 只留证，不计入封禁或发送违规邮件；继续保留会员和账号排除范围。
+
 [官方 v0.2.33](changes/2026-12-28-upstream-v0.2.33.md)：
 
 - Q07/Q10/Q25：流式 `usage_limit_reached` 按明确额度耗尽处理，跳过同号重试；首次 OAuth 429 后最多再换两个账号。直连 API Key 沿用普通换号上限。仅写过心跳时仍允许安全重试；已计量或已执行工具时，读断不能触发重放。指定 400 跨主机回退默认关闭，不用于显式 `ctx_pool`、视频和已进入 OAuth 429 预算的请求。见[流式回归](../../backend/internal/handler/openai_stream_usage_limit_failover_test.go)和[跨主机回归](../../backend/internal/handler/openai_request_filtered_test.go)。
@@ -125,6 +131,8 @@ Q07、Q10 的[指定 502 和 503 消息](changes/2026-12-14-oauth-retry-messages
 模型价格、tool_calls、审核哈希按上表采用官方优先；其他业务规则默认保留 Quya 语义。官方完整覆盖某一项时，应把编号标为“由官方承接”，记录等效性测试和替代提交，而不是无记录地删除。
 
 ## 数据库与文档边界
+
+- 官方 v0.2.34：[255_recreate_ops_alert_silences.sql](../../backend/migrations/255_recreate_ops_alert_silences.sql) 补建告警静默表与索引；不重跑旧 037。
 
 - 官方 v0.2.32：`backend/migrations/253_group_image_price_8k.sql`，可空 8K 单价；与 Q17 迁移按完整文件名并存。
 - Q17：`backend/migrations/253_quya_subscription_renewal_activations.sql`，续购激活回执表。

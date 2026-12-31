@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -364,6 +365,166 @@ func (s *OpenAIGatewayService) handleOpenAIWSDialTransientFailure(ctx context.Co
 		return
 	}
 	s.handleOpenAIAccountUpstreamError(ctx, account, dialErr.StatusCode, dialErr.ResponseHeaders, dialErr.ResponseBody, canonicalModel)
+}
+
+func recordOpenAIWSDialOpsError(c *gin.Context, account *Account, statusCode int, err error, respHeaders http.Header, respBody []byte, passthrough bool) {
+	if c == nil || account == nil || err == nil {
+		return
+	}
+	// Use the same bounded diagnostics as the HTTP bridge. Handshake bodies
+	// and arbitrary headers can contain credentials or customer content.
+	safeErr := "upstream websocket handshake failed"
+	upstreamReqID := ""
+	for _, field := range openAIHTTPWSHandshakeFields(statusCode, respHeaders, respBody) {
+		switch field.Key {
+		case "handshake_hint":
+			safeErr += ": " + field.String
+		case "upstream_request_id":
+			upstreamReqID = field.String
+		}
+	}
+	setOpsUpstreamError(c, statusCode, safeErr, "")
+	kind := "http_error"
+	if statusCode <= 0 {
+		kind = "request_error"
+	}
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		ProxyID:            opsUpstreamProxyID(account),
+		ProxyName:          opsUpstreamProxyName(account),
+		Platform:           account.Platform,
+		AccountID:          account.ID,
+		AccountName:        account.Name,
+		UpstreamStatusCode: statusCode,
+		UpstreamRequestID:  upstreamReqID,
+		Passthrough:        passthrough,
+		Kind:               kind,
+		Message:            safeErr,
+	})
+}
+
+func isOpenAIWSDialUnsupportedStatus(statusCode int) bool {
+	switch statusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusUpgradeRequired, http.StatusNotImplemented:
+		return true
+	default:
+		return false
+	}
+}
+
+// handleOpenAIWSIngressDialFailure classifies an upstream WebSocket dial/acquire
+// failure, applies account health/cooldown side effects and Ops attribution, and
+// returns *UpstreamFailoverError when cross-account failover is safe
+// (passthrough dial or ctx_pool turn 1 before any bytes are sent upstream).
+func (s *OpenAIGatewayService) handleOpenAIWSIngressDialFailure(
+	ctx context.Context,
+	c *gin.Context,
+	account *Account,
+	canonicalModel string,
+	err error,
+	allowCrossAccountFailover bool,
+	passthrough bool,
+) (error, bool) {
+	if err == nil {
+		return nil, false
+	}
+	if isOpenAIWSSessionPreempted(ctx) {
+		return errOpenAIWSSessionPreempted, true
+	}
+	if isClientCanceledTransportError(ctx, err) || errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
+		return err, true
+	}
+	if errors.Is(err, errOpenAIWSPreferredConnUnavailable) {
+		return NewOpenAIWSClientCloseError(
+			coderws.StatusPolicyViolation,
+			"upstream continuation connection is unavailable; please restart the conversation",
+			err,
+		), true
+	}
+	if errors.Is(err, errOpenAIWSConnQueueFull) {
+		return NewOpenAIWSClientCloseError(
+			coderws.StatusTryAgainLater,
+			"upstream websocket is busy, please retry later",
+			err,
+		), true
+	}
+
+	var dialErr *openAIWSDialError
+	isDialErr := errors.As(err, &dialErr) && dialErr != nil
+	if !isDialErr {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return NewOpenAIWSClientCloseError(
+				coderws.StatusTryAgainLater,
+				"upstream websocket is busy, please retry later",
+				err,
+			), true
+		}
+		return err, false
+	}
+
+	statusCode := dialErr.StatusCode
+	respHeaders := dialErr.ResponseHeaders
+	respBody := dialErr.ResponseBody
+
+	// Classify real handshake headers and Quya concurrency rejections once.
+	// A pinned turn or a reconnect must not replay the first client request.
+	if failover := s.openAIWSHandshakeRateLimit(ctx, account, err, canonicalModel); failover != nil {
+		recordOpenAIWSDialOpsError(c, account, statusCode, err, respHeaders, respBody, passthrough)
+		if !allowCrossAccountFailover {
+			return NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "upstream websocket is rate limited, please retry later", err), true
+		}
+		return failover, true
+	}
+
+	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
+		recordOpenAIWSDialOpsError(c, account, statusCode, err, respHeaders, respBody, passthrough)
+		shouldDisable := s.handleOpenAIAccountUpstreamError(ctx, account, statusCode, respHeaders, respBody, canonicalModel)
+		if allowCrossAccountFailover {
+			return s.newOpenAIAccountFailoverError(openAIRejectionPolicyAccount(ctx, account), statusCode, respHeaders, respBody, strings.TrimSpace(err.Error()), shouldDisable, false, canonicalModel), true
+		}
+		return NewOpenAIWSClientCloseError(
+			coderws.StatusPolicyViolation,
+			"upstream websocket authentication failed",
+			err,
+		), true
+	}
+
+	if isOpenAIWSDialUnsupportedStatus(statusCode) {
+		recordOpenAIWSDialOpsError(c, account, statusCode, err, respHeaders, respBody, passthrough)
+		if allowCrossAccountFailover {
+			return s.newOpenAIAccountFailoverError(openAIRejectionPolicyAccount(ctx, account), statusCode, respHeaders, respBody, strings.TrimSpace(err.Error()), false, false, canonicalModel), true
+		}
+		return err, false
+	}
+
+	if statusCode >= http.StatusInternalServerError || statusCode == 529 {
+		recordOpenAIWSDialOpsError(c, account, statusCode, err, respHeaders, respBody, passthrough)
+		shouldDisable := s.handleOpenAIAccountUpstreamError(ctx, account, statusCode, respHeaders, respBody, canonicalModel)
+		if allowCrossAccountFailover {
+			return s.newOpenAIAccountFailoverError(openAIRejectionPolicyAccount(ctx, account), statusCode, respHeaders, respBody, strings.TrimSpace(err.Error()), shouldDisable, false, canonicalModel), true
+		}
+		return err, false
+	}
+
+	if statusCode > 0 {
+		// Non-retryable 4xx (e.g. 400): apply transient cooldown only if body qualifies,
+		// record Ops upstream error, and let caller map to client close without failover.
+		recordOpenAIWSDialOpsError(c, account, statusCode, err, respHeaders, respBody, passthrough)
+		s.handleOpenAIWSDialTransientFailure(ctx, account, canonicalModel, err)
+		return err, false
+	}
+
+	// Transport/network/dial-timeout failure (statusCode == 0) while client ctx is alive.
+	if allowCrossAccountFailover {
+		return s.handleOpenAIUpstreamTransportError(ctx, c, account, err, passthrough), true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return NewOpenAIWSClientCloseError(
+			coderws.StatusTryAgainLater,
+			"upstream websocket is busy, please retry later",
+			err,
+		), true
+	}
+	return err, false
 }
 
 func isOpenAIWSTokenEvent(eventType string) bool {

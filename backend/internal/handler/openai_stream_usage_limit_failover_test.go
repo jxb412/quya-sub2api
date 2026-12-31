@@ -117,24 +117,44 @@ func TestOpenAIOAuth429ChatAfterKeepaliveOnlyWrite(t *testing.T) {
 }
 
 func TestOpenAIOAuth429ChatRetryDiscardsPreviousRefusalMark(t *testing.T) {
-	accounts := usageLimitOAuthAccounts(1)
-	accounts[0].GroupIDs = []int64{3132}
-	accounts[0].Extra = map[string]any{service.OpenAIOAuth429RetryIntervalMSExtraKey: 0}
-	// The bridge sees the refusal metadata before the attempt fails, but
-	// no refusal delta or other semantic output is sent to the client.
-	const refused = `data: {"type":"response.refusal.done","refusal":"discarded refusal"}` + "\n\n"
-	upstream := newAstraProCapturedUpstream(
-		preContentSSEResponse(io.NopCloser(strings.NewReader(refused+preContentRateLimitFailed))),
-		preContentSSEResponse(io.NopCloser(strings.NewReader(preContentHandlerSuccess))),
-	)
-	h, _ := newRequestFilteredHandler(t, accounts, upstream, &filteredFixture{})
-	c, rec := newAstraProFailoverContext(t, `{"model":"gpt-5.4","messages":[{"role":"user","content":"hello"}],"stream":true}`)
-	c.Request.URL.Path = "/v1/chat/completions"
-	h.ChatCompletions(c)
+	// A done-only snapshot with text is visible in Chat from v0.2.34.
+	// Only an empty refusal can leave a safety mark without committing output.
+	for _, tc := range []struct {
+		name      string
+		payload   string
+		delivered bool
+	}{
+		{"metadata_only", `{"type":"response.refusal.done","refusal":""}`, false},
+		{"visible_snapshot", `{"type":"response.refusal.done","refusal":"visible refusal"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hit, _, _, _, _ := service.DetectOpenAIUpstreamSafetyRefusal(http.StatusOK, []byte(tc.payload))
+			require.True(t, hit)
+			accounts := usageLimitOAuthAccounts(1)
+			accounts[0].GroupIDs = []int64{3132}
+			accounts[0].Extra = map[string]any{service.OpenAIOAuth429RetryIntervalMSExtraKey: 0}
+			refused := "data: " + tc.payload + "\n\n"
+			upstream := newAstraProCapturedUpstream(
+				preContentSSEResponse(io.NopCloser(strings.NewReader(refused+preContentRateLimitFailed))),
+				preContentSSEResponse(io.NopCloser(strings.NewReader(preContentHandlerSuccess))),
+			)
+			h, _ := newRequestFilteredHandler(t, accounts, upstream, &filteredFixture{})
+			c, rec := newAstraProFailoverContext(t, `{"model":"gpt-5.4","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+			c.Request.URL.Path = "/v1/chat/completions"
+			h.ChatCompletions(c)
 
-	_, ids, _ := upstream.snapshot()
-	require.Equal(t, []int64{9201, 9201}, ids, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "answer from second account")
-	require.NotContains(t, rec.Body.String(), "discarded refusal")
-	require.Nil(t, service.GetOpsOpenAISafety(c))
+			_, ids, _ := upstream.snapshot()
+			if tc.delivered {
+				require.Equal(t, []int64{9201}, ids)
+				require.Equal(t, 1, strings.Count(rec.Body.String(), "visible refusal"))
+				require.NotContains(t, rec.Body.String(), "answer from second account")
+				require.NotNil(t, service.GetOpsOpenAISafety(c))
+				return
+			}
+			require.Equal(t, []int64{9201, 9201}, ids, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "answer from second account")
+			require.NotContains(t, rec.Body.String(), `"refusal"`)
+			require.Nil(t, service.GetOpsOpenAISafety(c))
+		})
+	}
 }
